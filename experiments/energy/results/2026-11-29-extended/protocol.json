@@ -1,0 +1,8 @@
+{
+  "schema": "shorthand.extended_benchmark.v1",
+  "source": {"sessions": [[20, 100, 500], [500, 20, 100]], "cpu": 2, "pairs_per_cell": 20, "lowering": "compile"},
+  "resident": {"sessions": 2, "affinity": [2, 3, 4, 5], "blocks": 12, "seeds": [108, 208]},
+  "static_affine": {"sessions": 2, "cpu": 2, "iterations_per_block": 8192},
+  "energy": "Collect capability evidence. Report joules only from qualified sources.",
+  "analysis": "Keep timing boundaries separate. Report all planned cells and failures. Paired intervals within sessions are descriptive. Fresh-process pass-1 is repeated inside each source run."
+}

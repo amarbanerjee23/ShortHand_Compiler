@@ -188,7 +188,7 @@ def run(args):
         raise ValueError('this locked capture requires Linux CPython 3.12')
     tool, control = map(cpp.resolve_executable, (args.tool, args.cpp))
     python = pathlib.Path(sys.executable).absolute()  # Preserve the virtualenv executable path.
-    timer = pathlib.Path('/usr/bin/time')
+    timer = args.timer.resolve(strict=True)
     timer_version = subprocess.check_output([timer, '--version'], text=True)
     if 'GNU' not in timer_version:
         raise ValueError('GNU time required for per-process CPU and RSS')
@@ -267,6 +267,7 @@ def main():
     capture = commands.add_parser('run')
     capture.add_argument('--tool', required=True)
     capture.add_argument('--cpp', required=True)
+    capture.add_argument('--timer', type=pathlib.Path, default=pathlib.Path('/usr/bin/time'))
     capture.add_argument('--output', type=pathlib.Path, required=True)
     capture.add_argument('--blocks', type=int, default=6)
     capture.add_argument('--seed', type=int, default=108)
