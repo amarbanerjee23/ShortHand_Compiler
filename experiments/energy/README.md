@@ -412,3 +412,9 @@ bash scripts/run_sota_validation_campaign.sh
 python3 scripts/generate_sota_comparison_graphs.py
 ```
 
+
+## Native cross-language inference comparison
+
+See the [Optdigits inference comparison](NATIVE_INFERENCE_COMPARISON.md) for
+the reproducible Shorthand, C, C++, Rust, Go and Python/NumPy experiment with
+separate Cachegrind instruction captures.
