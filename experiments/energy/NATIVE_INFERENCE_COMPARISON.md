@@ -72,3 +72,55 @@ outputs, Cachegrind captures and artifact hashes. A failed command, output
 mismatch or malformed capture prevents a successful results file.
 
 [Machine-readable run with all paired timings](results/2026-11-29-native-inference.json)
+
+## Software-only CPU-package energy estimation
+
+The default benchmark collects timing and Cachegrind evidence. The optional
+energy pass collects GNU time elapsed and process CPU seconds from the same
+fresh-process boundary, separately from the ordinary timing trials. It
+requires one pinned logical CPU, readable CPU identity and frequency policy,
+and at least one second per eligible observation to limit timer quantization.
+Choose the CPU and pass count in a pilot, then freeze both values. For example,
+on a host where CPU 2 is available:
+
+    taskset -c 2 python3.12 experiments/energy/native_inference_comparison.py \
+      --compiler /absolute/path/to/short_hand --lowering compile --passes 2000 \
+      --collect-energy-features --output /absolute/path/to/new-run
+
+Retain the plan's energy_feature_context and the long cell's
+energy-features.json. To construct a reference on a compatible host, use the
+same GNU time wrapper, affinity, background-load policy and fresh-process
+boundary. Match each observation to synchronized gross CPU-package joules
+from an existing hardware-reported package capture. Qualify the counter window
+and document isolation, power and thermal settings, reference uncertainty and
+source artifact links. A capture ID identifies one specific counter window.
+Do not attach another run's joules to a telemetry row.
+
+The calibration JSON includes schema
+shorthand.package_energy_calibration.v1, boundary
+fresh_process_cpu_package_gross, context copied from the plan, source
+hardware_reported_cpu_package, provenance with the reviewed source bundle
+reference, and reference_relative_uncertainty as a fraction. Training is an
+array of at least 12 reference observations. The validation_pairs array contains at least 12 objects with shorthand and baseline
+observations. Each observation includes capture_id, session, family,
+output_parity (true), elapsed_seconds, cpu_seconds, predictions and
+package_joules. A validation pair uses the same exact workload, output
+contract and session for both runs. Training and validation must have disjoint
+session IDs and workload families with at least three of each on both sides.
+
+Run with the same command, adding --calibration FILE and
+--calibration-sha256 REVIEWED_SHA256, and a fresh output directory. The digest
+must come from an independently reviewed profile. It binds the input bytes
+and does not authenticate the reference readings. The model fits log average
+package power as a function of CPU utilization. It rejects extrapolation
+in utilization or elapsed time and requires both individual and paired
+held-out errors to fall within a factor of 1.20 before adding the reference
+uncertainty. The reported comparison range combines observed pair variation,
+worst held-out log-ratio error and reference uncertainty. It is an empirical
+range, with no claimed confidence level or guarantee on novel workloads.
+A savings signal requires the upper end below 1. Preserve reports by workload
+and baseline. The method estimates gross CPU-package energy and cannot infer
+whole-system energy or carbon.
+
+This PR supplies the estimator and synthetic regression tests. It supplies
+no hardware-calibrated reference profile or new energy measurement.

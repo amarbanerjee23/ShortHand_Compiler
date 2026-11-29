@@ -2,6 +2,8 @@
 """Compare actual Optdigits inference runs and collect separate Cachegrind profiles."""
 import argparse
 import datetime
+import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -12,6 +14,7 @@ import sys
 
 import campaign
 import energy_status
+import package_energy_model
 from source_workload import prepare
 from systems_languages_benchmark import (
     write_c11_fp64_source,
@@ -75,6 +78,42 @@ def build(args, root, model):
     }
 
 
+def energy_context(energy):
+    affinity = os.sched_getaffinity(0)
+    if len(affinity) != 1:
+        raise ValueError('energy telemetry requires single-CPU affinity via taskset')
+    cpu = next(iter(affinity))
+    cpufreq = Path(f'/sys/devices/system/cpu/cpu{cpu}/cpufreq')
+
+    def setting(name):
+        try:
+            return (cpufreq / name).read_text().strip()
+        except OSError:
+            return None
+
+    controls = {name: setting(name) for name in (
+        'scaling_driver', 'scaling_governor', 'scaling_min_freq',
+        'scaling_max_freq', 'energy_performance_preference',
+    )}
+    hardware = energy['host']['hardware']
+    if not hardware or any(not hardware.get(key) for key in (
+            'vendor_id', 'cpu_family', 'model', 'stepping', 'microcode')):
+        raise ValueError('CPU identity and microcode are required for energy calibration')
+    if any(not controls[name] for name in controls if name != 'energy_performance_preference'):
+        raise ValueError('CPU power-policy settings are unavailable on this runner')
+    return {
+        'cpu': hardware, 'power_policy': controls, 'pinned_cpus': 1,
+        'feature_protocol': 'gnu_time_elapsed_and_cpu_v1',
+    }
+
+
+def read_calibration(args, context):
+    raw = args.calibration.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.calibration_sha256:
+        raise ValueError('calibration SHA-256 mismatch')
+    return package_energy_model.fit(json.loads(raw), context)
+
+
 def run(args):
     root = args.output
     root.mkdir(parents=True, exist_ok=False)
@@ -103,11 +142,16 @@ def run(args):
         'seed': SEED,
         'pairs_per_cell': args.pairs,
         'warmups_per_runner_per_cell': 2,
-        'repetitions': [1, 20],
+        'repetitions': [1, args.passes],
         'profile_repetitions': 1,
         'profiles_per_runner': 2,
         'energy': energy_status.status(),
     }
+    collect_energy = args.collect_energy_features or args.calibration is not None
+    context = energy_context(plan['energy']) if collect_energy else None
+    model_fit = read_calibration(args, context) if args.calibration else None
+    plan['energy_feature_context'] = context
+    plan['energy_calibration_sha256'] = args.calibration_sha256
     campaign.write(root / 'plan.json', plan)
     with (root / 'numpy-runtime.txt').open('w') as stream:
         subprocess.run([sys.executable, '-c', 'import numpy as np; np.show_runtime()'],
@@ -124,10 +168,20 @@ def run(args):
         fixtures = root / f'r{reps}'
         expected = campaign.load(fixtures / 'expected.json')
 
-        def trial(name, runner, prefix=()):
+        def trial(name, runner, telemetry=False):
+            prefix = []
+            if telemetry:
+                time_file = fixtures / (name + '.time')
+                prefix = ['/usr/bin/time', '-f', '%e %U %S', '-o', time_file, '--']
             record = campaign.command([*prefix, *commands[runner]], fixtures, name,
                                       expected['completed'], fixtures / 'input.txt', timeout=300)
             campaign.check_output(fixtures / record['stdout'], expected)
+            if telemetry:
+                elapsed, user, system = map(float, time_file.read_text().split())
+                # GNU time's output is quantized to hundredths of a second.
+                # Small windows are unsuitable for utilization-based inference.
+                return {'elapsed_seconds': elapsed, 'cpu_seconds': user + system,
+                        'predictions': expected['completed']}
             return record['elapsed_ms']
 
         for warmup in range(2):
@@ -147,11 +201,31 @@ def run(args):
             samples[peer][block] = {
                 runner: trial(f'{peer}-{block:02}-{runner}', runner) for runner in order
             }
+        energy_pairs = {}
+        if collect_energy and reps == args.passes:
+            for peer, block, order in schedule:
+                energy_pairs.setdefault(peer, {})[block] = {
+                    runner: trial(f'energy-{peer}-{block:02}-{runner}', runner, telemetry=True)
+                    for runner in order
+                }
+            campaign.write(fixtures / 'energy-features.json', energy_pairs)
+            if energy_context(energy_status.status()) != context:
+                raise ValueError('energy measurement context changed during the comparison')
         for peer, blocks in samples.items():
             pairs = [blocks[block] for block in range(args.pairs)]
             comparison = campaign.energy_statistics.compare(
                 [pair['shorthand'] for pair in pairs], [pair[peer] for pair in pairs], seed=SEED)
+            energy = {'status': 'unavailable', 'reason': 'no compatible calibration supplied'}
+            if model_fit and peer in energy_pairs:
+                try:
+                    energy = package_energy_model.estimate(
+                        model_fit, list(energy_pairs[peer].values()), peer)
+                except ValueError as exc:
+                    energy = {'status': 'unavailable', 'reason': str(exc)}
+            elif model_fit:
+                energy['reason'] = 'one-pass cell has no calibration telemetry'
             results.append({
+                'package_energy': energy,
                 'baseline': peer,
                 'repetitions': reps,
                 'completed_predictions': expected['completed'],
@@ -198,7 +272,16 @@ def main():
     parser.add_argument('--pairs', type=int, choices=range(4, 101, 2), default=10, metavar='EVEN_4_TO_100')
     for tool in ('clang', 'clang++', 'rustc', 'go', 'valgrind'):
         parser.add_argument('--' + tool.replace('++', 'xx'), default=tool)
-    run(parser.parse_args())
+    parser.add_argument('--passes', type=int, default=20, metavar='2_TO_10000')
+    parser.add_argument('--collect-energy-features', action='store_true')
+    parser.add_argument('--calibration', type=Path)
+    parser.add_argument('--calibration-sha256')
+    args = parser.parse_args()
+    if not 2 <= args.passes <= 10000:
+        parser.error('--passes must be within [2, 10000]')
+    if bool(args.calibration) != bool(args.calibration_sha256):
+        parser.error('--calibration and --calibration-sha256 must be supplied together')
+    run(args)
 
 
 if __name__ == '__main__':
