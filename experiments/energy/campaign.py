@@ -134,7 +134,7 @@ def prepare(args):
     print(f'plan={out / "plan.json"}\nplan_sha256={sha(out / "plan.json")}')
 
 
-def command(argv, directory, name, completed=1, stdin=None, timeout=1800):
+def command(argv, directory, name, completed=1, stdin=None, timeout=1800, *, cwd=None):
     """Whole subprocess window includes startup/imports/I/O and process teardown."""
     argv = list(map(str, argv))
     with contextlib.ExitStack() as stack:
@@ -146,7 +146,7 @@ def command(argv, directory, name, completed=1, stdin=None, timeout=1800):
         # A watchdog bounds execution while wait() wakes on child completion.
         expired = threading.Event()
         with subprocess.Popen(argv, stdin=inp, stdout=stdout, stderr=stderr,
-                              env=dict(os.environ, **ENV)) as result:
+                              env=dict(os.environ, **ENV), cwd=cwd) as result:
             def expire():
                 expired.set()
                 result.kill()

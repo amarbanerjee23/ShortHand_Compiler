@@ -1,8 +1,23 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `44229e041355c1e362f89bfb835f6cf96ca6d97b`
+Comparison base: `6f400ad74da67b8e7bc72c0e379823a093606f02`
 
 ## Current PR evidence
+
+### PR134 native inference comparison and calibrated package-energy estimator
+
+The retained Optdigits run verified identical predictions across Shorthand,
+C11, C++17, Rust, Go and Python/NumPy. In the 20-pass cell, Shorthand recorded
+81.3% lower end-to-end latency than Python/NumPy and 29.7% lower latency than
+C++17. The C11 and Rust comparisons were inconclusive at that workload size.
+See [the full comparison](../experiments/energy/NATIVE_INFERENCE_COMPARISON.md).
+
+The optional estimator checks a hash-pinned reference with disjoint training
+and held-out sessions and workload families, then reports model estimates only
+for compatible runs. No qualified reference was available for the retained
+Optdigits run, and no J/inference result or savings claim is made for it.
+The CI profile runs synthetic estimator regressions. The original profiling
+failure was the missing update to this required benchmark document.
 
 ### Evidence-integrity repair after PR132
 
