@@ -1,0 +1,100 @@
+name: Shorthand wall energy per verified Optdigits prediction
+author: ShortHand Compiler project
+description: Matched FP64 classifiers, six implementations and a repeated Shorthand control.
+services:
+  shorthand-lab:
+    image: python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    command: ["sleep", "infinity"]
+    folder-destination: /study
+    setup-commands:
+      - command: >-
+          grep '^numpy==' /study/tests/ai_application/requirements-ai-baseline-linux-x64-py312.txt |
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r /dev/stdin
+        shell: bash
+      - command: python /study/experiments/energy/wall_meter/workload.py setup
+        shell: bash
+flow:
+  - name: Optdigits 20 passes block 0
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 20 --block 0
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 500 passes block 0
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 500 --block 0
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 500 passes block 1
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 500 --block 1
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 20 passes block 1
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 20 --block 1
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 20 passes block 2
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 20 --block 2
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 500 passes block 2
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 500 --block 2
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 500 passes block 3
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 500 --block 3
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 20 passes block 3
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 20 --block 3
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 20 passes block 4
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 20 --block 4
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 500 passes block 4
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 500 --block 4
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 500 passes block 5
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 500 --block 5
+        shell: bash
+        log-stdout: true
+  - name: Optdigits 20 passes block 5
+    container: shorthand-lab
+    commands:
+      - type: console
+        command: python /study/experiments/energy/wall_meter/workload.py block --passes 20 --block 5
+        shell: bash
+        log-stdout: true
