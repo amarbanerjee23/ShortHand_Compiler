@@ -1,8 +1,23 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `6f400ad74da67b8e7bc72c0e379823a093606f02`
+Comparison base: `e55ad89f9f5d27002e3472060bfd697714a1b4b1`
 
 ## Current PR evidence
+
+
+### Extended CPU inference benchmark
+
+The follow-up to PR134 adds a two-session CPU benchmark with source
+classification, resident ONNX classification and static affine AOT
+scenarios. The [report and CSV tables](../experiments/energy/results/2026-11-29-extended/BENCHMARK.md)
+include the workload-size crossover against NumPy, the direct C++ ONNX
+comparison and the AOT batch-size trade-off. The run used the PR134 merge
+revision for the compiler and runtimes. The resident harness accepts a path
+to GNU time and preserves its existing default.
+
+Joules per inference were unavailable throughout the capture. The runner had
+no qualified package-energy counter or compatible calibration profile.
+
 
 ### PR134 native inference comparison and calibrated package-energy estimator
 
