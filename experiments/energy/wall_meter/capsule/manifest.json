@@ -1,0 +1,49 @@
+{
+  "compiler_sha256": "631a1cd9c597a5cd9645694dcacbd3425348b7536faf9b2a660b759d07049ac8",
+  "llvm_ir_sha256": "f2a70728c703797cc3160c3649c4d08be09ad703b843461526af2f4d6e972f8c",
+  "lowering": "compile",
+  "model_sha256": "7b01987979b64b8f864aa1b9dff8475c4342348d304c217042502714075e85ff",
+  "source_revision": "e55ad89f9f5d27002e3472060bfd697714a1b4b1",
+  "strip_version": "GNU strip (GNU Binutils for Debian) 2.44",
+  "targets": {
+    "c11": {
+      "elf_sha256": "b882d23c2d3507defe3933f0455d01085a20be3c4e23367ab09a3ea50f9cf2c6",
+      "original_elf_sha256": "6b70f2ed9cd4f798dd40b25604ab5398c9445e8e6e51dedb0a43756c73bd7041",
+      "source": "c11.c",
+      "source_sha256": "f6569288d6b878a5a48f5ecb15af2b7eb2986275448323847ed0214ad2b498e7"
+    },
+    "cpp17": {
+      "elf_sha256": "0c62deedc698464b6dd97b7b88b9a950b1461f4e2827840a4842bc288ea72b66",
+      "original_elf_sha256": "6c042c7b41510c32ce03b5b6ec22253c12785dd1d4a35cc42c5de1c3f2794ab3",
+      "source": "cpp17.cpp",
+      "source_sha256": "25400b4126d3d07454f24dbb7955e74bbfc83adefb5c6224dd1370e860d03104"
+    },
+    "go": {
+      "elf_sha256": "47c23277111bcafb355b2841d82f1dd0ba3e440ac364a9ef0d1c9103f8e9e597",
+      "original_elf_sha256": "83327dc2616d979cfe3a40c3de526c75504d5d0700dd650008455b1f91eebd10",
+      "source": "go.go",
+      "source_sha256": "04f61875edd89030e91cf947e7a77f1b4e1f9e2fc1afe5d829e629c9a0823569"
+    },
+    "rust": {
+      "elf_sha256": "5b230c7950724305865dd68ad39ebce1e600d6a864004d2c9118d933de51759c",
+      "original_elf_sha256": "885e08d47eaef8e1a4c9b605a6fc1db35a872e33179770eca9a927931351c133",
+      "source": "rust.rs",
+      "source_sha256": "e8cbe425d7b885578cffdfab342c20d81e67da4b707bd63cd2305dc76bde164c"
+    },
+    "shorthand": {
+      "elf_sha256": "18ca6ba66d7daf3dcdfdcf2bc3d2be91b049764dbbedb8cb4b3a17c3d65c1958",
+      "original_elf_sha256": "adb3ea2b2fa7723339f134d08d0ac93faab07e97ba3dd8c328b8c2b7ac6b858c",
+      "source": "classifier.short",
+      "source_sha256": "b966a237441bf827bf5d6c50fa5058b098f061717087d052707a2800ad98f0ea"
+    }
+  },
+  "versions": {
+    "cachegrind": "valgrind-3.24.0",
+    "clang": "Debian clang version 19.1.7 (3+b1)",
+    "clangxx": "Debian clang version 19.1.7 (3+b1)",
+    "go": "go version go1.24.4 linux/amd64",
+    "numpy": "2.3.5",
+    "python": "3.12.14",
+    "rustc": "rustc 1.85.1 (4eb161250 2025-03-15) (built from a source tarball)"
+  }
+}

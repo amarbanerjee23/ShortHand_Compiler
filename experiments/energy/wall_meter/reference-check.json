@@ -1,0 +1,195 @@
+{
+  "run_id": "206a8d86-5afe-4f02-af07-a4f0e91c257d",
+  "source_commit": "c585a365c1394b4b4322837e075b6f6f7e4aeea4",
+  "measurement_software_commit": "067bd5005b368ecc20de6815488de71b70aeb9e6",
+  "machine_id": 7,
+  "description": "Independent control workload. The denominator is sysbench events.",
+  "raw_sha256": {
+    "run": "f3b416da60e6a4dcb687b5b0bbc34698d93ad0d34a75bee0fd95714c4e63a0d3",
+    "stats": "0a6b1b5e2e61164d16087dd98fd713152a37c6984e6386bea613c1ad70d58560",
+    "measurements": "cea7cbefb39f51c3059daf8948a9419b00a1db8d5d8c7fa20e5c2d435670b037",
+    "logs": "8460043d3a64b86ae3d5c3c309eb0ae6536acc244812ef7e8c29a95ca3ed9ebb"
+  },
+  "checks": [
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 1 Thread",
+      "start_us": 1796036438372600,
+      "end_us": 1796036454495822,
+      "lo_uJ": 455860703,
+      "provider_total_uJ": 459701310,
+      "hi_uJ": 459701310,
+      "sysbench_events": 5000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 2 Threads",
+      "start_us": 1796036455495355,
+      "end_us": 1796036472060237,
+      "lo_uJ": 565608903,
+      "provider_total_uJ": 570558603,
+      "hi_uJ": 570558603,
+      "sysbench_events": 10000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 3 Threads",
+      "start_us": 1796036473059681,
+      "end_us": 1796036490036298,
+      "lo_uJ": 675230784,
+      "provider_total_uJ": 680862870,
+      "hi_uJ": 680862870,
+      "sysbench_events": 15000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 4 Threads",
+      "start_us": 1796036491035739,
+      "end_us": 1796036513622196,
+      "lo_uJ": 897457914,
+      "provider_total_uJ": 903928017,
+      "hi_uJ": 903928017,
+      "sysbench_events": 20000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 5 Threads",
+      "start_us": 1796036514621647,
+      "end_us": 1796036542951697,
+      "lo_uJ": 1124812670,
+      "provider_total_uJ": 1130403828,
+      "hi_uJ": 1130403828,
+      "sysbench_events": 25000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 6 Threads",
+      "start_us": 1796036543951144,
+      "end_us": 1796036577794516,
+      "lo_uJ": 1344287602,
+      "provider_total_uJ": 1350518100,
+      "hi_uJ": 1350518100,
+      "sysbench_events": 30000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 7 Threads",
+      "start_us": 1796036578793991,
+      "end_us": 1796036618297853,
+      "lo_uJ": 1570628460,
+      "provider_total_uJ": 1575807439,
+      "hi_uJ": 1575807439,
+      "sysbench_events": 35000
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Sleep 120",
+      "start_us": 1796036619297308,
+      "end_us": 1796036739390317,
+      "lo_uJ": 1745072268,
+      "provider_total_uJ": 1748047497,
+      "hi_uJ": 1748047497,
+      "sysbench_events": null
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "phase": "Stress 8 Threads Time Limit 600",
+      "start_us": 1796036740389982,
+      "end_us": 1796037340498963,
+      "lo_uJ": 23839111643,
+      "provider_total_uJ": 23844100218,
+      "hi_uJ": 23844100218,
+      "sysbench_events": null
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 1 Thread",
+      "start_us": 1796036438372600,
+      "end_us": 1796036454495822,
+      "lo_uJ": 191109418,
+      "provider_total_uJ": 191792156,
+      "hi_uJ": 191792156,
+      "sysbench_events": 5000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 2 Threads",
+      "start_us": 1796036455495355,
+      "end_us": 1796036472060237,
+      "lo_uJ": 285407813,
+      "provider_total_uJ": 287061621,
+      "hi_uJ": 287061621,
+      "sysbench_events": 10000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 3 Threads",
+      "start_us": 1796036473059681,
+      "end_us": 1796036490036298,
+      "lo_uJ": 373890181,
+      "provider_total_uJ": 376228803,
+      "hi_uJ": 376228803,
+      "sysbench_events": 15000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 4 Threads",
+      "start_us": 1796036491035739,
+      "end_us": 1796036513622196,
+      "lo_uJ": 497813361,
+      "provider_total_uJ": 499587103,
+      "hi_uJ": 499587103,
+      "sysbench_events": 20000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 5 Threads",
+      "start_us": 1796036514621647,
+      "end_us": 1796036542951697,
+      "lo_uJ": 624615460,
+      "provider_total_uJ": 626231182,
+      "hi_uJ": 626231182,
+      "sysbench_events": 25000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 6 Threads",
+      "start_us": 1796036543951144,
+      "end_us": 1796036577794516,
+      "lo_uJ": 754588938,
+      "provider_total_uJ": 755320993,
+      "hi_uJ": 755320993,
+      "sysbench_events": 30000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 7 Threads",
+      "start_us": 1796036578793991,
+      "end_us": 1796036618297853,
+      "lo_uJ": 883597775,
+      "provider_total_uJ": 886091854,
+      "hi_uJ": 886091854,
+      "sysbench_events": 35000
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Sleep 120",
+      "start_us": 1796036619297308,
+      "end_us": 1796036739390317,
+      "lo_uJ": 54021379,
+      "provider_total_uJ": 54202652,
+      "hi_uJ": 54202652,
+      "sysbench_events": null
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "phase": "Stress 8 Threads Time Limit 600",
+      "start_us": 1796036740389982,
+      "end_us": 1796037340498963,
+      "lo_uJ": 13536583792,
+      "provider_total_uJ": 13538076528,
+      "hi_uJ": 13538076528,
+      "sysbench_events": null
+    }
+  ]
+}
