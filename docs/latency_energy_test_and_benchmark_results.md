@@ -1,8 +1,25 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `e55ad89f9f5d27002e3472060bfd697714a1b4b1`
+Comparison base: `fc5411b29b51dead8326c7158c52018b011d07da`
 
 ## Current PR evidence
+
+
+### Battery-discharge benchmark and timing-only verification
+
+The [battery protocol](../experiments/energy/BATTERY_CROSSOVER.md) adds
+balanced Shorthand/baseline and Shorthand/Shorthand windows, matched job
+schedules, prediction and deadline checks, and a manifest-based replay.
+Battery mode rejects unavailable sensors, plugged-in power, insufficient
+discharge, and invalid gauge traces. Estimates use the gross device
+battery boundary. The A/A control and counter quantization widen the
+comparison interval.
+
+The [timing-only verification](../experiments/energy/results/2026-11-30-battery-timing/RESULTS.md)
+ran the compiled FP64 classifier at 20, 100 and 500 passes. Prediction
+checks and replay passed. There was no compatible Linux battery gauge on the
+runner, so joules per inference are unavailable.
+
 
 
 ### Extended CPU inference benchmark
