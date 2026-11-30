@@ -1,0 +1,41 @@
+{
+  "boundary": null,
+  "cells": [
+    {
+      "energy_status": "unavailable",
+      "gauge_joules_per_inference": null,
+      "paired_difference_j_per_inference": null,
+      "passes": 20,
+      "predictions_per_window": 71880,
+      "response_median_seconds": {
+        "baseline": 0.11892408500000329,
+        "shorthand": 0.03270365300005551
+      }
+    },
+    {
+      "energy_status": "unavailable",
+      "gauge_joules_per_inference": null,
+      "paired_difference_j_per_inference": null,
+      "passes": 100,
+      "predictions_per_window": 359400,
+      "response_median_seconds": {
+        "baseline": 0.16588507999995272,
+        "shorthand": 0.11594618500004117
+      }
+    },
+    {
+      "energy_status": "unavailable",
+      "gauge_joules_per_inference": null,
+      "paired_difference_j_per_inference": null,
+      "passes": 500,
+      "predictions_per_window": 1797000,
+      "response_median_seconds": {
+        "baseline": 0.21792218799998864,
+        "shorthand": 0.3692981880000161
+      }
+    }
+  ],
+  "mode": "timing_only",
+  "publication_claim_authorized": false,
+  "schema": "shorthand.battery_crossover.v1"
+}

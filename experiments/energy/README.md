@@ -418,3 +418,8 @@ python3 scripts/generate_sota_comparison_graphs.py
 See the [Optdigits inference comparison](NATIVE_INFERENCE_COMPARISON.md) for
 the reproducible Shorthand, C, C++, Rust, Go and Python/NumPy experiment with
 separate Cachegrind instruction captures.
+
+## Battery-discharge crossover benchmark
+
+The [battery crossover protocol](BATTERY_CROSSOVER.md) compares verified,
+rate-matched fresh-process inference using a Linux battery fuel gauge.
