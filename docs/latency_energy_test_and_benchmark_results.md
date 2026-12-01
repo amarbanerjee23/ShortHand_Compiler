@@ -1,12 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `fc5411b29b51dead8326c7158c52018b011d07da`
+Comparison base: `7d64fa7742e50b35091862317e8702c5fd803267`
 
 ## Current PR evidence
 
 ### Wall-metered Optdigits comparison
 
-The [protocol, proof and reproduction commands](../experiments/energy/wall_meter/README.md) cover six matched FP64 implementations on a public measurement machine. Independent replay enclosed all nine published control-phase totals on each of the wall and CPU-package channels. These control measurements belong to sysbench. The Shorthand workload requires its own run ID and raw trace.
+The [protocol, proof and reproduction commands](../experiments/energy/wall_meter/README.md) cover six matched FP64 implementations on a public measurement machine. Independent replay enclosed all nine published control-phase totals on each of the wall and CPU-package channels. These control measurements belong to sysbench. The [completed Shorthand lab run and data](../experiments/energy/results/2026-11-30-wall-meter/RESULTS.md) cover 446,806,080 predictions across 84 windows. All 24 phase totals passed replay. The identical-binary control exceeded its predeclared tolerance, leaving comparative verdicts unresolved.
 
 
 ### Extended CPU inference benchmark
