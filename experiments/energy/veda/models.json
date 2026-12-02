@@ -1,0 +1,10 @@
+{
+  "schema": "shorthand.veda.models.v1",
+  "provenance": "Hypothetical incremental event-cost models for sensitivity analysis. Unitless, uncalibrated. Counts cover user-space activity only.",
+  "features": ["Ir", "Dr", "Dw", "I1mr", "D1mr", "D1mw", "ILmr", "DLmr", "DLmw", "Bc", "Bi", "Bcm", "Bim"],
+  "families": [
+    {"id": "all-nonnegative", "mode": "cone", "relative_error": "0", "absolute_error": "0"},
+    {"id": "bounded-sensitivity", "mode": "box", "relative_error": "1/10", "absolute_error": "0",
+     "bounds": {"Ir":[1,2],"Dr":[0,2],"Dw":[0,2],"I1mr":[0,8],"D1mr":[0,8],"D1mw":[0,8],"ILmr":[0,64],"DLmr":[0,64],"DLmw":[0,64],"Bc":[0,1],"Bi":[0,1],"Bcm":[0,16],"Bim":[0,16]}}
+  ]
+}

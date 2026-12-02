@@ -1,8 +1,20 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `fc5411b29b51dead8326c7158c52018b011d07da`
+Comparison base: `7d64fa7742e50b35091862317e8702c5fd803267`
 
 ## Current PR evidence
+
+### VEDA software-only comparison
+
+All 28 fresh one-pass Cachegrind launches reproduced the Optdigits oracle.
+The identical-binary control passed on both cache geometries. The C++ exact
+solver and an independent witness verifier established a 92.41% lower bound
+on abstract event-cost savings versus Python/NumPy across the two specified
+model families and two geometries. Each native peer admitted a counterexample.
+The archived native timings yielded a 5.34× break-even average-power ratio
+versus Python/NumPy at 20 passes. Actual electricity savings remain undetermined.
+The [VEDA protocol and report](../experiments/energy/veda/README.md) include
+raw profiles, exact ratios, worst-case witnesses and replay commands.
 
 ### Wall-metered Optdigits comparison
 
