@@ -1,0 +1,886 @@
+{
+  "run_id": "c4f64eff-ae40-456d-9591-9e5e1649d961",
+  "revision": "7f235e01f12261b4497ed0f1b16b982d1c3acb94",
+  "machine_id": 7,
+  "gmt_hash": "067bd5005b368ecc20de6815488de71b70aeb9e6",
+  "provider_warnings": 0,
+  "phase_crosschecks": [
+    {
+      "phase": "Optdigits 20 passes block 0",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 832888231,
+      "total_uJ": 838043648,
+      "hi_uJ": 838043648
+    },
+    {
+      "phase": "Optdigits 500 passes block 0",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 824766072,
+      "total_uJ": 829124137,
+      "hi_uJ": 829124137
+    },
+    {
+      "phase": "Optdigits 500 passes block 1",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 821911320,
+      "total_uJ": 827304525,
+      "hi_uJ": 827304525
+    },
+    {
+      "phase": "Optdigits 20 passes block 1",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 836900585,
+      "total_uJ": 840973782,
+      "hi_uJ": 840973782
+    },
+    {
+      "phase": "Optdigits 20 passes block 2",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 835740323,
+      "total_uJ": 841397108,
+      "hi_uJ": 841397108
+    },
+    {
+      "phase": "Optdigits 500 passes block 2",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 826892380,
+      "total_uJ": 830247897,
+      "hi_uJ": 830247897
+    },
+    {
+      "phase": "Optdigits 500 passes block 3",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 824155662,
+      "total_uJ": 829775833,
+      "hi_uJ": 829775833
+    },
+    {
+      "phase": "Optdigits 20 passes block 3",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 838265537,
+      "total_uJ": 842954959,
+      "hi_uJ": 842954959
+    },
+    {
+      "phase": "Optdigits 20 passes block 4",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 841866523,
+      "total_uJ": 845314920,
+      "hi_uJ": 845314920
+    },
+    {
+      "phase": "Optdigits 500 passes block 4",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 827317377,
+      "total_uJ": 830741274,
+      "hi_uJ": 830741274
+    },
+    {
+      "phase": "Optdigits 500 passes block 5",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 824384595,
+      "total_uJ": 829561423,
+      "hi_uJ": 829561423
+    },
+    {
+      "phase": "Optdigits 20 passes block 5",
+      "metric": "psu_energy_ac_mcp_machine",
+      "lo_uJ": 837985854,
+      "total_uJ": 843725545,
+      "hi_uJ": 843725545
+    },
+    {
+      "phase": "Optdigits 20 passes block 0",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 377112605,
+      "total_uJ": 377391901,
+      "hi_uJ": 377391901
+    },
+    {
+      "phase": "Optdigits 500 passes block 0",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 369365638,
+      "total_uJ": 370929846,
+      "hi_uJ": 370929846
+    },
+    {
+      "phase": "Optdigits 500 passes block 1",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 370902453,
+      "total_uJ": 372068773,
+      "hi_uJ": 372068773
+    },
+    {
+      "phase": "Optdigits 20 passes block 1",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 382630608,
+      "total_uJ": 384372184,
+      "hi_uJ": 384372184
+    },
+    {
+      "phase": "Optdigits 20 passes block 2",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 384919181,
+      "total_uJ": 385695120,
+      "hi_uJ": 385695120
+    },
+    {
+      "phase": "Optdigits 500 passes block 2",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 375176863,
+      "total_uJ": 376837872,
+      "hi_uJ": 376837872
+    },
+    {
+      "phase": "Optdigits 500 passes block 3",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 376740527,
+      "total_uJ": 377197923,
+      "hi_uJ": 377197923
+    },
+    {
+      "phase": "Optdigits 20 passes block 3",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 387619185,
+      "total_uJ": 388967817,
+      "hi_uJ": 388967817
+    },
+    {
+      "phase": "Optdigits 20 passes block 4",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 389187063,
+      "total_uJ": 390049061,
+      "hi_uJ": 390049061
+    },
+    {
+      "phase": "Optdigits 500 passes block 4",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 376446452,
+      "total_uJ": 378741861,
+      "hi_uJ": 378741861
+    },
+    {
+      "phase": "Optdigits 500 passes block 5",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 376074632,
+      "total_uJ": 377339523,
+      "hi_uJ": 377339523
+    },
+    {
+      "phase": "Optdigits 20 passes block 5",
+      "metric": "cpu_energy_rapl_msr_component",
+      "lo_uJ": 388370159,
+      "total_uJ": 389718180,
+      "hi_uJ": 389718180
+    }
+  ],
+  "summary": [
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "shorthand",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        8.244683268410314e-06,
+        8.986774639831818e-06
+      ],
+      "shorthand_over_arm": [
+        1.0,
+        1.0
+      ],
+      "paired_ratio_envelope": [
+        1.0,
+        1.0
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "shorthand_repeat",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        8.090336904099425e-06,
+        8.87720206903481e-06
+      ],
+      "shorthand_over_arm": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "paired_ratio_envelope": [
+        0.9031096457421487,
+        1.1490334620453868
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "c11",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        7.644835190208991e-06,
+        8.512476281843196e-06
+      ],
+      "shorthand_over_arm": [
+        0.9685411148805108,
+        1.1755354322538565
+      ],
+      "paired_ratio_envelope": [
+        0.9360315333748974,
+        1.1894101505255392
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "cpp17",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        1.2649571817226241e-05,
+        1.3538626733212762e-05
+      ],
+      "shorthand_over_arm": [
+        0.6089748562300323,
+        0.7104410148961399
+      ],
+      "paired_ratio_envelope": [
+        0.5915037345136777,
+        0.7278112894666745
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "rust",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        7.2922416025165395e-06,
+        8.115138415491868e-06
+      ],
+      "shorthand_over_arm": [
+        1.0159633571586582,
+        1.2323747798935376
+      ],
+      "paired_ratio_envelope": [
+        0.9970726227283139,
+        1.2701616474765511
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "go",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        1.0047874833827984e-05,
+        1.0812568304427132e-05
+      ],
+      "shorthand_over_arm": [
+        0.7625092426037748,
+        0.894395560101547
+      ],
+      "paired_ratio_envelope": [
+        0.7390566302558361,
+        0.9175711888736303
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 20,
+      "arm": "python_numpy",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        5.3270267672200583e-05,
+        5.41048695163235e-05
+      ],
+      "shorthand_over_arm": [
+        0.1523833869689471,
+        0.16870151085277205
+      ],
+      "paired_ratio_envelope": [
+        0.1487515817146055,
+        0.17201568058245936
+      ],
+      "repeat_control_ratio": [
+        0.9287479550757518,
+        1.1108035111959507
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "shorthand",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        6.727845552773141e-06,
+        7.097089130031534e-06
+      ],
+      "shorthand_over_arm": [
+        1.0,
+        1.0
+      ],
+      "paired_ratio_envelope": [
+        1.0,
+        1.0
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "shorthand_repeat",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        6.725370432201818e-06,
+        7.111655954368392e-06
+      ],
+      "shorthand_over_arm": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "paired_ratio_envelope": [
+        0.9208825775363176,
+        1.0859273070230866
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "c11",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        5.6047142691522905e-06,
+        5.936737850120571e-06
+      ],
+      "shorthand_over_arm": [
+        1.1332562970818227,
+        1.2662713546510487
+      ],
+      "paired_ratio_envelope": [
+        1.1059287583025845,
+        1.3091518619368983
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "cpp17",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        6.5878177981821555e-06,
+        6.964564830272677e-06
+      ],
+      "shorthand_over_arm": [
+        0.9660109018627273,
+        1.0773050116823066
+      ],
+      "paired_ratio_envelope": [
+        0.9360466711671583,
+        1.1055970876634438
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "rust",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        6.15656659246893e-06,
+        6.5221419959191245e-06
+      ],
+      "shorthand_over_arm": [
+        1.0315392637852294,
+        1.1527673782840433
+      ],
+      "paired_ratio_envelope": [
+        0.9994446569374315,
+        1.1760700415338814
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "go",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        8.777443030050084e-06,
+        9.13582487015396e-06
+      ],
+      "shorthand_over_arm": [
+        0.7364245318178653,
+        0.8085599764913585
+      ],
+      "paired_ratio_envelope": [
+        0.7157882404298764,
+        0.8210236309047256
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "cpu_energy_rapl_msr_component",
+      "passes": 500,
+      "arm": "python_numpy",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        4.3338160591726954e-06,
+        4.81370921443146e-06
+      ],
+      "shorthand_over_arm": [
+        1.3976427019320394,
+        1.6376073726087799
+      ],
+      "paired_ratio_envelope": [
+        1.352422713301658,
+        1.662241082750306
+      ],
+      "repeat_control_ratio": [
+        0.9460307973195058,
+        1.0552711113204838
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "shorthand",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        1.8222808220104496e-05,
+        1.9961837340784022e-05
+      ],
+      "shorthand_over_arm": [
+        1.0,
+        1.0
+      ],
+      "paired_ratio_envelope": [
+        1.0,
+        1.0
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "shorthand_repeat",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        1.8108394246970258e-05,
+        2.0059234961432633e-05
+      ],
+      "shorthand_over_arm": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "paired_ratio_envelope": [
+        0.8623143201013215,
+        1.1480805085023642
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "c11",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        1.7570573882783034e-05,
+        1.9320362399910345e-05
+      ],
+      "shorthand_over_arm": [
+        0.943191843036498,
+        1.136094784037995
+      ],
+      "paired_ratio_envelope": [
+        0.898819993076337,
+        1.1945282377283022
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "cpp17",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        2.6902021067133495e-05,
+        2.8890066488128364e-05
+      ],
+      "shorthand_over_arm": [
+        0.6307638034544744,
+        0.7420199876793505
+      ],
+      "paired_ratio_envelope": [
+        0.6043850347403966,
+        0.7692058129484083
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "rust",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        1.6786604844880356e-05,
+        1.8727587452853522e-05
+      ],
+      "shorthand_over_arm": [
+        0.9730462221030978,
+        1.1891527515685854
+      ],
+      "paired_ratio_envelope": [
+        0.9288722747066414,
+        1.2590908947158272
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "go",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        2.2530829208016446e-05,
+        2.4287595452297038e-05
+      ],
+      "shorthand_over_arm": [
+        0.7502928091788948,
+        0.8859788140279196
+      ],
+      "paired_ratio_envelope": [
+        0.7254987549855646,
+        0.9016911309681386
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 20,
+      "arm": "python_numpy",
+      "blocks": 6,
+      "completed": 20701440,
+      "J_per_prediction": [
+        0.00011347742741567737,
+        0.00011533764206741174
+      ],
+      "shorthand_over_arm": [
+        0.1579953247999795,
+        0.17591020342452895
+      ],
+      "paired_ratio_envelope": [
+        0.1537773574564603,
+        0.1793942524962929
+      ],
+      "repeat_control_ratio": [
+        0.9084498115277582,
+        1.102352702759598
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "shorthand",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        1.4689305694676312e-05,
+        1.5535896981079578e-05
+      ],
+      "shorthand_over_arm": [
+        1.0,
+        1.0
+      ],
+      "paired_ratio_envelope": [
+        1.0,
+        1.0
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "shorthand_repeat",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        1.4672983560563902e-05,
+        1.5510260805045446e-05
+      ],
+      "shorthand_over_arm": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "paired_ratio_envelope": [
+        0.9402898959460297,
+        1.0652295907141578
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "c11",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        1.2985349795956223e-05,
+        1.3879511431088852e-05
+      ],
+      "shorthand_over_arm": [
+        1.0583445798944764,
+        1.196417287574157
+      ],
+      "paired_ratio_envelope": [
+        1.0503141693838878,
+        1.2265415185184585
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "cpp17",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        1.4512156464477833e-05,
+        1.5351779493600444e-05
+      ],
+      "shorthand_over_arm": [
+        0.9568471004159295,
+        1.070543652082832
+      ],
+      "paired_ratio_envelope": [
+        0.9489182966126558,
+        1.10191689824259
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "rust",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        1.3729995478575403e-05,
+        1.4584265697458727e-05
+      ],
+      "shorthand_over_arm": [
+        1.0072022821989515,
+        1.1315296501970553
+      ],
+      "paired_ratio_envelope": [
+        0.9871242215258643,
+        1.1571609027114313
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "go",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        1.935352935447969e-05,
+        2.0189670075125208e-05
+      ],
+      "shorthand_over_arm": [
+        0.7275654153840954,
+        0.8027423162216943
+      ],
+      "paired_ratio_envelope": [
+        0.7171047228484745,
+        0.8171370225521624
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    },
+    {
+      "metric": "psu_energy_ac_mcp_machine",
+      "passes": 500,
+      "arm": "python_numpy",
+      "blocks": 6,
+      "completed": 43128000,
+      "J_per_prediction": [
+        8.93716835930254e-06,
+        9.915975329252458e-06
+      ],
+      "shorthand_over_arm": [
+        1.4813777976375526,
+        1.7383466839257353
+      ],
+      "paired_ratio_envelope": [
+        1.4509307339941913,
+        1.8008262241346007
+      ],
+      "repeat_control_ratio": [
+        0.9470701930362074,
+        1.0588096767745927
+      ],
+      "repeat_control_within_5_percent": false,
+      "within_session_result": "unresolved"
+    }
+  ],
+  "archive_sha256": "2e575b0230d278891c2cf30450529374ec0d3dcb4c7248836e8c1f356d8ea830",
+  "source_response_sha256": {
+    "logs": "fe339e267351d55eaf8a774335b1a795d420fe0ef6c9f6cc02950871e05f01da",
+    "measurements": "b203ff9e62396c4830a31702899cd3edb61d9acac6a0ead63a647d9a89b31b83",
+    "run": "de9de828a3c1ad46340440ffb4ccfbad34256623e7e5242900449fb19f3ab08b",
+    "stats": "d9c5df31cb072f2869bb62472870c6e28275f97fb2413d39209fb7f878fd9e8e"
+  }
+}
