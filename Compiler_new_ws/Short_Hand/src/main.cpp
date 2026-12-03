@@ -58,7 +58,7 @@ struct ParsedSourceUnit {
 };
 
 static void print_usage() {
-    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file]\n");
+    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file]\n");
 }
 
 static bool has_output_arg(int argc, char *argv[]) {
@@ -67,7 +67,7 @@ static bool has_output_arg(int argc, char *argv[]) {
 
 static bool supported_mode(const std::string &mode) {
     return mode == "emit-mlir" || mode == "compile-mlir" || mode == "compile-aot" || mode == "compile-hybrid" || mode == "parse" || mode == "enterprise-check" || mode == "module-info" || mode == "module-graph" || mode == "package-sbom" || mode == "lock" ||
-           mode == "run" || mode == "print" || mode == "compile" || mode == "compile-bc" ||
+           mode == "run" || mode == "print" || mode == "compile" || mode == "compile-veda" || mode == "compile-bc" ||
            mode == "compile-native" || mode == "evidence" || mode == "c3eco-report" ||
            mode == "c3eco-check" || mode == "c3eco-workbook" || mode == "c3eco-migrate";
 }
@@ -560,9 +560,10 @@ int main(int argc, char *argv[])
         AST_Printer t;
         entry.program->accept(t);
     }
-    else if(mode == "compile")
+    else if(mode == "compile" || mode == "compile-veda")
     {
         IR_Generator c;
+        if (mode == "compile-veda") c.enableVedaInputSpecialization();
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);

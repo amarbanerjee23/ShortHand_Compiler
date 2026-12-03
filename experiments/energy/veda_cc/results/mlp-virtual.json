@@ -1,0 +1,46 @@
+{
+  "gcc-c11-lto": {
+    "binary_sha256": "cb013dc1622347a4c9827e2600d34222d431980b451a6684de5166375f77cef7",
+    "input_sha256": "6614ccf72642ee53a32be48156341b0895b0d0dbef1819cb5486a4a6a9edb642",
+    "oracle_sha256": "15f8113ada60e3534ab2a143ac0238fd73142149fff8338bf852deba6fedffa6",
+    "physical_energy_claim": false,
+    "simulator_sha256": "6b8032e5b5bc62f00bf908506d59b2a5da8d88ed7f3fff46c792d8318589df46",
+    "trace_sha256": "5895e80a10c0c0be7eb38bcb0b2a391a6d06bad4b1da80931c7e21b4261a762a",
+    "virtual": {
+      "compact": {
+        "data_misses": 5240,
+        "store_buffer_stalls": 6536,
+        "ticks": 1317284
+      },
+      "data_references": 347161,
+      "instructions": 958386,
+      "wide": {
+        "data_misses": 2485,
+        "store_buffer_stalls": 6185,
+        "ticks": 1340688
+      }
+    }
+  },
+  "sh-tiled-direct-lean": {
+    "binary_sha256": "6f5de2b4a498ebc5d4fd4518c64ad7a3cc5e4df8d9795cd08334b1a0814ed87f",
+    "input_sha256": "6614ccf72642ee53a32be48156341b0895b0d0dbef1819cb5486a4a6a9edb642",
+    "oracle_sha256": "15f8113ada60e3534ab2a143ac0238fd73142149fff8338bf852deba6fedffa6",
+    "physical_energy_claim": false,
+    "simulator_sha256": "6b8032e5b5bc62f00bf908506d59b2a5da8d88ed7f3fff46c792d8318589df46",
+    "trace_sha256": "c8f13645345fbe2ed811a0afb408744dc2488fae256e473a60414edd3b526a89",
+    "virtual": {
+      "compact": {
+        "data_misses": 6229,
+        "store_buffer_stalls": 16246,
+        "ticks": 783639
+      },
+      "data_references": 174981,
+      "instructions": 530471,
+      "wide": {
+        "data_misses": 4322,
+        "store_buffer_stalls": 9624,
+        "ticks": 858598
+      }
+    }
+  }
+}
