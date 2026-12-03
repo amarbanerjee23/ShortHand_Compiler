@@ -24,7 +24,13 @@ The archive supplies exact fractions and attaining weights. The broad cone permi
 | VEDA-2 | Verified optimality witnesses, passing identical-binary control and a strict advantage in every declared cell | Dimensionless minimum saving within these models and observed ranges |
 | VEDA-3 | Independently validated discrepancy bounds on compatible architectures, workloads and energy boundaries | Reserved. This implementation emits no VEDA-3 result |
 
-The output always sets physical savings authorization to false and measured joules to null. Missing trace fields, output disagreement, unmatched sample counts, inconsistent geometries or undefined box ratios stop report creation. A failed identical-binary control withholds every VEDA-2 verdict. The separate wall-meter experiment and its unresolved repeatability controls do not supply calibration here.
+The output always sets physical savings authorization to false and measured joules to null. Missing trace fields, output disagreement, unmatched sample counts, inconsistent geometries or undefined box ratios stop report creation. A failed identical-binary control withholds every VEDA-2 verdict.
+
+### Relationship to the physical Optdigits measurements
+
+Lab job 114147 measured the same classifier at **20 and 500 passes per process** on an Intel Core i5-6500. VEDA's event-cost certificate covers **one pass** under two virtual cache geometries. The lab's pooled wall-energy ranges for Shorthand and NumPy changed order between the two loads. On the identical-Shorthand control, the wall ratio spanned 0.9084–1.1024 at 20 passes and 0.9471–1.0588 at 500 passes. Both exceed the predeclared 0.95–1.05 band. The physical comparison therefore remains unresolved. The one-pass certificate and the native timing break-even ratios retain their original scope. The lab archive supplies no independently validated VEDA error bound.
+
+[Wall measurements, control results and offline replay data](https://github.com/amarbanerjee23/ShortHand_Compiler/blob/5eeea2b720c7076ca9d5536e0cabc856e59a183c/experiments/energy/results/2026-11-30-wall-meter/RESULTS.md)
 
 ## What the solver proves
 
