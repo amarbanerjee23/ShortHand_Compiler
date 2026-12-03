@@ -1,10 +1,12 @@
 # Whole-machine joules per verified inference
 
-This experiment asks how much electricity one specified computer draws at its AC inlet to return one correct Optdigits prediction, including process startup, input parsing, inference, output and verification. A public measurement lab supplies the instrument. The software associates the lab's readings with the work the programs actually complete. A host that exposes only execution time can run the correctness experiment and produces no energy figure.
+This experiment asks how much electricity one specified computer draws at its AC inlet to return one Optdigits prediction matching the reference implementation, including process startup, input parsing, inference, output and verification. A public measurement lab supplies the instrument. The software associates the lab's readings with the work the programs actually complete. A host that exposes only execution time can run the correctness experiment and produces no energy figure.
+
+Pure software on an unmetered host cannot uniquely recover absolute wall energy. For example, two executions can have the same instruction counts, predictions and runtime while a background component on one machine draws an extra 10 W. Over a 2-second run their wall energies differ by 20 J. An observable energy channel or a validated calibration is the additional evidence that breaks this ambiguity. This protocol obtains it through a software request to a public instrumented host.
 
 ## Measurement and proof
 
-Let the frozen FP64 model classify the same 1,797 held-out images over $p$ passes per process and $k$ successful process launches. The denominator is $N=1797pk$. Each process rotates input order on each pass, returns the last pass's entire ordered prediction vector and a checksum across all passes. The harness compares every launch byte-for-byte with the independent oracle and aborts the block on any failure. Repeated evaluations of these 1,797 images measure throughput on this workload. They do not increase the number of distinct test examples.
+Let the frozen FP64 model classify the same 1,797 held-out images over $p$ passes per process and $k$ successful process launches. The denominator is $N=1797pk$. Each process rotates input order on each pass, returns the last pass's entire ordered prediction vector and a checksum across all passes. The harness compares every launch byte-for-byte with the independent oracle and aborts the block on any failure. Repeated evaluations of these 1,797 images measure throughput on this workload. The classifier agrees with the ground-truth digit for 1,606 of the 1,797 images (89.37%). A verified inference means the implementation returned the reference prediction. The denominator includes all evaluated images.
 
 The Green Metrics Tool names the wall sensor `psu_energy_ac_mcp_machine`. Its MCP39F511N board samples active AC power. The provider converts each sample to integer microjoules using the preceding sampling interval. The first row has an estimated duration and is discarded. The secondary channel is `cpu_energy_rapl_msr_component`, CPU package 0. Its scope omits other power drawn at the inlet. Each channel has its own result.
 
@@ -40,20 +42,22 @@ The archived independent control is Green Coding Solutions' sysbench job `206a8d
 
 ## Reproduce
 
-Run from the repository root. The first two commands require only Python's standard library.
+Run from the repository root. The tests and both control replays require only Python's standard library. The plain control replay works offline from the retained energy samples.
 
 ```sh
 python3 -m unittest discover -s experiments/energy/wall_meter -p test_wall_meter.py -v
+python3 experiments/energy/wall_meter/reference.py
 python3 experiments/energy/wall_meter/reference.py /tmp/gmt-control --fetch
 python3.12 experiments/energy/wall_meter/workload.py all --workdir /tmp/new-opt-work
 ```
 
-The third command also requires Linux x86-64, glibc and the pinned NumPy wheel. The scenario installs the hash-locked wheel during setup. The five checked-in compressed executables originate from the same native comparison on compiler revision `e55ad89f9f5d27002e3472060bfd697714a1b4b1`. The capsule fixes the instructions across hosts. It is a research fixture. The manifest identifies the original and stripped ELF digests, source digests, tool versions, lowering and model. To regenerate, run the [native comparison](../NATIVE_INFERENCE_COMPARISON.md) with the published toolchain and 20 passes, then run `python3 experiments/energy/wall_meter/freeze.py CAPTURE NEW_CAPSULE`. Compare the manifest and executables. Paths and native toolchain build IDs can affect byte reproducibility.
+The local workload command also requires Linux x86-64, glibc and the pinned NumPy wheel. The scenario installs the hash-locked wheel during setup. The five checked-in compressed executables originate from the same native comparison on compiler revision `e55ad89f9f5d27002e3472060bfd697714a1b4b1`. The capsule fixes the instructions across hosts. It is a research fixture. The manifest identifies the original and stripped ELF digests, source digests, tool versions, lowering and model. To regenerate, run the [native comparison](../NATIVE_INFERENCE_COMPARISON.md) with the published toolchain and 20 passes, then run `python3 experiments/energy/wall_meter/freeze.py CAPTURE NEW_CAPSULE`. Compare the manifest and executables. Paths and native toolchain build IDs can affect byte reproducibility.
 
-Submit the public repository, branch, full commit SHA and `experiments/energy/wall_meter/usage_scenario.yml` to public machine 7 in one-off mode. The raw data and named phases must belong to the same successful run. Keep the measurement commit even if the pull request later gains a report commit. An independent reviewer can acquire the four provider responses and produce both the full JSON and a row per window using the command below. Retain the responses alongside the result because the public lab has a retention period.
+Submit the public repository, branch, full commit SHA and `experiments/energy/wall_meter/usage_scenario.yml` to public machine 7 in one-off mode. The raw data and named phases must belong to the same successful run. Keep the measurement commit even if the pull request later gains a report commit. An independent reviewer can acquire the four provider responses and produce both the full JSON and a row per window using the command below. The analyzer verifies the SHA-256 hashes of the downloaded responses, then saves the two complete energy time series, workload logs, phase totals and selected host metadata as `evidence.json.xz`. That archive can be replayed offline after the public data expire.
 
 ```sh
 python3 experiments/energy/wall_meter/analyze.py --fetch RUN_UUID --revision FULL_MEASURED_SHA --raw /tmp/new-gmt-raw --output /tmp/new-gmt-report
+python3 experiments/energy/wall_meter/analyze.py --archive /tmp/new-gmt-report/evidence.json.xz --revision FULL_MEASURED_SHA --output /tmp/new-replay
 ```
 
 [Submit a one-off measurement](https://metrics.green-coding.io/request.html) · [Dataset attribution and license](../../../tests/ai_application/data/README.md) · [Actual native build recipe](../native_inference_comparison.py)

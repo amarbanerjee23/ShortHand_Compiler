@@ -5,6 +5,7 @@ import bisect
 import csv
 import hashlib
 import json
+import lzma
 from pathlib import Path
 import re
 import uuid
@@ -125,6 +126,8 @@ def summarize(windows):
                 ratio = [sl/hi, su/lo] if arm != 'shorthand' else [1., 1.]
                 pairs = [[a['lo_uJ']/b['hi_uJ'], a['hi_uJ']/b['lo_uJ']]
                          for a, b in zip(group['shorthand'], group[arm])]
+                if arm == 'shorthand':
+                    pairs = [[1., 1.]]
                 result = 'unresolved'
                 if control_passed and arm not in ('shorthand', 'shorthand_repeat'):
                     if all(high < 1 for _, high in pairs):
@@ -185,22 +188,70 @@ def fetch(run_id, output):
     (output / 'sha256.json').write_text(json.dumps(hashes, indent=2) + '\n')
 
 
+def read_responses(raw):
+    expected = json.loads((raw / 'sha256.json').read_text())
+    result = {}
+    for key in ('run', 'measurements', 'logs', 'stats'):
+        data = (raw / (key + '.json')).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == expected[key], f'raw response hash mismatch: {key}')
+        payload = json.loads(data)
+        require(payload['success'] is True, 'unsuccessful response')
+        result[key] = payload['data']
+    return result, expected
+
+
+def replay_archive(raw, hashes):
+    # Preserve the observations used in the paper without republishing the lab's
+    # unrelated processes, networking, environment variables or other users' logs.
+    m = raw['run']
+    meta = {k: m[k] for k in ('id', 'uri', 'filename', 'commit_hash', 'machine_id', 'failed', 'start_measurement',
+                              'end_measurement', 'gmt_hash', 'warnings', 'phases')}
+    meta['measurement_config'] = {'configured_metric_providers': {
+        k: v for k, v in m['measurement_config']['configured_metric_providers'].items() if k in DOMAINS}}
+    specs = m.get('machine_specs', {})
+    meta['machine_specs'] = {k: specs[k] for k in ('Hardware Model', 'Hardware Vendor', 'Architecture',
+        'Memory Total', 'Operating System', 'Kernel Version', 'Scaling Governor', 'Current Clocksource',
+        'Turbo Boost (1=off)', 'RAPL Energy Filtering') if k in specs}
+    meta['cpu_model'] = specs.get('Cpu Info')
+    meta['containers'] = {name: {k: value for k, value in c.items() if k in ('cpuset', 'cpus', 'mem_limit')}
+                          for name, c in m.get('containers', {}).items()}
+    reduced = {name: {'data': {metric: entry for metric, entry in phase['data'].items() if metric in DOMAINS}}
+               for name, phase in raw['stats']['data'].items() if name in {phase_name(p,b) for p,b in phases()}}
+    logs = [entry for entry in raw['logs']['shorthand-lab'] if entry.get('type') == 'flow_command'
+            and entry.get('phase') == '[RUNTIME]']
+    return dict(source_response_sha256=hashes, run=meta, stats={'data': reduced},
+                measurements=[row for row in raw['measurements'] if row[2] in DOMAINS],
+                logs={'shorthand-lab': [{k: e[k] for k in ('type', 'phase', 'flow', 'stdout')} for e in logs]})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--raw', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--raw', type=Path, help='folder for the four original provider responses')
+    source.add_argument('--archive', type=Path, help='retained compressed replay evidence')
     parser.add_argument('--fetch', metavar='PUBLIC_RUN_UUID')
     parser.add_argument('--revision', required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.fetch:
+        if args.raw is None:
+            parser.error('--fetch needs --raw')
         fetch(args.fetch, args.raw)
-    def read(name):
-        return json.loads((args.raw / (name + '.json')).read_bytes())['data']
-    result = analyze(read('run'), read('measurements'), read('logs'), read('stats'), args.revision)
+    if args.raw:
+        raw, hashes = read_responses(args.raw)
+        if args.fetch:
+            require(raw['run']['id'] == args.fetch, 'API returned a different run')
+        data = replay_archive(raw, hashes)
+    else:
+        data = json.loads(lzma.decompress(args.archive.read_bytes()))
+    result = analyze(data['run'], data['measurements'], data['logs'], data['stats'], args.revision)
     args.output.mkdir(parents=True, exist_ok=False)
+    if args.raw:
+        evidence = json.dumps(data, sort_keys=True, separators=(',', ':')).encode()
+        (args.output / 'evidence.json.xz').write_bytes(lzma.compress(evidence))
     (args.output / 'report.json').write_text(json.dumps(result, indent=2) + '\n')
     with (args.output / 'windows.csv').open('w', newline='') as handle:
-        writer = csv.DictWriter(handle, fieldnames=result['windows'][0])
+        writer = csv.DictWriter(handle, fieldnames=result['windows'][0], lineterminator='\n')
         writer.writeheader()
         writer.writerows(result['windows'])
 

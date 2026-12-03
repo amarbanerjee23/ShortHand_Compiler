@@ -1,9 +1,10 @@
 import itertools
+import lzma
 import json
 import unittest
 from pathlib import Path
 from analyze import (CLOCK_MARGIN_US, DOMAINS, ORACLE, REPO, SCENARIO, WALL, Trace,
-                     analyze, parse_blocks, validate_records)
+                     analyze, parse_blocks, validate_records, replay_archive, summarize)
 from workload import ARMS, LAUNCHES, PREFIX, ROUNDS, phase_name, phases, schedule
 
 REV = 'a' * 40
@@ -102,6 +103,38 @@ class MeterTest(unittest.TestCase):
         stats['data'][meta['phases'][0]['name']]['data'][WALL]['unit'] = 'J'
         with self.assertRaises(ValueError):
             analyze(meta, rows, logs, stats, REV)
+
+    def test_portable_archive_replays_identically(self):
+        meta, rows, logs, stats = protocol()
+        meta['machine_specs'] = {'Environment Variables': 'private', 'Hardware Model': 'Test model'}
+        archive = replay_archive(dict(run=meta, measurements=rows, logs=logs, stats=stats), {})
+        self.assertNotIn('private', json.dumps(archive))
+        self.assertEqual(analyze(meta, rows, logs, stats, REV),
+                         analyze(archive['run'], archive['measurements'], archive['logs'], archive['stats'], REV))
+
+    def test_paired_direction_requires_every_block_and_clean_control(self):
+        windows = []
+        for p in LAUNCHES:
+            for b in range(ROUNDS):
+                for a in ARMS:
+                    e = {'cpp17': 120, 'go': 80}.get(a, 100)
+                    windows.append(dict(metric=WALL, passes=p, block=b, arm=a, lo_uJ=e, hi_uJ=e+1, completed=200))
+        def verdict(arm):
+            return next(r['within_session_result'] for r in summarize(windows) if r['arm'] == arm)
+        self.assertEqual(verdict('cpp17'), 'Shorthand used less in every block')
+        self.assertEqual(verdict('go'), 'Shorthand used more in every block')
+        windows[ARMS.index('cpp17')]['lo_uJ'] = 99
+        self.assertEqual(verdict('cpp17'), 'unresolved')
+        for w in windows:
+            if w['arm'] == 'shorthand_repeat':
+                w['hi_uJ'] *= 2
+        self.assertEqual(verdict('go'), 'unresolved')
+
+    def test_archived_public_meter_reference(self):
+        import reference
+        root = Path(__file__).resolve().parent
+        archive = json.loads(lzma.decompress((root/'reference-evidence.json.xz').read_bytes()))
+        self.assertEqual(reference.replay(archive), json.loads((root/'reference-check.json').read_bytes()))
 
     def test_corrupt_denominator_clock_or_digest_fails(self):
         meta, _, logs, _ = protocol()
