@@ -83,6 +83,8 @@ private:
     void refineIntervalFromCondition(AST_EXPRESSION_RULE *cond, bool branch_taken);
     bool tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
     void promoteConstantGlobalArrays();
+    bool specialize_veda_input = false;
+    llvm::FunctionCallee inputByteReader();
     llvm::Function *ensureFastReadI32();
     llvm::Function *ensureFastReadF64();
     void optimizeModuleForNative();
@@ -104,6 +106,7 @@ private:
     static const int UMINUS = 1;
 public:
     IR_Generator();
+    void enableVedaInputSpecialization() { specialize_veda_input = true; }
     virtual ~IR_Generator();
     void dump();
     bool dumpBitcode();

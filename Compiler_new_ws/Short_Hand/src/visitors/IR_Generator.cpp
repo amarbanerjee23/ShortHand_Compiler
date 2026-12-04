@@ -767,6 +767,21 @@ void IR_Generator::promoteConstantGlobalArrays() {
     }
 }
 
+FunctionCallee IR_Generator::inputByteReader() {
+    auto *type = FunctionType::get(i32Ty(), {}, false);
+    auto standard = module->getOrInsertFunction("getchar_unlocked", type);
+    if (!specialize_veda_input) return standard;
+    // Dots keep this private protocol outside the source identifier namespace.
+    // A separately linked LTO provider can specialize the native libc access.
+    // Standalone bitcode retains the original byte-reader semantics.
+    const char *symbol = "sh.veda.getchar.v1";
+    if (auto *existing = module->getFunction(symbol)) return existing;
+    auto *fallback = Function::Create(type, GlobalValue::WeakAnyLinkage, symbol, module);
+    IRBuilder<> builder(BasicBlock::Create(ShortGlobalContext, "entry", fallback));
+    builder.CreateRet(builder.CreateCall(standard));
+    return fallback;
+}
+
 Function *IR_Generator::ensureFastReadI32() {
     if (!module) return nullptr;
     if (Function *existing = module->getFunction("__sh_read_i32")) return existing;
@@ -776,8 +791,7 @@ Function *IR_Generator::ensureFastReadI32() {
     Argument *def_arg = reader_fn->getArg(0);
     def_arg->setName("default_val");
 
-    FunctionType *getchar_type = FunctionType::get(i32Ty(), {}, false);
-    FunctionCallee getchar_fn = module->getOrInsertFunction("getchar_unlocked", getchar_type);
+    FunctionCallee getchar_fn = inputByteReader();
 
     IRBuilder<> b(ShortGlobalContext);
     BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
@@ -889,8 +903,7 @@ Function *IR_Generator::ensureFastReadF64() {
     Argument *def_arg = reader_fn->getArg(0);
     def_arg->setName("default_val");
 
-    FunctionType *getchar_type = FunctionType::get(i32Ty(), {}, false);
-    FunctionCallee getchar_fn = module->getOrInsertFunction("getchar_unlocked", getchar_type);
+    FunctionCallee getchar_fn = inputByteReader();
     FunctionType *strtod_type = FunctionType::get(f64Ty(), {i8PtrTy(), i8PtrTy()}, false);
     FunctionCallee strtod_fn = module->getOrInsertFunction("strtod", strtod_type);
 

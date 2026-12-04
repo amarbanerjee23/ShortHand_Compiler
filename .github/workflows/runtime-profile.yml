@@ -50,7 +50,7 @@ jobs:
           set -euo pipefail
           APT_SOURCES=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo apt-get "${APT_SOURCES[@]}" update
-          sudo apt-get "${APT_SOURCES[@]}" install -y build-essential clang-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv time flex bison libfl-dev libssl-dev curl binutils strace libgmp-dev valgrind
+          sudo apt-get "${APT_SOURCES[@]}" install -y build-essential clang-18 lld-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv time flex bison libfl-dev libssl-dev curl binutils strace libgmp-dev valgrind
       - name: Verify VEDA certificates and independent profiler controls
         run: |
           set -euo pipefail
@@ -93,6 +93,13 @@ jobs:
           sha256sum build-profile/shorthand_ai_qualify > profile-output/executable.sha256
           clang++-18 --version > profile-output/compiler.txt
           lscpu --json > profile-output/lscpu.json
+      - name: Test opt-in native plans and replay VEDA comparisons
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror experiments/energy/veda_cc/microarchitecture.cpp -o /tmp/veda-trace
+          SHORTHAND_COMPILER="$PWD/build-profile/short_hand" VEDA_SIMULATOR=/tmp/veda-trace VEDA_SOLVER=/tmp/veda-solver \
+            baseline-venv/bin/python -m unittest discover -s experiments/energy/veda_cc -v
       - name: Verify profiling and application boundaries
         run: |
           set -euo pipefail

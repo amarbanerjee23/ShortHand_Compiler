@@ -1,8 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `c62073e2b558884e82f478987c95f663d8ac082b`
+Comparison base: `8b39e3112a8822efb4ad06d783f3e457d3cf64c1`
 
 ## Current PR evidence
+
+### VEDA-guided native compiler comparison
+
+Four correctness-checked campaigns compared five opt-in Shorthand plans on Optdigits and a three-layer MLP at one and 20 passes. Across both declared coefficient families and cache geometries, one-pass Optdigits establishes at least 1.29% lower modelled event cost against the repository C11 and 34.33% against its C++17 implementation. The 20-pass Optdigits comparison admits counterexamples against both. Each hand-optimized GCC and Clang peer also admits a counterexample in every campaign. Actual electricity savings remain unqualified. The [full report, raw captures and replay commands](../experiments/energy/veda_cc/README.md) include all four campaigns, virtual-core receipts and the wall-meter control disposition.
 
 ### VEDA software-only comparison
 
