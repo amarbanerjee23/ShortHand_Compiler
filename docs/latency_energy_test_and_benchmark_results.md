@@ -1,8 +1,17 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `ba804b399bbf92e72a3f64ce8ea29ae49e395535`
+Comparison base: `91fd49b71c709210f73fc85b356b8dd2674a8731`
 
 ## Current PR evidence
+
+### Meter-free physics-grounded E3 energy model, llvm-mca kernel analysis, and matched C/C++ baselines
+
+Added [the physics_bench suite](../experiments/energy/physics_bench/README.md) implementing:
+- Physically bounded `E3` energy intervals (`desktop-7nm-e3`, `server-22nm-e3`) combining `duration_ns` static leakage (`pJ/ns`) with Horowitz/Molka picojoule-per-event bounds, solved via the exact GMP rational solver (`veda/solver.cpp`), plus nonnegative ridge regression with distribution-free split-conformal prediction intervals.
+- Static microarchitectural kernel throughput/IPC analysis via `llvm-mca` (`Cycles`, `Total uOps`, `IPC`, `Block RThroughput`).
+- Matched C11 (`fread + strtod`) and idiomatic C++17 (`fread + std::from_chars`, avoiding `iostream` confounding) baselines compiled with both Clang `-O3` and GCC `-O3`, plus OLS marginal-slope regression $y(p) = y_{\text{startup+IO}} + p \cdot y_{\text{pass}}$.
+
+All outputs emit `evidence_class: "E3"`, `physical_energy_measured: false`, and `claim_authorized: false`. No physical electricity savings are claimed.
 
 ### Exhaustive cross-platform language test suite and CI gate
 
