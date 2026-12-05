@@ -1,0 +1,11 @@
+int i, sum;
+i = 0;
+sum = 0;
+start:
+i = i + 1;
+goto done if i > 6;
+goto start if i == 3;
+sum = sum + i;
+goto start;
+done:
+print i, sum;

@@ -325,6 +325,12 @@ jobs:
           ./core_control > /tmp/shorthand_arm64_native.out
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_arm64_native.out
 
+      - name: Run comprehensive cross-mode language suite (Linux arm64)
+        run: |
+          SHORTHAND_BIN="$PWD/build-arm64/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-arm64/libshorthand_runtime.a" \
+            bash tests/language_comprehensive/run_comprehensive_suite.sh
+
       - name: Install upgrade uninstall Linux arm64 SDK lifecycle
         run: bash scripts/check_installed_sdk_lifecycle.sh "$PWD/build-arm64" "$PWD/stage-arm64" "$PWD/consumer-arm64"
 
@@ -380,6 +386,14 @@ jobs:
           test -x core_control
           ./core_control > /tmp/shorthand_macos_native.out
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_macos_native.out
+
+      - name: Run comprehensive cross-mode language suite (macOS arm64)
+        run: |
+          export PATH="$(brew --prefix llvm@18)/bin:${PATH}"
+          SHORTHAND_BIN="$PWD/build-macos/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-macos/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER="$(brew --prefix llvm@18)/bin/clang++" \
+            bash tests/language_comprehensive/run_comprehensive_suite.sh
 
       - name: Install upgrade uninstall macOS arm64 SDK lifecycle
         run: bash scripts/check_installed_sdk_lifecycle.sh "$PWD/build-macos" "$PWD/stage-macos" "$PWD/consumer-macos"
@@ -479,6 +493,15 @@ jobs:
             exit 1
           fi
           grep -Fq '[SHD7001]' /tmp/shorthand_windows_divzero_native.err
+
+      - name: Run comprehensive cross-mode language suite (Windows x64)
+        run: |
+          set -euo pipefail
+          export PATH="/ucrt64/bin:/usr/bin:${PATH}"
+          SHORTHAND_BIN="$PWD/build-windows/short_hand.exe" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-windows/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER=clang++ \
+            bash tests/language_comprehensive/run_comprehensive_suite.sh
 
       - name: Install upgrade uninstall Windows SDK lifecycle
         run: |

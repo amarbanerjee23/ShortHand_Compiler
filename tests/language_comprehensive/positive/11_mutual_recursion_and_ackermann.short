@@ -1,0 +1,44 @@
+int trace_sum;
+
+def int is_even(int n;) {
+    if n == 0 {
+        return 1;
+    }
+    return is_odd(n - 1);
+};
+
+def int is_odd(int n;) {
+    if n == 0 {
+        return 0;
+    }
+    return is_even(n - 1);
+};
+
+def int ack(int m; int n;) {
+    if m == 0 {
+        return n + 1;
+    }
+    if n == 0 {
+        return ack(m - 1, 1);
+    }
+    return ack(m - 1, ack(m, n - 1));
+};
+
+def void sum_until(int limit; int stop;) {
+    int i, j;
+    loop i = 0, 1, limit {
+        loop j = 0, 1, limit {
+            if i * limit + j >= stop {
+                return;
+            }
+            trace_sum = trace_sum + i + j;
+        }
+    }
+    return;
+};
+
+trace_sum = 0;
+sum_until(5, 13);
+print is_even(0), is_odd(0), is_even(14), is_odd(14), is_even(15), is_odd(15);
+print ack(0, 5), ack(2, 3), ack(3, 3);
+print trace_sum;

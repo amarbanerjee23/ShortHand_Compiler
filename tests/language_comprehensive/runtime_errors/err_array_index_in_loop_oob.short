@@ -1,0 +1,6 @@
+int a[4], i, sum;
+sum = 0;
+loop i = 0, 1, 5 {
+    sum = sum + a[i];
+}
+print sum;

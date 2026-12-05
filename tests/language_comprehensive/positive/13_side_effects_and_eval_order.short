@@ -1,0 +1,21 @@
+int g, a[4], idx_map[4];
+bool b1, b2, b3;
+
+def int bump(int step;) {
+    g = g + step;
+    return g;
+};
+
+g = 0;
+a[0] = 10; a[1] = 20; a[2] = 30; a[3] = 40;
+idx_map[0] = 3; idx_map[1] = 1; idx_map[2] = 0; idx_map[3] = 2;
+
+print "once", a[bump(2)], g;
+a[bump(1)] = a[bump(0)] + 5;
+print "after_assign", a[3], g;
+print "nested_idx", a[idx_map[0]], a[idx_map[3]];
+
+b1 = (1 < 2) && (3 <= 3) && (4 != 5);
+b2 = (1 > 2) || (2 == 2);
+b3 = b1 == b2;
+print "bools", b1, b2, b3, b1 != false;

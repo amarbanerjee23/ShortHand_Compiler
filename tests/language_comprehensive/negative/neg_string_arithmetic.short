@@ -1,0 +1,3 @@
+string s;
+s = "a" + "b";
+print s;

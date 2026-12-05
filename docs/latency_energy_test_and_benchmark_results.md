@@ -1,8 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `8b39e3112a8822efb4ad06d783f3e457d3cf64c1`
+Comparison base: `ba804b399bbf92e72a3f64ce8ea29ae49e395535`
 
 ## Current PR evidence
+
+### Exhaustive cross-platform language test suite and CI gate
+
+Expanded [the comprehensive language test runner](../tests/language_comprehensive/run_comprehensive_suite.sh) to 81 scenarios (25 positive 5-way parity tests across interpreter, `lli`, `-O0`, `-O2`, and `-O3`; 18 dynamic/domain runtime error tests; 33 compile-time negative tests; 2 multi-file module 3-way parity + lockfile tests; CLI mode checks; and `-O1` optimization parity). Made the runner portable across Linux, macOS, and Windows (UCRT64/MSYS2) and wired it into CTest (`language_comprehensive`) and mandatory PR CI jobs (`ubuntu-core`, `linux-arm64`, `macos-arm64`, `windows-x64`). This is a correctness/portability test change and makes no energy or performance claim.
 
 ### VEDA-guided native compiler comparison
 

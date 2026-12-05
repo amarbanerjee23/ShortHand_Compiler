@@ -1,0 +1,42 @@
+int r_i;
+float r_f;
+double r_d;
+bool r_b;
+string r_s;
+
+def int mix_i(int a; float b; double c; bool d; string s;) {
+    if d {
+        return a + 10;
+    }
+    return a - 10;
+};
+
+def float mix_f(int a; float b; double c;) {
+    return b * 2.0 + c - 1.5;
+};
+
+def double mix_d(double x; double y; bool flag;) {
+    if flag {
+        return x / y;
+    }
+    return x * y;
+};
+
+def bool mix_b(int a; int b; float f1; float f2;) {
+    return (a < b) && (f1 <= f2);
+};
+
+def string mix_s(string a; string b; bool pick_first;) {
+    if pick_first {
+        return a;
+    }
+    return b;
+};
+
+r_i = mix_i(5, 1.5, 2.5, true, "tag");
+r_f = mix_f(3, 2.25, 4.0);
+r_d = mix_d(9.0, 2.0, true);
+r_b = mix_b(2, 5, 1.25, 1.25);
+r_s = mix_s("yes", "no", mix_b(1, 2, 0.5, 1.0));
+print r_i, r_f, r_d, r_b, r_s;
+print mix_i(5, 1.5, 2.5, false, "tag"), mix_d(3.0, 4.0, false), mix_s("yes", "no", false);

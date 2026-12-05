@@ -1,0 +1,37 @@
+double A[16], B[16], C[16];
+double sum, best_val, rf, cf;
+int r, c, k, best_idx;
+
+rf = 0.0;
+loop r = 0, 1, 4 {
+    cf = 0.0;
+    loop c = 0, 1, 4 {
+        A[r * 4 + c] = 0.25 * (rf + 1.0) - 0.125 * cf;
+        B[r * 4 + c] = 0.5 * (cf + 1.0) + 0.1 * rf;
+        C[r * 4 + c] = 0.0;
+        cf = cf + 1.0;
+    }
+    rf = rf + 1.0;
+}
+
+loop r = 0, 1, 4 {
+    loop c = 0, 1, 4 {
+        sum = 0.0;
+        loop k = 0, 1, 4 {
+            sum = sum + A[r * 4 + k] * B[k * 4 + c];
+        }
+        C[r * 4 + c] = sum;
+    }
+}
+
+best_val = C[0];
+best_idx = 0;
+loop k = 1, 1, 16 {
+    if C[k] > best_val {
+        best_val = C[k];
+        best_idx = k;
+    }
+}
+
+print C[0], C[5], C[10], C[15];
+print best_idx, best_val;

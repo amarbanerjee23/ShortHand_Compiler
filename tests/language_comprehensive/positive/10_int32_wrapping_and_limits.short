@@ -1,0 +1,12 @@
+int max_i, min_i, big, neg_min, q1, r1, q2, r2;
+max_i = 2147483647;
+min_i = -2147483647 - 1;
+big = 46341;
+neg_min = -min_i;
+q1 = min_i / 1;
+r1 = min_i % 2;
+q2 = 0 / -1;
+r2 = 0 % -1;
+print max_i + 1, min_i - 1, neg_min;
+print big * big;
+print q1, r1, q2, r2;
