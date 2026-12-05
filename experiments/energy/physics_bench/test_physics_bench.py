@@ -1,0 +1,149 @@
+"""Unit and integration tests for physics_bench (E3 physical bounds, conformal calibration, llvm-mca, matched C/C++)."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from physics_bench.mca import analyze_asm, extract_function_asm_from_s, find_llvm_mca
+from physics_bench.models import (
+    FEATURES,
+    energy_pj_bounds,
+    exact_dominance_interval,
+    fit_conformal_e3,
+    predict_conformal_e3,
+)
+from physics_bench.study import compile_matched_arms, fit_marginal_slope, run_verified_timings
+from source_workload import prepare
+from wall_meter.workload import oracle
+
+
+class PhysicsModelsTests(unittest.TestCase):
+    def test_energy_pj_bounds_includes_static_and_dynamic(self) -> None:
+        obs = {
+            "duration_ns": 1_000_000,  # 1 ms -> 4..12 mJ = 4e9..1.2e10 pJ static
+            "Ir": 1_000_000,
+            "DLmr": 1_000,
+        }
+        lo, hi = energy_pj_bounds(obs, "desktop-7nm-e3")
+        self.assertGreater(lo, 0)
+        self.assertGreater(hi, lo)
+        with self.assertRaises(ValueError):
+            energy_pj_bounds({"Ir": -1}, "desktop-7nm-e3")
+
+    def test_exact_dominance_with_gmp_solver(self) -> None:
+        solver = os.environ.get("VEDA_SOLVER")
+        if not solver or not Path(solver).is_file():
+            self.skipTest("VEDA_SOLVER not configured")
+
+        cand = [{"duration_ns": 2_000_000, "Ir": 10_000_000, "Dr": 3_000_000, "DLmr": 500}]
+        base = [{"duration_ns": 5_000_000, "Ir": 25_000_000, "Dr": 8_000_000, "DLmr": 4_000}]
+        res = exact_dominance_interval(solver, "desktop-7nm-e3", cand, base)
+        self.assertEqual(res["evidence_class"], "E3")
+        self.assertFalse(res["physical_energy_measured"])
+        self.assertFalse(res["claim_authorized"])
+        self.assertTrue(res["strict_e3_dominance"])
+        self.assertLess(Fraction(res["max_ratio_exact"]), 1)
+
+        # If candidate has higher duration_ns, static power defeats dominance
+        slower_cand = [{"duration_ns": 20_000_000, "Ir": 10_000_000, "Dr": 3_000_000, "DLmr": 500}]
+        res2 = exact_dominance_interval(solver, "server-22nm-e3", slower_cand, base)
+        self.assertFalse(res2["strict_e3_dominance"])
+        self.assertGreaterEqual(Fraction(res2["max_ratio_exact"]), 1)
+
+    def test_split_conformal_e3_coverage_and_validation(self) -> None:
+        rng = random.Random(42)
+
+        def make_row() -> tuple[dict[str, float], float]:
+            dur = rng.uniform(1e6, 1e7)
+            ir = rng.uniform(1e6, 5e7)
+            dlmr = rng.uniform(100.0, 2e4)
+            obs = {"duration_ns": dur, "Ir": ir, "DLmr": dlmr}
+            # True synthetic energy (pJ) with bounded noise
+            true_pj = 8000.0 * dur + 20.0 * ir + 3000.0 * dlmr + rng.uniform(-5e7, 5e7)
+            return obs, max(0.0, true_pj)
+
+        train = [make_row() for _ in range(30)]
+        calib = [make_row() for _ in range(25)]
+        model = fit_conformal_e3(train, calib, features=("duration_ns", "Ir", "DLmr"), alpha=0.10)
+        self.assertEqual(model["evidence_class"], "E3")
+        self.assertFalse(model["physical_energy_measured"])
+        self.assertFalse(model["claim_authorized"])
+
+        covered = 0
+        for _ in range(50):
+            obs, target = make_row()
+            est, lo, hi = predict_conformal_e3(model, obs)
+            self.assertLessEqual(lo, est)
+            self.assertLessEqual(est, hi)
+            if lo <= target <= hi:
+                covered += 1
+        self.assertGreaterEqual(covered, 40)  # >= 80% on 50 draws for 90% nominal
+
+        with self.assertRaises(ValueError):
+            fit_conformal_e3(train[:3], calib)
+        with self.assertRaises(ValueError):
+            fit_conformal_e3(train + [({"Ir": 1.0}, -5.0)], calib)
+
+
+class McaAndMatchedBenchmarkTests(unittest.TestCase):
+    def test_llvm_mca_on_compiled_kernel(self) -> None:
+        if not find_llvm_mca():
+            self.skipTest("llvm-mca not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "kernel.c"
+            asm = Path(tmp) / "kernel.s"
+            src.write_text(
+                "double dot64(const double *a, const double *b) {\n"
+                "  double s = 0.0;\n"
+                "  for (int i = 0; i < 64; ++i) s += a[i] * b[i];\n"
+                "  return s;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["clang", "-O3", "-march=x86-64-v3", "-S", str(src), "-o", str(asm)], check=True)
+            fn_asm = extract_function_asm_from_s(asm, "dot64")
+            metrics = analyze_asm(fn_asm, mcpu="x86-64-v3", iterations=50)
+            self.assertGreater(metrics["total_cycles"], 0)
+            self.assertGreater(metrics["total_uops"], 0)
+            self.assertGreater(metrics["ipc"], 0.0)
+            self.assertGreater(metrics["block_rthroughput"], 0.0)
+
+    def test_matched_c11_cpp17_oracle_parity_and_marginal_slope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare(root / "p1", 1)
+            prepare(root / "p5", 5)
+            model = json.loads((root / "p1" / "model.json").read_text(encoding="utf-8"))
+            stdin1 = (root / "p1" / "input.txt").read_bytes()
+            stdin5 = (root / "p5" / "input.txt").read_bytes()
+            exp1 = oracle(root / "p1")[1]
+            exp5 = oracle(root / "p5")[1]
+
+            compiler = os.environ.get("SHORTHAND_COMPILER")
+            arms1 = compile_matched_arms(root / "bin1", model, 1, compiler)
+            arms5 = compile_matched_arms(root / "bin5", model, 5, compiler)
+
+            res1 = run_verified_timings(arms1, stdin1, exp1, repeats=2)
+            res5 = run_verified_timings(arms5, stdin5, exp5, repeats=2)
+
+            for arm in arms1:
+                self.assertIn(arm, res1)
+                self.assertIn(arm, res5)
+                slope = fit_marginal_slope([(1, res1[arm]["median_ms"]), (5, res5[arm]["median_ms"])])
+                self.assertGreater(slope["intercept_startup_io"], -1.0)
+                self.assertIn("slope_per_pass", slope)
+
+
+if __name__ == "__main__":
+    unittest.main()

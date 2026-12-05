@@ -100,6 +100,8 @@ jobs:
           c++ -std=c++17 -O2 -Wall -Wextra -Werror experiments/energy/veda_cc/microarchitecture.cpp -o /tmp/veda-trace
           SHORTHAND_COMPILER="$PWD/build-profile/short_hand" VEDA_SIMULATOR=/tmp/veda-trace VEDA_SOLVER=/tmp/veda-solver \
             baseline-venv/bin/python -m unittest discover -s experiments/energy/veda_cc -v
+          VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build-profile/short_hand" \
+            python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
       - name: Verify profiling and application boundaries
         run: |
           set -euo pipefail
