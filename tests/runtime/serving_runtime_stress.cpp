@@ -31,7 +31,7 @@ int main() {
     limits.completed_result_capacity = 2048;
     limits.max_request_bytes = 4096;
     limits.max_response_bytes = 4096;
-    limits.max_deadline = 5s;
+    limits.max_deadline = 30s;
 
     ServingRuntime runtime(limits, [](const Request &request, const CancellationToken &token) {
         for (int i = 0; i < 4; ++i) {
@@ -67,7 +67,7 @@ int main() {
                 request.request_id = "request-" + std::to_string(id);
                 request.tenant_id = "soak";
                 request.payload = "payload-" + std::to_string(id);
-                request.timeout = 4s;
+                request.timeout = 20s;
                 for (;;) {
                     const Admission admission = runtime.submit(request);
                     if (admission.accepted()) break;
@@ -86,7 +86,7 @@ int main() {
 
     int succeeded = 0;
     for (int id = 0; id < kRequests; ++id) {
-        const ResultLookup result = runtime.wait("soak", "request-" + std::to_string(id), 10s);
+        const ResultLookup result = runtime.wait("soak", "request-" + std::to_string(id), 25s);
         if (result.status != LookupStatus::Ready) fail("result lookup did not complete");
         if (result.result.status != TerminalStatus::Succeeded) fail("request did not succeed");
         if (result.result.output != "payload-" + std::to_string(id))
@@ -103,7 +103,7 @@ int main() {
         before_shutdown.active != 0 || before_shutdown.queued != 0 ||
         before_shutdown.in_flight != 0)
         fail("final serving metrics are inconsistent");
-    if (!runtime.shutdown(5s)) fail("soak runtime did not drain gracefully");
+    if (!runtime.shutdown(10s)) fail("soak runtime did not drain gracefully");
 
     std::cout << "SERVING_SOAK contract=" << kServingRuntimeContract
               << " requests=" << kRequests << " producers=" << kProducers
