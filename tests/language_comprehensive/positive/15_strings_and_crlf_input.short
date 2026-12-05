@@ -1,0 +1,14 @@
+string s1, s2;
+int n;
+float f;
+bool flag;
+
+def string echo_str(string msg;) {
+    return msg;
+};
+
+read n, f, flag;
+s1 = "alpha";
+s2 = "";
+print s1, s2, echo_str("beta");
+print n, f, flag;

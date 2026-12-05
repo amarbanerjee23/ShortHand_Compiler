@@ -1,0 +1,17 @@
+float a, b, c, d;
+double arr[3];
+
+def double poly(double x; double k;) {
+    return x * x * k - 0.5 * x + 1.25;
+};
+
+a = -0.0;
+b = 0.1 + 0.2;
+c = 1.0 / 3.0;
+d = 0.000001 * 1000000.0;
+arr[0] = poly(2.5, 1.5);
+arr[1] = poly(-1.25, 0.5);
+arr[2] = arr[0] / 2.0 - arr[1];
+print a, b, c, d;
+print arr[0], arr[1], arr[2];
+print arr[0] > arr[1], arr[1] <= 2.5, a == 0.0;

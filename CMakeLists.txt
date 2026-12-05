@@ -744,6 +744,15 @@ if(SHORTHAND_BUILD_TESTING)
   )
 
   add_test(
+    NAME language_comprehensive
+    COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_comprehensive/run_comprehensive_suite.sh
+  )
+  set_tests_properties(language_comprehensive PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
+  )
+
+  add_test(
     NAME runtime_production_packaging
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_runtime_production_packaging.sh
   )

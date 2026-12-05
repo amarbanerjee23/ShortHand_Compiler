@@ -1,0 +1,4 @@
+def int take_int(int a;) {
+    return a;
+};
+print take_int("not_int");

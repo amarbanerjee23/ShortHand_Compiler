@@ -1,0 +1,12 @@
+int a, b, c;
+double x, y;
+a = 20 - 5 - 3;
+b = 48 / 4 / 2;
+c = 29 % 10 % 4;
+print a, b, c;
+print -(-5), -(-a + b), 1 + 2 * 3 - 4 * 5 / 2;
+print 3 < 4, 4 < 4, 4 <= 4, 5 <= 4, 5 > 4, 4 > 4, 4 >= 4, 3 >= 4, 7 == 7, 7 != 8;
+x = 1.5;
+y = 2.5;
+print x < y, x <= 1.5, y > x, y >= 2.5, x == 1.5, x != y;
+print (true && true) == true, (true && false) == false, (false || true) == true, (false || false) == false;

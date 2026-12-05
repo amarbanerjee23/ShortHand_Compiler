@@ -1,0 +1,2 @@
+goto missing_lbl;
+print 1;

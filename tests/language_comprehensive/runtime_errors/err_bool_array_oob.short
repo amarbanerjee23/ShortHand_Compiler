@@ -1,0 +1,5 @@
+bool flags[3];
+int i;
+i = 2 + 1;
+flags[i] = true;
+print flags[0];

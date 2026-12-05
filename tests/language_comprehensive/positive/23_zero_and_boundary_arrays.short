@@ -1,0 +1,15 @@
+int a[1], idx;
+float f[1];
+bool b[1];
+
+def int zero_fn() {
+    return 0;
+};
+
+idx = zero_fn();
+a[idx] = 123;
+f[0] = -4.25;
+b[idx] = true;
+print a[0], a[zero_fn()], f[idx], b[0];
+a[0] = a[0] + 7;
+print a[0];

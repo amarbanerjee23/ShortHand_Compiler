@@ -1,0 +1,4 @@
+float w[3];
+int i;
+i = 0 - 1;
+print w[i];

@@ -1,0 +1,6 @@
+int x;
+def void v() {
+    return;
+};
+x = v();
+print x;

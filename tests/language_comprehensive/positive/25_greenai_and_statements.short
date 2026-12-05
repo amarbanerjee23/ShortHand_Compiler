@@ -1,0 +1,6 @@
+int inf_count, watts, secs;
+inf_count = 1000;
+watts = 50;
+secs = 10;
+greenai("edge_v1", inf_count, watts, secs);
+greenai("zero_energy", 500, 0, 10);
