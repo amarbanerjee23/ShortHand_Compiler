@@ -5,24 +5,29 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import platform
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+from physics_bench.mca import analyze_asm, extract_function_asm_from_s, find_llvm_mca
+from physics_bench.models import energy_pj_bounds, exact_dominance_interval
 from source_workload import prepare
+from veda.collect import GEOMETRIES, summary as parse_cachegrind_summary
 from wall_meter.workload import oracle
 
 
 def _c_array_double(values: list[float]) -> str:
     return ", ".join(repr(float(v)) for v in values)
 
-
-import os
 
 def emit_matched_c11_source(model: dict[str, Any]) -> str:
     """Emit matched C11 using fread + strtod (no stdio-lock overhead)."""
@@ -253,45 +258,293 @@ def run_verified_timings(
     return results
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Meter-free matched C/C++ marginal-slope benchmark")
-    parser.add_argument("workdir", type=Path)
-    parser.add_argument("--compiler", type=Path, default=None)
-    parser.add_argument("--passes", type=int, nargs="+", default=[1, 5, 20])
-    parser.add_argument("--repeats", type=int, default=5)
-    args = parser.parse_args()
+def capture_cachegrind_events(
+    exe: Path,
+    stdin_bytes: bytes,
+    expected_stdout: bytes,
+    geometry_name: str = "small",
+    valgrind_exe: str | None = None,
+) -> dict[str, int]:
+    """Run one verified Cachegrind capture and return the 13 microarchitectural event counts."""
+    valgrind = valgrind_exe or shutil.which("valgrind")
+    if not valgrind:
+        raise RuntimeError("valgrind not found in PATH")
+    if geometry_name not in GEOMETRIES:
+        raise ValueError(f"unknown Cachegrind geometry: {geometry_name}")
+    settings = GEOMETRIES[geometry_name]
+    with tempfile.TemporaryDirectory() as tmp:
+        cg_out = Path(tmp) / "cachegrind.out"
+        cmd = [
+            valgrind,
+            "--tool=cachegrind",
+            "--cache-sim=yes",
+            "--branch-sim=yes",
+            f"--cachegrind-out-file={cg_out}",
+            *settings,
+            str(exe),
+        ]
+        proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"cachegrind failed ({proc.returncode}): {proc.stderr.decode(errors='replace')}")
+        if proc.stdout != expected_stdout:
+            raise AssertionError(f"{exe.name} output mismatch under Cachegrind")
+        lines = cg_out.read_text(encoding="utf-8", errors="replace").splitlines()
+    return parse_cachegrind_summary(lines, settings)
 
-    prep_dir = args.workdir / "fixture"
+
+def run_mca_comparison(
+    workdir: Path,
+    model: dict[str, Any],
+    mcpu: str = "x86-64-v3",
+    iterations: int = 50,
+) -> dict[str, Any]:
+    """Compare static microarchitectural kernel throughput of matched C11 and C++17 arms via llvm-mca."""
+    mca = find_llvm_mca()
+    if not mca or platform.machine() not in ("x86_64", "AMD64"):
+        return {"available": False, "reason": "llvm-mca or x86_64 host unavailable"}
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    c_src = workdir / "mca_c11.c"
+    cpp_src = workdir / "mca_cpp17.cpp"
+    c_asm = workdir / "mca_c11.s"
+    cpp_asm = workdir / "mca_cpp17.s"
+    c_src.write_text(emit_matched_c11_source(model), encoding="utf-8")
+    cpp_src.write_text(emit_matched_cpp17_source(model), encoding="utf-8")
+
+    subprocess.run(
+        ["clang", "-std=c11", "-O3", f"-march={mcpu}", "-fno-fast-math", "-ffp-contract=off", "-S", str(c_src), "-o", str(c_asm)],
+        check=True,
+    )
+    subprocess.run(
+        ["clang++", "-std=c++17", "-O3", f"-march={mcpu}", "-fno-fast-math", "-ffp-contract=off", "-S", str(cpp_src), "-o", str(cpp_asm)],
+        check=True,
+    )
+
+    c_metrics = analyze_asm(extract_function_asm_from_s(c_asm, "main"), mcpu=mcpu, iterations=iterations)
+    cpp_metrics = analyze_asm(extract_function_asm_from_s(cpp_asm, "main"), mcpu=mcpu, iterations=iterations)
+    return {
+        "available": True,
+        "mcpu": mcpu,
+        "iterations": iterations,
+        "arms": {
+            "c11_clang": c_metrics,
+            "cpp17_clang": cpp_metrics,
+        },
+        "cpp17_over_c11_ratios": {
+            "total_cycles": cpp_metrics["total_cycles"] / c_metrics["total_cycles"],
+            "total_uops": cpp_metrics["total_uops"] / c_metrics["total_uops"],
+            "ipc": cpp_metrics["ipc"] / c_metrics["ipc"],
+            "block_rthroughput": cpp_metrics["block_rthroughput"] / c_metrics["block_rthroughput"],
+        },
+    }
+
+
+def run_comparative_sweep(
+    workdir: Path,
+    passes: list[int] | None = None,
+    repeats: int = 3,
+    compiler_bin: str | Path | None = None,
+    solver_exe: str | Path | None = None,
+    families: tuple[str, ...] = ("desktop-7nm-e3", "server-22nm-e3"),
+    geometry: str = "small",
+    baselines: tuple[str, ...] = ("c11_clang", "cpp17_clang"),
+    with_cachegrind: bool = True,
+    with_mca: bool = True,
+) -> dict[str, Any]:
+    """Run a multi-pass comparative E3 ratio sweep across physical box families."""
+    pass_list = list(passes or [1, 5, 20, 50])
+    prep_dir = workdir / "fixture"
     prepare(prep_dir, 1)
     model = json.loads((prep_dir / "model.json").read_text(encoding="utf-8"))
-    stdin_bytes = (prep_dir / "input.txt").read_bytes()
 
     by_pass: dict[int, dict[str, Any]] = {}
-    for p in args.passes:
-        p_dir = args.workdir / f"p{p}"
+    observations_by_pass: dict[int, dict[str, dict[str, int]]] = {}
+    e3_bounds_by_pass: dict[int, dict[str, dict[str, list[float]]]] = {}
+    dominance_by_pass: dict[int, dict[str, dict[str, dict[str, Any]]]] = {}
+
+    valgrind = shutil.which("valgrind") if with_cachegrind else None
+    solver_path = str(solver_exe) if solver_exe and Path(solver_exe).is_file() else None
+
+    for p in pass_list:
+        p_dir = workdir / f"p{p}"
         prepare(p_dir / "oracle", p)
         p_stdin = (p_dir / "oracle" / "input.txt").read_bytes()
         expected = oracle(p_dir / "oracle")[1]
-        arms = compile_matched_arms(p_dir / "bin", model, p, args.compiler)
-        by_pass[p] = run_verified_timings(arms, p_stdin, expected, repeats=args.repeats)
+        arms = compile_matched_arms(p_dir / "bin", model, p, compiler_bin)
+        timings = run_verified_timings(arms, p_stdin, expected, repeats=repeats)
+        by_pass[p] = timings
+
+        if valgrind:
+            cg_arms = [a for a in ("shorthand", *baselines) if a in arms]
+            obs_map: dict[str, dict[str, int]] = {}
+            bounds_map: dict[str, dict[str, list[float]]] = {}
+            for arm_name in cg_arms:
+                ev = capture_cachegrind_events(arms[arm_name], p_stdin, expected, geometry_name=geometry, valgrind_exe=valgrind)
+                ev["duration_ns"] = int(round(timings[arm_name]["median_ms"] * 1_000_000.0))
+                obs_map[arm_name] = ev
+                bounds_map[arm_name] = {}
+                for fam in families:
+                    lo, hi = energy_pj_bounds(ev, fam)
+                    bounds_map[arm_name][fam] = [float(lo) / 1e6, float(hi) / 1e6]  # uJ
+            observations_by_pass[p] = obs_map
+            e3_bounds_by_pass[p] = bounds_map
+
+            if solver_path and "shorthand" in obs_map:
+                dom_fam: dict[str, dict[str, Any]] = {}
+                for fam in families:
+                    dom_fam[fam] = {}
+                    for base_name in baselines:
+                        if base_name not in obs_map:
+                            continue
+                        dom = exact_dominance_interval(solver_path, fam, [obs_map["shorthand"]], [obs_map[base_name]])
+                        dom_fam[fam][base_name] = {
+                            "min_ratio": dom["min_ratio"],
+                            "max_ratio": dom["max_ratio"],
+                            "min_ratio_exact": dom["min_ratio_exact"],
+                            "max_ratio_exact": dom["max_ratio_exact"],
+                            "strict_e3_dominance": dom["strict_e3_dominance"],
+                        }
+                dominance_by_pass[p] = dom_fam
 
     slopes: dict[str, dict[str, float]] = {}
-    if len(args.passes) >= 2:
-        arm_names = list(by_pass[args.passes[0]].keys())
+    if len(pass_list) >= 2:
+        arm_names = list(by_pass[pass_list[0]].keys())
         for arm in arm_names:
-            pts = [(p, by_pass[p][arm]["median_ms"]) for p in args.passes]
+            pts = [(p, by_pass[p][arm]["median_ms"]) for p in pass_list]
             slopes[arm] = fit_marginal_slope(pts)
 
-    report = {
-        "schema": "shorthand.physics_bench.study.v1",
+    mca_report = run_mca_comparison(workdir / "mca", model) if with_mca else {"available": False}
+
+    return {
+        "schema": "shorthand.physics_bench.comparative_sweep.v1",
         "evidence_class": "E3",
         "physical_energy_measured": False,
         "claim_authorized": False,
-        "passes": args.passes,
+        "geometry": geometry,
+        "families": list(families),
+        "passes": pass_list,
         "by_pass": by_pass,
         "marginal_slope_ms": slopes,
+        "observations_by_pass": observations_by_pass,
+        "e3_bounds_uJ_by_pass": e3_bounds_by_pass,
+        "dominance_by_pass": dominance_by_pass,
+        "mca_comparison": mca_report,
     }
-    print(json.dumps(report, indent=2))
+
+
+def format_sweep_markdown(report: dict[str, Any]) -> str:
+    """Format a comparative E3 sweep report into a concise Markdown summary."""
+    lines = [
+        "### Physics-Bench Comparative E3 Sweep",
+        "",
+        f"- `evidence_class`: `{report['evidence_class']}` | `physical_energy_measured`: `{report['physical_energy_measured']}` | `claim_authorized`: `{report['claim_authorized']}`",
+        f"- Cachegrind geometry: `{report['geometry']}` | Families: `{', '.join(report['families'])}`",
+        "",
+        "#### Marginal-Slope Timing Decomposition (`y(p) = startup_io + p * slope`)",
+        "",
+        "| Arm | Startup + I/O (ms) | Slope (ms/pass) |",
+        "| --- | ---: | ---: |",
+    ]
+    for arm, vals in report.get("marginal_slope_ms", {}).items():
+        lines.append(f"| `{arm}` | {vals['intercept_startup_io']:.3f} | {vals['slope_per_pass']:.3f} |")
+
+    dom_by_pass = report.get("dominance_by_pass", {})
+    if dom_by_pass:
+        lines.extend([
+            "",
+            "#### Multi-Pass Exact `E3` Dominance Ratios (`ShortHand / Baseline`, `< 1.0` = Strict E3 Dominance)",
+            "",
+            "| Passes | Family | Baseline | Min Ratio | Max Ratio | Strict E3 Dominance |",
+            "| ---: | --- | --- | ---: | ---: | :---: |",
+        ])
+        for p in report["passes"]:
+            fam_map = dom_by_pass.get(p, dom_by_pass.get(str(p), {}))
+            for fam, base_map in fam_map.items():
+                for base_name, d in base_map.items():
+                    lines.append(
+                        f"| {p} | `{fam}` | `{base_name}` | {d['min_ratio']:.4f} | {d['max_ratio']:.4f} | `{d['strict_e3_dominance']}` |"
+                    )
+
+    mca = report.get("mca_comparison", {})
+    if mca.get("available"):
+        lines.extend([
+            "",
+            f"#### Static `llvm-mca` Kernel Comparison (`{mca['mcpu']}`)",
+            "",
+            "| Arm | Total Cycles | Total uOps | IPC | Block RThroughput |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ])
+        for arm, m in mca.get("arms", {}).items():
+            lines.append(
+                f"| `{arm}` | {m['total_cycles']} | {m['total_uops']} | {m['ipc']:.2f} | {m['block_rthroughput']:.2f} |"
+            )
+
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Meter-free matched C/C++ marginal-slope & E3 comparative sweep")
+    parser.add_argument("workdir", type=Path)
+    parser.add_argument("--compiler", type=Path, default=None)
+    parser.add_argument("--solver", type=Path, default=None)
+    parser.add_argument("--passes", type=int, nargs="+", default=[1, 5, 20])
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--families", nargs="+", default=["desktop-7nm-e3", "server-22nm-e3"])
+    parser.add_argument("--geometry", default="small", choices=sorted(GEOMETRIES.keys()))
+    parser.add_argument("--sweep", action="store_true", help="Run full multi-pass Cachegrind + E3 dominance + llvm-mca sweep")
+    parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument("--markdown-out", type=Path, default=None)
+    args = parser.parse_args()
+
+    if args.sweep:
+        report = run_comparative_sweep(
+            args.workdir,
+            passes=args.passes,
+            repeats=args.repeats,
+            compiler_bin=args.compiler,
+            solver_exe=args.solver,
+            families=tuple(args.families),
+            geometry=args.geometry,
+        )
+    else:
+        prep_dir = args.workdir / "fixture"
+        prepare(prep_dir, 1)
+        model = json.loads((prep_dir / "model.json").read_text(encoding="utf-8"))
+
+        by_pass: dict[int, dict[str, Any]] = {}
+        for p in args.passes:
+            p_dir = args.workdir / f"p{p}"
+            prepare(p_dir / "oracle", p)
+            p_stdin = (p_dir / "oracle" / "input.txt").read_bytes()
+            expected = oracle(p_dir / "oracle")[1]
+            arms = compile_matched_arms(p_dir / "bin", model, p, args.compiler)
+            by_pass[p] = run_verified_timings(arms, p_stdin, expected, repeats=args.repeats)
+
+        slopes: dict[str, dict[str, float]] = {}
+        if len(args.passes) >= 2:
+            arm_names = list(by_pass[args.passes[0]].keys())
+            for arm in arm_names:
+                pts = [(p, by_pass[p][arm]["median_ms"]) for p in args.passes]
+                slopes[arm] = fit_marginal_slope(pts)
+
+        report = {
+            "schema": "shorthand.physics_bench.study.v1",
+            "evidence_class": "E3",
+            "physical_energy_measured": False,
+            "claim_authorized": False,
+            "passes": args.passes,
+            "by_pass": by_pass,
+            "marginal_slope_ms": slopes,
+        }
+
+    payload = json.dumps(report, indent=2)
+    if args.json_out:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(payload + "\n", encoding="utf-8")
+    if args.markdown_out and args.sweep:
+        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        args.markdown_out.write_text(format_sweep_markdown(report), encoding="utf-8")
+    print(payload)
 
 
 if __name__ == "__main__":

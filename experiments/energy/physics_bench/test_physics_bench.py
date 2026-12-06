@@ -23,7 +23,13 @@ from physics_bench.models import (
     fit_conformal_e3,
     predict_conformal_e3,
 )
-from physics_bench.study import compile_matched_arms, fit_marginal_slope, run_verified_timings
+from physics_bench.study import (
+    compile_matched_arms,
+    fit_marginal_slope,
+    format_sweep_markdown,
+    run_comparative_sweep,
+    run_verified_timings,
+)
 from source_workload import prepare
 from wall_meter.workload import oracle
 
@@ -143,6 +149,46 @@ class McaAndMatchedBenchmarkTests(unittest.TestCase):
                 slope = fit_marginal_slope([(1, res1[arm]["median_ms"]), (5, res5[arm]["median_ms"])])
                 self.assertGreater(slope["intercept_startup_io"], -1.0)
                 self.assertIn("slope_per_pass", slope)
+
+    def test_multi_pass_dominance_crossover_across_families(self) -> None:
+        solver = os.environ.get("VEDA_SOLVER")
+        if not solver or not Path(solver).is_file():
+            self.skipTest("VEDA_SOLVER not configured")
+
+        # Synthetic startup advantage (1 pass) that reverses at p=20, 50 due to higher per-pass slope.
+        ratios_by_pass = {}
+        for p in (1, 5, 20, 50):
+            cand = [{"duration_ns": int((7.8 + 1.50 * p) * 1e6), "Ir": 18_000_000 + 8_000_000 * p, "DLmr": 20_000 + 200 * p}]
+            base = [{"duration_ns": int((9.5 + 1.15 * p) * 1e6), "Ir": 35_000_000 + 6_500_000 * p, "DLmr": 20_000 + 180 * p}]
+            ratios_by_pass[p] = {
+                fam: exact_dominance_interval(solver, fam, cand, base)
+                for fam in ("desktop-7nm-e3", "server-22nm-e3")
+            }
+
+        for fam in ("desktop-7nm-e3", "server-22nm-e3"):
+            self.assertTrue(ratios_by_pass[1][fam]["strict_e3_dominance"])
+            self.assertFalse(ratios_by_pass[50][fam]["strict_e3_dominance"])
+            self.assertGreater(ratios_by_pass[50][fam]["max_ratio"], 1.0)
+
+    def test_comparative_sweep_and_markdown_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = run_comparative_sweep(
+                Path(tmp),
+                passes=[1, 5],
+                repeats=1,
+                compiler_bin=os.environ.get("SHORTHAND_COMPILER"),
+                solver_exe=os.environ.get("VEDA_SOLVER"),
+                with_cachegrind=False,
+                with_mca=bool(find_llvm_mca()),
+            )
+            self.assertEqual(report["schema"], "shorthand.physics_bench.comparative_sweep.v1")
+            self.assertEqual(report["evidence_class"], "E3")
+            self.assertFalse(report["physical_energy_measured"])
+            self.assertFalse(report["claim_authorized"])
+            self.assertIn("c11_clang", report["marginal_slope_ms"])
+            self.assertIn("cpp17_clang", report["marginal_slope_ms"])
+            md = format_sweep_markdown(report)
+            self.assertIn("Marginal-Slope Timing Decomposition", md)
 
 
 if __name__ == "__main__":

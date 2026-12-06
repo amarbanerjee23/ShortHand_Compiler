@@ -1,8 +1,17 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `91fd49b71c709210f73fc85b356b8dd2674a8731`
+Comparison base: `352a5eb005831bcbc0eda339dcb8d0bac71dfffc`
 
 ## Current PR evidence
+
+### Multi-pass comparative E3 ratio sweep (`desktop-7nm-e3`, `server-22nm-e3`, and `llvm-mca`)
+
+Extended [physics_bench/study.py](../experiments/energy/physics_bench/study.py) with `--sweep` (`run_comparative_sweep`, `capture_cachegrind_events`, `run_mca_comparison`, and `format_sweep_markdown`) and wired it into [runtime-profile.yml](../.github/workflows/runtime-profile.yml) so every PR generates:
+- Exact GMP rational `E3` dominance intervals (`[min_ratio, max_ratio]`) across `passes = [1, 5, 20, 50]` and both `desktop-7nm-e3` and `server-22nm-e3` physical box families against matched `c11_clang` (`fread + strtod`) and `cpp17_clang` (`fread + std::from_chars`).
+- Marginal-slope timing decomposition $y(p) = y_{\text{startup+IO}} + p \cdot y_{\text{pass}}$ across `c11_clang`, `c11_gcc`, `cpp17_clang`, `cpp17_gcc`, and `shorthand`.
+- Static `llvm-mca` (`x86-64-v3`) kernel throughput comparison (`total_cycles`, `total_uops`, `ipc`, `block_rthroughput`).
+
+All outputs remain `evidence_class: "E3"` (`physical_energy_measured: false`, `claim_authorized: false`).
 
 ### Meter-free physics-grounded E3 energy model, llvm-mca kernel analysis, and matched C/C++ baselines
 
