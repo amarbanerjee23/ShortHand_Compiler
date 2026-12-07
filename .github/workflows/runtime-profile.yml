@@ -102,6 +102,13 @@ jobs:
             baseline-venv/bin/python -m unittest discover -s experiments/energy/veda_cc -v
           VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build-profile/short_hand" \
             python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
+          python3 experiments/energy/physics_bench/study.py /tmp/physics-sweep \
+            --compiler "$PWD/build-profile/short_hand" \
+            --solver /tmp/veda-solver \
+            --passes 1 5 20 50 --repeats 3 --sweep \
+            --json-out profile-output/physics-comparative-sweep.json \
+            --markdown-out profile-output/physics-comparative-sweep.md
+          cat profile-output/physics-comparative-sweep.md
       - name: Verify profiling and application boundaries
         run: |
           set -euo pipefail

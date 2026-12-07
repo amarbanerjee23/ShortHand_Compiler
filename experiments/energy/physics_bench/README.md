@@ -17,4 +17,7 @@
 c++ -std=c++17 -O2 experiments/energy/veda/solver.cpp -lgmpxx -lgmp -o /tmp/veda-solver
 VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build/short_hand" \
   python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
+python3 experiments/energy/physics_bench/study.py /tmp/physics-sweep \
+  --compiler "$PWD/build/short_hand" --solver /tmp/veda-solver \
+  --passes 1 5 20 50 --repeats 3 --sweep
 ```
