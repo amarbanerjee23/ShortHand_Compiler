@@ -1,0 +1,51 @@
+int n, base, offset, i;
+bool flag;
+double scale, src[12], dst[12], acc;
+
+read n, base, offset;
+read scale, flag;
+
+loop i = 0, 1, 12 {
+    src[i] = 0.0;
+    dst[i] = 0.0;
+}
+loop i = 0, 1, n {
+    read acc;
+    src[i] = acc;
+}
+
+// Fast path: positive affine base + i
+loop i = 0, 1, 4 {
+    dst[i] = src[base + i] * scale;
+}
+print dst[0], dst[1], dst[2], dst[3];
+
+// Fast path: negative stride 2 * i - offset
+loop i = 0, 1, 4 {
+    dst[i] = dst[i] + src[2 * i - offset];
+}
+print dst[0], dst[1], dst[2], dst[3];
+
+// Fast path: reverse loop step = -1 with base - i
+loop i = 4, -1, 0 {
+    dst[i] = src[base + 2 - i];
+}
+print dst[1], dst[2], dst[3], dst[4];
+
+// Slow fallback path: untaken branch inside loop would index negative if fast check ran, must fall back safely!
+base = -1;
+loop i = 0, 1, 4 {
+    if i > 10 {
+        dst[i] = src[base + i];
+    } else {
+        dst[i] = src[i] + 1.0;
+    }
+}
+print dst[0], dst[1], dst[2], dst[3], flag;
+
+// Empty range loop (from > to with step = 1) must not trap on out-of-range base
+base = 1000;
+loop i = 5, 1, 2 {
+    dst[0] = src[base + i];
+}
+print i, dst[0];

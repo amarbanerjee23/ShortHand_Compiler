@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
 #include <typeinfo>
 #include <vector>
@@ -67,6 +68,7 @@ private:
         std::int64_t hi = 0;
     };
     std::map<std::string, StaticIntInterval> static_int_intervals;
+    std::set<const AST_ARRAY_VARIABLE *> loop_versioned_safe_arrays;
 
     void emitRuntimeFailureIf(llvm::Value *condition,
                               const std::string &code,
@@ -75,13 +77,26 @@ private:
     llvm::Constant *zeroValue(ShortType type);
     llvm::Value *safeStringPointer(llvm::Value *value);
     StaticIntInterval evaluateStaticIntInterval(AST_EXPRESSION_RULE *expr) const;
+    StaticIntInterval evaluateStaticIntIntervalWith(
+        AST_EXPRESSION_RULE *expr,
+        const std::map<std::string, StaticIntInterval> &intervals) const;
+    bool expressionArraysStaticallyInBounds(
+        AST_EXPRESSION_RULE *expr,
+        const std::map<std::string, StaticIntInterval> &intervals) const;
     void collectModifiedScalars(AST_STATEMENT_RULE *stmt,
                                 std::vector<std::string> &modified,
                                 bool &has_unknown_effects) const;
     bool expressionContainsCall(AST_EXPRESSION_RULE *expr) const;
+    bool expressionContainsArray(AST_EXPRESSION_RULE *expr) const;
     bool expressionReferencesVar(AST_EXPRESSION_RULE *expr, const std::string &var_name) const;
     void refineIntervalFromCondition(AST_EXPRESSION_RULE *cond, bool branch_taken);
     bool tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
+    bool tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
+    static bool blockHasDeclOrNonLocalControl(AST_STATEMENTS_BLOCK *blk);
+    static bool expressionHasDivOrMod(AST_EXPRESSION_RULE *expr);
+    static bool expressionReferencesAnyVar(AST_EXPRESSION_RULE *expr, const std::set<std::string> &vars);
+    static void collectArraysInExpr(AST_EXPRESSION_RULE *expr, std::vector<AST_ARRAY_VARIABLE *> &out);
+    static bool collectSimpleStmtArrays(AST_STATEMENT_RULE *stmt, std::vector<AST_ARRAY_VARIABLE *> &out);
     void promoteConstantGlobalArrays();
     bool specialize_veda_input = false;
     llvm::FunctionCallee inputByteReader();
