@@ -1,8 +1,22 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `352a5eb005831bcbc0eda339dcb8d0bac71dfffc`
+Comparison base: `81b139d6266c7f18d3269aacb1d3fce7b25333fc`
 
 ## Current PR evidence
+
+### General LLVM IR codegen improvements & strict `E3` comparative dominance
+
+Fixed dead-code and pipeline bottlenecks in [IR_Generator.cpp](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp) without changing IEEE-754 floating-point semantics or target-specific tuning:
+- Enabled [unroll-and-jam reduction + branchless argmax](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp#L1320) (`blockHasDeclOrNonLocalControl` replacing the always-true `lexical_scope` check, with static bounds safety validation).
+- Fixed [constant global array promotion](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp#L765) when element `[0]` folds directly to `&gv`.
+- Added portable baseline host `TargetTriple`/`DataLayout`/`TargetMachine` (`"generic"`) to `PassBuilder` and matching optimization levels (`-O0`–`-O3`) to `llc`.
+- Added [affine loop-bounds versioning](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp#L1968) (`tryEmitVersionedAffineForLoop`) and chunked 64 KiB POSIX stdin buffering (`inputByteReader` on non-Windows non-VEDA builds).
+- Expanded [the comprehensive language test runner](../tests/language_comprehensive/run_comprehensive_suite.sh) to 85 passing scenarios (`pass=85 fail=0`), adding 5-way parity and 3-way OOB regression tests (`26_constant_array_and_unroll_jam`, `27_affine_loop_versioning_and_buffered_io`, `err_affine_loop_mid_oob`, `err_affine_loop_neg_base_oob`).
+
+Observed local `physics_bench/study.py --sweep` (`--passes 1 5 20 50 --repeats 5`, baseline host target):
+- Marginal compute slope: `shorthand` **`0.536 ms/pass`** (`7.662 ms` startup) vs `c11_clang` `1.174 ms/pass` (`11.260 ms` startup) and `cpp17_clang` `1.245 ms/pass` (`10.460 ms` startup) on `small` Cachegrind geometry (`0.559 ms/pass` on `large`).
+- Exact GMP `E3` dominance: **`strict_e3_dominance: True` across all 32 evaluated `(pass, family, baseline)` combinations** (`p = 1, 5, 20, 50` × `desktop-7nm-e3`, `server-22nm-e3` × `c11_clang`, `cpp17_clang` on both `small` and `large` geometries; at `p = 50` on `small`, `desktop-7nm-e3` ratios are `[0.4453, 0.5596]` vs `c11_clang` and `[0.4254, 0.5369]` vs `cpp17_clang`).
+- All outputs remain `evidence_class: "E3"` (`physical_energy_measured: false`, `claim_authorized: false`).
 
 ### Multi-pass comparative E3 ratio sweep (`desktop-7nm-e3`, `server-22nm-e3`, and `llvm-mca`)
 

@@ -1,0 +1,6 @@
+int i, base, arr[4], out[4];
+base = 2;
+loop i = 0, 1, 4 {
+    out[i] = arr[base + i];
+}
+print out[0];

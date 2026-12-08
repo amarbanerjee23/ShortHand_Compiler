@@ -5,14 +5,24 @@
 #include "../ai_runtime/AI_Types.h"
 
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#if LLVM_VERSION_MAJOR >= 17
+#include <llvm/TargetParser/Host.h>
+#else
+#include <llvm/Support/Host.h>
+#endif
 
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -266,17 +276,69 @@ bool IR_Generator::dumpBitcode() {
 void IR_Generator::optimizeModuleForNative() {
     if (!module) return;
     OptimizationLevel level = OptimizationLevel::O2;
+#if LLVM_VERSION_MAJOR >= 18
+    CodeGenOptLevel cg_level = CodeGenOptLevel::Default;
+#else
+    CodeGenOpt::Level cg_level = CodeGenOpt::Default;
+#endif
     if (const char *env = std::getenv("SHORTHAND_OPT_LEVEL")) {
         std::string v(env);
         if (v == "0") return;
-        if (v == "1") level = OptimizationLevel::O1;
-        else if (v == "3") level = OptimizationLevel::O3;
+        if (v == "1") {
+            level = OptimizationLevel::O1;
+#if LLVM_VERSION_MAJOR >= 18
+            cg_level = CodeGenOptLevel::Less;
+#else
+            cg_level = CodeGenOpt::Less;
+#endif
+        } else if (v == "3") {
+            level = OptimizationLevel::O3;
+#if LLVM_VERSION_MAJOR >= 18
+            cg_level = CodeGenOptLevel::Aggressive;
+#else
+            cg_level = CodeGenOpt::Aggressive;
+#endif
+        }
     }
+
+    static const bool target_init = []() {
+        InitializeNativeTarget();
+        return true;
+    }();
+    (void)target_init;
+
+    std::unique_ptr<TargetMachine> tm;
+    const std::string triple_str = sys::getDefaultTargetTriple();
+    if (!triple_str.empty()) {
+        std::string target_err;
+#if LLVM_VERSION_MAJOR >= 21
+        Triple target_triple(triple_str);
+        const Target *target = TargetRegistry::lookupTarget(target_triple, target_err);
+        if (target) {
+            tm.reset(target->createTargetMachine(
+                target_triple, "generic", "", TargetOptions(),
+                std::nullopt, std::nullopt, cg_level));
+            module->setTargetTriple(target_triple);
+        }
+#else
+        const Target *target = TargetRegistry::lookupTarget(triple_str, target_err);
+        if (target) {
+            tm.reset(target->createTargetMachine(
+                triple_str, "generic", "", TargetOptions(),
+                std::nullopt, std::nullopt, cg_level));
+            module->setTargetTriple(triple_str);
+        }
+#endif
+        if (tm) {
+            module->setDataLayout(tm->createDataLayout());
+        }
+    }
+
     LoopAnalysisManager LAM;
     FunctionAnalysisManager FAM;
     CGSCCAnalysisManager CGAM;
     ModuleAnalysisManager MAM;
-    PassBuilder PB;
+    PassBuilder PB(tm.get());
     PB.registerModuleAnalyses(MAM);
     PB.registerCGSCCAnalyses(CGAM);
     PB.registerFunctionAnalyses(FAM);
@@ -296,7 +358,14 @@ bool IR_Generator::dumpNativeBinary() {
 #else
     const std::string binary_file = base;
 #endif
-    std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc") + " -o " + shellQuote(object_file);
+    std::string llc_opt_flag = "-O2";
+    if (const char *env = std::getenv("SHORTHAND_OPT_LEVEL")) {
+        std::string v(env);
+        if (v == "0") llc_opt_flag = "-O0";
+        else if (v == "1") llc_opt_flag = "-O1";
+        else if (v == "3") llc_opt_flag = "-O3";
+    }
+    std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc") + " " + llc_opt_flag + " -o " + shellQuote(object_file);
     std::string runtime_lib = resolveShortHandRuntimeLibrary();
     std::string native_linker = resolveShortHandNativeLinker();
     if (native_linker.empty()) return false;
@@ -417,6 +486,12 @@ Value *IR_Generator::get_condition() {
 }
 
 IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntInterval(AST_EXPRESSION_RULE *expr) const {
+    return evaluateStaticIntIntervalWith(expr, static_int_intervals);
+}
+
+IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntIntervalWith(
+    AST_EXPRESSION_RULE *expr,
+    const std::map<std::string, StaticIntInterval> &intervals) const {
     if (!expr) return {};
     if (auto *lit = dynamic_cast<AST_LITERAL *>(expr)) {
         return {true, static_cast<std::int64_t>(lit->int_literal), static_cast<std::int64_t>(lit->int_literal)};
@@ -430,13 +505,13 @@ IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntInterval(AST_EXPR
             variableType(var->variable_name, false) != ShortType::Boolean) {
             return {};
         }
-        const auto found = static_int_intervals.find(var->variable_name);
-        if (found != static_int_intervals.end()) return found->second;
+        const auto found = intervals.find(var->variable_name);
+        if (found != intervals.end()) return found->second;
         return {};
     }
     if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
         if (un->op == UMINUS) {
-            const auto sub = evaluateStaticIntInterval(un->expression);
+            const auto sub = evaluateStaticIntIntervalWith(un->expression, intervals);
             if (sub.known && sub.lo > static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min())) {
                 return {true, -sub.hi, -sub.lo};
             }
@@ -444,8 +519,8 @@ IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntInterval(AST_EXPR
         return {};
     }
     if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
-        const auto L = evaluateStaticIntInterval(bin->left);
-        const auto R = evaluateStaticIntInterval(bin->right);
+        const auto L = evaluateStaticIntIntervalWith(bin->left, intervals);
+        const auto R = evaluateStaticIntIntervalWith(bin->right, intervals);
         if (!L.known || !R.known) return {};
         constexpr std::int64_t kMin = std::numeric_limits<std::int32_t>::min();
         constexpr std::int64_t kMax = std::numeric_limits<std::int32_t>::max();
@@ -486,6 +561,56 @@ bool IR_Generator::expressionContainsCall(AST_EXPRESSION_RULE *expr) const {
         return expressionContainsCall(arr->index);
     }
     return false;
+}
+
+bool IR_Generator::expressionContainsArray(AST_EXPRESSION_RULE *expr) const {
+    if (!expr) return false;
+    if (dynamic_cast<AST_ARRAY_VARIABLE *>(expr) != nullptr) return true;
+    if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
+        return expressionContainsArray(un->expression);
+    }
+    if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+        return expressionContainsArray(bin->left) || expressionContainsArray(bin->right);
+    }
+    if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expr)) {
+        for (auto *arg : call->arguments) {
+            if (expressionContainsArray(arg)) return true;
+        }
+    }
+    return false;
+}
+
+bool IR_Generator::expressionArraysStaticallyInBounds(
+    AST_EXPRESSION_RULE *expr,
+    const std::map<std::string, StaticIntInterval> &intervals) const {
+    if (!expr) return true;
+    if (auto *arr = dynamic_cast<AST_ARRAY_VARIABLE *>(expr)) {
+        if (arr->tensor_element) return false;
+        if (!expressionArraysStaticallyInBounds(arr->index, intervals)) return false;
+        const auto idx = evaluateStaticIntIntervalWith(arr->index, intervals);
+        if (!idx.known || idx.lo < 0) return false;
+        Value *ptr = symbol_table_obj.return_locals(arr->array_name);
+        GlobalVariable *gv = module ? module->getNamedGlobal(arr->array_name) : nullptr;
+        Type *stored_type = nullptr;
+        if (auto *alloca = dyn_cast_or_null<AllocaInst>(ptr)) stored_type = alloca->getAllocatedType();
+        else if (gv != nullptr) stored_type = gv->getValueType();
+        auto *arr_ty = dyn_cast_or_null<ArrayType>(stored_type);
+        if (!arr_ty) return false;
+        return idx.hi < static_cast<std::int64_t>(arr_ty->getNumElements());
+    }
+    if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
+        return expressionArraysStaticallyInBounds(un->expression, intervals);
+    }
+    if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+        return expressionArraysStaticallyInBounds(bin->left, intervals) &&
+               expressionArraysStaticallyInBounds(bin->right, intervals);
+    }
+    if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expr)) {
+        for (auto *arg : call->arguments) {
+            if (!expressionArraysStaticallyInBounds(arg, intervals)) return false;
+        }
+    }
+    return true;
 }
 
 bool IR_Generator::expressionReferencesVar(AST_EXPRESSION_RULE *expr, const std::string &var_name) const {
@@ -650,10 +775,21 @@ void IR_Generator::promoteConstantGlobalArrays() {
 
         bool can_promote = true;
         std::set<Instruction *> entry_stores_set;
-        std::vector<GetElementPtrInst *> dead_geps;
 
         for (User *u : gv.users()) {
-            if (auto *gep = dyn_cast<GetElementPtrInst>(u)) {
+            if (isa<LoadInst>(u)) {
+                continue;
+            } else if (auto *st = dyn_cast<StoreInst>(u)) {
+                if (st->getPointerOperand() == &gv &&
+                    st->getValueOperand() != &gv &&
+                    st->getParent() == &entry_bb &&
+                    isa<Constant>(st->getValueOperand())) {
+                    entry_stores_set.insert(st);
+                    continue;
+                }
+                can_promote = false;
+                break;
+            } else if (auto *gep = dyn_cast<GetElementPtrInst>(u)) {
                 if (gep->getNumIndices() != 2) { can_promote = false; break; }
                 auto idx_it = gep->idx_begin();
                 auto *c0 = dyn_cast<ConstantInt>(idx_it->get());
@@ -715,7 +851,11 @@ void IR_Generator::promoteConstantGlobalArrays() {
             if (entry_stores_set.count(&inst)) {
                 ++seen_stores;
             } else if (auto *ld = dyn_cast<LoadInst>(&inst)) {
-                Value *ptr = ld->getPointerOperand()->stripInBoundsConstantOffsets();
+                Value *ptr = ld->getPointerOperand();
+                while (auto *gep_op = dyn_cast<GEPOperator>(ptr)) {
+                    ptr = gep_op->getPointerOperand();
+                }
+                ptr = ptr->stripPointerCasts();
                 if (ptr == &gv && seen_stores < entry_stores_set.size()) {
                     can_promote = false;
                     break;
@@ -740,7 +880,9 @@ void IR_Generator::promoteConstantGlobalArrays() {
             auto *st = cast<StoreInst>(&inst);
             Value *ptr = st->getPointerOperand();
             std::int64_t idx = -1;
-            if (auto *gep = dyn_cast<GetElementPtrInst>(ptr)) {
+            if (ptr == &gv) {
+                idx = 0;
+            } else if (auto *gep = dyn_cast<GetElementPtrInst>(ptr)) {
                 auto it = gep->idx_begin();
                 ++it;
                 idx = cast<ConstantInt>(it->get())->getSExtValue();
@@ -770,16 +912,81 @@ void IR_Generator::promoteConstantGlobalArrays() {
 FunctionCallee IR_Generator::inputByteReader() {
     auto *type = FunctionType::get(i32Ty(), {}, false);
     auto standard = module->getOrInsertFunction("getchar_unlocked", type);
-    if (!specialize_veda_input) return standard;
-    // Dots keep this private protocol outside the source identifier namespace.
-    // A separately linked LTO provider can specialize the native libc access.
-    // Standalone bitcode retains the original byte-reader semantics.
-    const char *symbol = "sh.veda.getchar.v1";
-    if (auto *existing = module->getFunction(symbol)) return existing;
-    auto *fallback = Function::Create(type, GlobalValue::WeakAnyLinkage, symbol, module);
-    IRBuilder<> builder(BasicBlock::Create(ShortGlobalContext, "entry", fallback));
-    builder.CreateRet(builder.CreateCall(standard));
-    return fallback;
+    if (specialize_veda_input) {
+        // Dots keep this private protocol outside the source identifier namespace.
+        // A separately linked LTO provider can specialize the native libc access.
+        // Standalone bitcode retains the original byte-reader semantics.
+        const char *symbol = "sh.veda.getchar.v1";
+        if (auto *existing = module->getFunction(symbol)) return existing;
+        auto *fallback = Function::Create(type, GlobalValue::WeakAnyLinkage, symbol, module);
+        IRBuilder<> builder(BasicBlock::Create(ShortGlobalContext, "entry", fallback));
+        builder.CreateRet(builder.CreateCall(standard));
+        return fallback;
+    }
+
+#if !defined(_WIN32)
+    const char *reader_name = "__sh_read_byte";
+    if (auto *existing = module->getFunction(reader_name)) return existing;
+
+    Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 65536);
+    GlobalVariable *buf_gv = new GlobalVariable(
+        *module, buf_arr_ty, false, GlobalValue::InternalLinkage,
+        ConstantAggregateZero::get(buf_arr_ty), "__sh_stdin_buf");
+    buf_gv->setAlignment(MaybeAlign(64));
+    GlobalVariable *pos_gv = new GlobalVariable(
+        *module, i32Ty(), false, GlobalValue::InternalLinkage,
+        ConstantInt::get(i32Ty(), 0, true), "__sh_stdin_pos");
+    GlobalVariable *len_gv = new GlobalVariable(
+        *module, i32Ty(), false, GlobalValue::InternalLinkage,
+        ConstantInt::get(i32Ty(), 0, true), "__sh_stdin_len");
+
+    FunctionType *read_type = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
+    FunctionCallee posix_read = module->getOrInsertFunction("read", read_type);
+
+    Function *reader_fn = Function::Create(type, GlobalValue::InternalLinkage, reader_name, module);
+    IRBuilder<> b(ShortGlobalContext);
+    BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
+    BasicBlock *hit_bb = BasicBlock::Create(ShortGlobalContext, "hit", reader_fn);
+    BasicBlock *refill_bb = BasicBlock::Create(ShortGlobalContext, "refill", reader_fn);
+    BasicBlock *eof_bb = BasicBlock::Create(ShortGlobalContext, "eof", reader_fn);
+    BasicBlock *ok_bb = BasicBlock::Create(ShortGlobalContext, "ok", reader_fn);
+
+    b.SetInsertPoint(entry_bb);
+    Value *pos = b.CreateLoad(i32Ty(), pos_gv, "pos");
+    Value *len = b.CreateLoad(i32Ty(), len_gv, "len");
+    Value *has_byte = b.CreateICmpSLT(pos, len, "has_byte");
+    b.CreateCondBr(has_byte, hit_bb, refill_bb);
+
+    b.SetInsertPoint(hit_bb);
+    Value *byte_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), pos}, "byte_ptr");
+    Value *ch = b.CreateLoad(i8_ty, byte_ptr, "ch");
+    b.CreateStore(b.CreateAdd(pos, ConstantInt::get(i32Ty(), 1, true), "next_pos"), pos_gv);
+    b.CreateRet(b.CreateZExt(ch, i32Ty(), "ch_i32"));
+
+    b.SetInsertPoint(refill_bb);
+    Value *buf_base = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), ConstantInt::get(i32Ty(), 0, true)}, "buf_base");
+    Value *n_read = b.CreateCall(posix_read, {
+        ConstantInt::get(i32Ty(), 0, true),
+        buf_base,
+        ConstantInt::get(i64Ty(), 65536, false)
+    }, "n_read");
+    Value *eof_or_err = b.CreateICmpSLE(n_read, ConstantInt::get(i64Ty(), 0, true), "eof_or_err");
+    b.CreateCondBr(eof_or_err, eof_bb, ok_bb);
+
+    b.SetInsertPoint(eof_bb);
+    b.CreateRet(ConstantInt::get(i32Ty(), -1, true));
+
+    b.SetInsertPoint(ok_bb);
+    Value *n_i32 = b.CreateTrunc(n_read, i32Ty(), "n_i32");
+    b.CreateStore(n_i32, len_gv);
+    b.CreateStore(ConstantInt::get(i32Ty(), 1, true), pos_gv);
+    Value *first_ch = b.CreateLoad(i8_ty, buf_base, "first_ch");
+    b.CreateRet(b.CreateZExt(first_ch, i32Ty(), "first_ch_i32"));
+    return reader_fn;
+#else
+    return standard;
+#endif
 }
 
 Function *IR_Generator::ensureFastReadI32() {
@@ -1082,8 +1289,36 @@ Function *IR_Generator::ensureFastReadF64() {
     return reader_fn;
 }
 
+bool IR_Generator::blockHasDeclOrNonLocalControl(AST_STATEMENTS_BLOCK *blk) {
+    if (!blk) return true;
+    for (AST_STATEMENT_RULE *stmt : blk->statements) {
+        if (!stmt) continue;
+        if (dynamic_cast<AST_DATA_DECLARATION_BLOCK *>(stmt) != nullptr ||
+            dynamic_cast<AST_BREAK *>(stmt) != nullptr ||
+            dynamic_cast<AST_CONTINUE *>(stmt) != nullptr ||
+            dynamic_cast<AST_RETURN_STATEMENT *>(stmt) != nullptr ||
+            dynamic_cast<AST_GOTO_STATEMENT_RULE *>(stmt) != nullptr ||
+            dynamic_cast<AST_LABEL_RULE *>(stmt) != nullptr) {
+            return true;
+        }
+        if (auto *sub = dynamic_cast<AST_STATEMENTS_BLOCK *>(stmt)) {
+            if (blockHasDeclOrNonLocalControl(sub)) return true;
+        } else if (auto *if_s = dynamic_cast<AST_IF_STATEMENT *>(stmt)) {
+            if (blockHasDeclOrNonLocalControl(if_s->if_block)) return true;
+        } else if (auto *ife_s = dynamic_cast<AST_IF_ELSE_STATEMENT *>(stmt)) {
+            if (blockHasDeclOrNonLocalControl(ife_s->if_block) ||
+                blockHasDeclOrNonLocalControl(ife_s->else_block)) return true;
+        } else if (auto *for_s = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmt)) {
+            if (blockHasDeclOrNonLocalControl(for_s->for_block)) return true;
+        } else if (auto *wh_s = dynamic_cast<AST_WHILE_LOOP_STATEMENT_RULE *>(stmt)) {
+            if (blockHasDeclOrNonLocalControl(wh_s->while_block)) return true;
+        }
+    }
+    return false;
+}
+
 bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
-    if (!for_statement || !for_statement->for_block || for_statement->for_block->lexical_scope) return false;
+    if (!for_statement || !for_statement->for_block || blockHasDeclOrNonLocalControl(for_statement->for_block)) return false;
     auto *outer_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(for_statement->variable);
     auto *outer_from = dynamic_cast<AST_LITERAL *>(for_statement->from);
     auto *outer_step = dynamic_cast<AST_LITERAL *>(for_statement->step);
@@ -1119,7 +1354,7 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
 
     auto *inner_loop = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmts[idx_pos]);
     auto *argmax_if = dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 1]);
-    if (!inner_loop || !argmax_if || !inner_loop->for_block || inner_loop->for_block->lexical_scope) return false;
+    if (!inner_loop || !argmax_if || !inner_loop->for_block || blockHasDeclOrNonLocalControl(inner_loop->for_block)) return false;
 
     auto *inner_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(inner_loop->variable);
     auto *inner_from = dynamic_cast<AST_LITERAL *>(inner_loop->from);
@@ -1159,18 +1394,12 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
     if (!acc_add_lhs || acc_add_lhs->variable_name != acc_var->variable_name) return false;
     AST_EXPRESSION_RULE *term_expr = acc_bin->right;
     if (!term_expr || expressionContainsCall(term_expr) ||
-        expressionReferencesVar(term_expr, acc_var->variable_name) ||
-        expressionReferencesVar(term_expr, outer_var->variable_name)) {
-        // Note: if term_expr references idx_var (which depends on outer_var), that is valid;
-        // we also allow term_expr to reference outer_var directly, so only forbid acc_var.
-    }
-    if (!term_expr || expressionContainsCall(term_expr) ||
         expressionReferencesVar(term_expr, acc_var->variable_name)) {
         return false;
     }
 
     // Match argmax_if: if (acc_var > max_var) { max_var = acc_var; best_var = outer_var; }
-    if (!argmax_if->if_block || argmax_if->if_block->lexical_scope) return false;
+    if (!argmax_if->if_block || blockHasDeclOrNonLocalControl(argmax_if->if_block)) return false;
     auto *cmp_bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(argmax_if->condition);
     if (!cmp_bin || cmp_bin->op != GREATER) return false;
     auto *cmp_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(cmp_bin->left);
@@ -1217,6 +1446,21 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
          expressionReferencesVar(idx_assign->expression, best_var->variable_name))) {
         return false;
     }
+
+    // Verify all array accesses inside init_assign, idx_assign, and term_expr are statically in bounds
+    // so fission + unroll-and-jam preserves exact runtime error semantics even on malformed inputs.
+    std::map<std::string, StaticIntInterval> check_intervals = static_int_intervals;
+    check_intervals[outer_var->variable_name] = {true, 0, M - 1};
+    check_intervals.erase(inner_var->variable_name);
+    if (!expressionArraysStaticallyInBounds(init_assign->expression, check_intervals)) return false;
+    check_intervals[inner_var->variable_name] = {true, 0, K - 1};
+    if (idx_assign) {
+        if (!expressionArraysStaticallyInBounds(idx_assign->expression, check_intervals)) return false;
+        const auto idx_iv = evaluateStaticIntIntervalWith(idx_assign->expression, check_intervals);
+        if (idx_iv.known) check_intervals[idx_var->variable_name] = idx_iv;
+        else check_intervals.erase(idx_var->variable_name);
+    }
+    if (!expressionArraysStaticallyInBounds(term_expr, check_intervals)) return false;
 
     // Pattern verified! Emit Loop Fission + Unroll-and-Jam + Branchless Argmax Epilogue.
     Function *funct = Builder.GetInsertBlock()->getParent();
@@ -1632,8 +1876,379 @@ int IR_Generator::visit(AST_IF_ELSE_STATEMENT *ifelse_statement) {
     return 0;
 }
 
+bool IR_Generator::expressionHasDivOrMod(AST_EXPRESSION_RULE *expr) {
+    if (!expr) return false;
+    if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
+        return expressionHasDivOrMod(un->expression);
+    }
+    if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+        if (bin->op == DIVIDE || bin->op == MODULO) return true;
+        return expressionHasDivOrMod(bin->left) || expressionHasDivOrMod(bin->right);
+    }
+    if (auto *arr = dynamic_cast<AST_ARRAY_VARIABLE *>(expr)) {
+        return expressionHasDivOrMod(arr->index);
+    }
+    return false;
+}
+
+bool IR_Generator::expressionReferencesAnyVar(AST_EXPRESSION_RULE *expr, const std::set<std::string> &vars) {
+    if (!expr) return false;
+    if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(expr)) {
+        return vars.count(sv->variable_name) > 0;
+    }
+    if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(expr)) {
+        return vars.count(av->array_name) > 0 || expressionReferencesAnyVar(av->index, vars);
+    }
+    if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
+        return expressionReferencesAnyVar(un->expression, vars);
+    }
+    if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+        return expressionReferencesAnyVar(bin->left, vars) || expressionReferencesAnyVar(bin->right, vars);
+    }
+    if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expr)) {
+        for (auto *arg : call->arguments) {
+            if (expressionReferencesAnyVar(arg, vars)) return true;
+        }
+    }
+    return false;
+}
+
+void IR_Generator::collectArraysInExpr(AST_EXPRESSION_RULE *expr, std::vector<AST_ARRAY_VARIABLE *> &out) {
+    if (!expr) return;
+    if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(expr)) {
+        out.push_back(av);
+        collectArraysInExpr(av->index, out);
+    } else if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
+        collectArraysInExpr(un->expression, out);
+    } else if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+        collectArraysInExpr(bin->left, out);
+        collectArraysInExpr(bin->right, out);
+    } else if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expr)) {
+        for (auto *arg : call->arguments) collectArraysInExpr(arg, out);
+    }
+}
+
+bool IR_Generator::collectSimpleStmtArrays(AST_STATEMENT_RULE *stmt, std::vector<AST_ARRAY_VARIABLE *> &out) {
+    if (!stmt) return true;
+    if (auto *blk = dynamic_cast<AST_STATEMENTS_BLOCK *>(stmt)) {
+        for (auto *s : blk->statements) {
+            if (!collectSimpleStmtArrays(s, out)) return false;
+        }
+        return true;
+    }
+    if (auto *assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmt)) {
+        if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(assign->variable)) {
+            if (av->tensor_element) return false;
+            out.push_back(av);
+            collectArraysInExpr(av->index, out);
+        } else if (dynamic_cast<AST_SIMPLE_VARIABLE *>(assign->variable) == nullptr) {
+            return false;
+        }
+        collectArraysInExpr(assign->expression, out);
+        return true;
+    }
+    if (auto *if_s = dynamic_cast<AST_IF_STATEMENT *>(stmt)) {
+        collectArraysInExpr(if_s->condition, out);
+        return collectSimpleStmtArrays(if_s->if_block, out);
+    }
+    if (auto *ife_s = dynamic_cast<AST_IF_ELSE_STATEMENT *>(stmt)) {
+        collectArraysInExpr(ife_s->condition, out);
+        return collectSimpleStmtArrays(ife_s->if_block, out) &&
+               collectSimpleStmtArrays(ife_s->else_block, out);
+    }
+    return false;
+}
+
+struct AffineIndexSpec {
+    std::int64_t coeff = 0;
+    int base_sign = 1;
+    AST_EXPRESSION_RULE *base_expr = nullptr;
+};
+
+bool IR_Generator::tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
+    if (!for_statement || !for_statement->for_block || blockHasDeclOrNonLocalControl(for_statement->for_block)) {
+        return false;
+    }
+    auto *sv_iv = dynamic_cast<AST_SIMPLE_VARIABLE *>(for_statement->variable);
+    auto *step_lit = dynamic_cast<AST_LITERAL *>(for_statement->step);
+    if (!sv_iv || !step_lit || (step_lit->int_literal != 1 && step_lit->int_literal != -1)) {
+        return false;
+    }
+    const int step_val = step_lit->int_literal;
+    const std::string &iv_name = sv_iv->variable_name;
+    if (variableType(iv_name, false) != ShortType::Int) return false;
+
+    std::vector<std::string> modified;
+    bool has_unknown = false;
+    collectModifiedScalars(for_statement->for_block, modified, has_unknown);
+    if (has_unknown ||
+        expressionContainsCall(for_statement->from) ||
+        expressionContainsCall(for_statement->to) ||
+        expressionContainsArray(for_statement->from) ||
+        expressionContainsArray(for_statement->to)) {
+        return false;
+    }
+
+    std::set<std::string> mutated_set(modified.begin(), modified.end());
+    if (mutated_set.count(iv_name) > 0) return false;
+    if (expressionReferencesAnyVar(for_statement->to, mutated_set) ||
+        expressionReferencesVar(for_statement->to, iv_name)) {
+        return false;
+    }
+
+    std::vector<AST_ARRAY_VARIABLE *> all_arrays;
+    if (!collectSimpleStmtArrays(for_statement->for_block, all_arrays) || all_arrays.empty()) {
+        return false;
+    }
+
+    std::set<std::string> invariant_blocklist = mutated_set;
+    invariant_blocklist.insert(iv_name);
+
+    auto extractAffine = [&](AST_EXPRESSION_RULE *expr, AffineIndexSpec &spec) -> bool {
+        if (!expr || expressionContainsCall(expr) || expressionContainsArray(expr) || expressionHasDivOrMod(expr)) {
+            return false;
+        }
+        auto isPureInvariant = [&](AST_EXPRESSION_RULE *e) {
+            return !expressionReferencesAnyVar(e, invariant_blocklist);
+        };
+        auto matchLinearTerm = [&](AST_EXPRESSION_RULE *e, std::int64_t &coeff) -> bool {
+            if (auto *v = dynamic_cast<AST_SIMPLE_VARIABLE *>(e)) {
+                if (v->variable_name == iv_name) {
+                    coeff = 1;
+                    return true;
+                }
+                return false;
+            }
+            if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(e)) {
+                if (un->op == UMINUS) {
+                    if (auto *v = dynamic_cast<AST_SIMPLE_VARIABLE *>(un->expression)) {
+                        if (v->variable_name == iv_name) {
+                            coeff = -1;
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            if (auto *b = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(e)) {
+                if (b->op == MULTIPLY) {
+                    auto *l_lit = dynamic_cast<AST_LITERAL *>(b->left);
+                    auto *l_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(b->left);
+                    auto *r_lit = dynamic_cast<AST_LITERAL *>(b->right);
+                    auto *r_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(b->right);
+                    if (l_lit && r_var && r_var->variable_name == iv_name &&
+                        std::abs(static_cast<std::int64_t>(l_lit->int_literal)) <= 65536) {
+                        coeff = l_lit->int_literal;
+                        return true;
+                    }
+                    if (r_lit && l_var && l_var->variable_name == iv_name &&
+                        std::abs(static_cast<std::int64_t>(r_lit->int_literal)) <= 65536) {
+                        coeff = r_lit->int_literal;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        if (isPureInvariant(expr)) {
+            spec = {0, 1, expr};
+            return true;
+        }
+        std::int64_t coeff = 0;
+        if (matchLinearTerm(expr, coeff)) {
+            spec = {coeff, 1, nullptr};
+            return true;
+        }
+        if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+            if (bin->op == PLUS) {
+                if (matchLinearTerm(bin->left, coeff) && isPureInvariant(bin->right)) {
+                    spec = {coeff, 1, bin->right};
+                    return true;
+                }
+                if (matchLinearTerm(bin->right, coeff) && isPureInvariant(bin->left)) {
+                    spec = {coeff, 1, bin->left};
+                    return true;
+                }
+            } else if (bin->op == MINUS) {
+                if (matchLinearTerm(bin->right, coeff) && isPureInvariant(bin->left)) {
+                    spec = {-coeff, 1, bin->left};
+                    return true;
+                }
+                if (matchLinearTerm(bin->left, coeff) && isPureInvariant(bin->right)) {
+                    spec = {coeff, -1, bin->right};
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    const StaticIntInterval from_interval = evaluateStaticIntInterval(for_statement->from);
+    const StaticIntInterval to_interval = evaluateStaticIntInterval(for_statement->to);
+    auto body_static_intervals = static_int_intervals;
+    for (const auto &name : modified) body_static_intervals.erase(name);
+    body_static_intervals.erase(iv_name);
+    if (from_interval.known && to_interval.known) {
+        constexpr std::int64_t kMin = std::numeric_limits<std::int32_t>::min();
+        constexpr std::int64_t kMax = std::numeric_limits<std::int32_t>::max();
+        if (step_val > 0 && from_interval.lo < to_interval.hi && to_interval.hi - 1 <= kMax - step_val) {
+            body_static_intervals[iv_name] = {true, from_interval.lo, to_interval.hi - 1};
+        } else if (step_val < 0 && from_interval.hi > to_interval.lo && to_interval.lo + 1 >= kMin - step_val) {
+            body_static_intervals[iv_name] = {true, to_interval.lo + 1, from_interval.hi};
+        }
+    }
+
+    struct DynamicCheck {
+        const AST_ARRAY_VARIABLE *node = nullptr;
+        std::int64_t num_elems = 0;
+        AffineIndexSpec spec{};
+    };
+    std::vector<DynamicCheck> checks;
+    for (AST_ARRAY_VARIABLE *av : all_arrays) {
+        if (av->tensor_element) return false;
+        Value *ptr = symbol_table_obj.return_locals(av->array_name);
+        GlobalVariable *gv = module->getNamedGlobal(av->array_name);
+        Type *stored_type = nullptr;
+        if (auto *alloca = dyn_cast_or_null<AllocaInst>(ptr)) stored_type = alloca->getAllocatedType();
+        else if (gv != nullptr) stored_type = gv->getValueType();
+        auto *arr_ty = dyn_cast_or_null<ArrayType>(stored_type);
+        if (!arr_ty) return false;
+        const auto num_elems = static_cast<std::int64_t>(arr_ty->getNumElements());
+        if (num_elems <= 0 || num_elems > std::numeric_limits<std::int32_t>::max()) return false;
+
+        const auto static_idx = evaluateStaticIntIntervalWith(av->index, body_static_intervals);
+        if (static_idx.known && static_idx.lo >= 0 && static_idx.hi < num_elems) {
+            continue;
+        }
+        AffineIndexSpec spec;
+        if (!extractAffine(av->index, spec)) return false;
+        checks.push_back({av, num_elems, spec});
+    }
+
+    if (checks.empty()) {
+        return false;
+    }
+
+    Function *funct = Builder.GetInsertBlock()->getParent();
+    const auto saved_intervals = static_int_intervals;
+
+    for_statement->from->accept(*this);
+    Value *start_val = get_expression();
+    for_statement->to->accept(*this);
+    Value *to_val = get_expression();
+    for_statement->variable->accept(*this);
+    Value *iv_ptr = ret;
+    load_variable = 0;
+    Builder.CreateStore(start_val, iv_ptr);
+
+    BasicBlock *precheck_BB = BasicBlock::Create(ShortGlobalContext, "for_v_precheck", funct);
+    BasicBlock *fast_body_BB = BasicBlock::Create(ShortGlobalContext, "for_v_fast_body", funct);
+    BasicBlock *fast_step_BB = BasicBlock::Create(ShortGlobalContext, "for_v_fast_step", funct);
+    BasicBlock *slow_cond_BB = BasicBlock::Create(ShortGlobalContext, "for_v_slow_cond", funct);
+    BasicBlock *slow_body_BB = BasicBlock::Create(ShortGlobalContext, "for_v_slow_body", funct);
+    BasicBlock *slow_step_BB = BasicBlock::Create(ShortGlobalContext, "for_v_slow_step", funct);
+    BasicBlock *after_BB = BasicBlock::Create(ShortGlobalContext, "for_v_after", funct);
+
+    Value *enter_cond = (step_val > 0)
+        ? Builder.CreateICmpSLT(start_val, to_val, "for_v_enter")
+        : Builder.CreateICmpSGT(start_val, to_val, "for_v_enter");
+    Builder.CreateCondBr(enter_cond, precheck_BB, after_BB);
+
+    Builder.SetInsertPoint(precheck_BB);
+    Value *start64 = Builder.CreateSExt(start_val, i64Ty(), "for_v_start64");
+    Value *to64 = Builder.CreateSExt(to_val, i64Ty(), "for_v_to64");
+    Value *iv_min64 = (step_val > 0)
+        ? start64
+        : Builder.CreateAdd(to64, ConstantInt::get(i64Ty(), 1, true), "for_v_min64");
+    Value *iv_max64 = (step_val > 0)
+        ? Builder.CreateSub(to64, ConstantInt::get(i64Ty(), 1, true), "for_v_max64")
+        : start64;
+
+    Value *all_ok = ConstantInt::getTrue(ShortGlobalContext);
+    for (const auto &chk : checks) {
+        Value *base64 = ConstantInt::get(i64Ty(), 0, true);
+        Value *base_not_min = ConstantInt::getTrue(ShortGlobalContext);
+        if (chk.spec.base_expr != nullptr) {
+            chk.spec.base_expr->accept(*this);
+            Value *base32 = get_expression();
+            if (chk.spec.base_sign < 0) {
+                base_not_min = Builder.CreateICmpNE(
+                    base32, ConstantInt::get(i32Ty(), std::numeric_limits<std::int32_t>::min(), true), "for_v_not_min");
+                base64 = Builder.CreateSub(ConstantInt::get(i64Ty(), 0, true), Builder.CreateSExt(base32, i64Ty()), "for_v_neg_base64");
+            } else {
+                base64 = Builder.CreateSExt(base32, i64Ty(), "for_v_base64");
+            }
+        }
+        Value *coeff64 = ConstantInt::get(i64Ty(), chk.spec.coeff, true);
+        Value *e1 = Builder.CreateAdd(base64, Builder.CreateMul(coeff64, iv_min64), "for_v_e1");
+        Value *e2 = Builder.CreateAdd(base64, Builder.CreateMul(coeff64, iv_max64), "for_v_e2");
+        Value *e1_lt = Builder.CreateICmpSLT(e1, e2);
+        Value *emin = Builder.CreateSelect(e1_lt, e1, e2, "for_v_emin");
+        Value *emax = Builder.CreateSelect(e1_lt, e2, e1, "for_v_emax");
+        Value *lo_ok = Builder.CreateICmpSGE(emin, ConstantInt::get(i64Ty(), 0, true), "for_v_lo_ok");
+        Value *hi_ok = Builder.CreateICmpSLT(emax, ConstantInt::get(i64Ty(), chk.num_elems, true), "for_v_hi_ok");
+        Value *ok = Builder.CreateAnd(base_not_min, Builder.CreateAnd(lo_ok, hi_ok), "for_v_chk");
+        all_ok = Builder.CreateAnd(all_ok, ok, "for_v_all_ok");
+    }
+    Builder.CreateCondBr(all_ok, fast_body_BB, slow_cond_BB);
+
+    // Fast path (zero per-iteration array bounds checks on verified affine accesses).
+    Builder.SetInsertPoint(fast_body_BB);
+    static_int_intervals = body_static_intervals;
+    loop_versioned_safe_arrays.clear();
+    for (const auto &chk : checks) loop_versioned_safe_arrays.insert(chk.node);
+    break_targets.push_back(after_BB);
+    continue_targets.push_back(fast_step_BB);
+    for_statement->for_block->accept(*this);
+    continue_targets.pop_back();
+    break_targets.pop_back();
+    loop_versioned_safe_arrays.clear();
+    if (!Builder.GetInsertBlock()->getTerminator()) Builder.CreateBr(fast_step_BB);
+
+    Builder.SetInsertPoint(fast_step_BB);
+    Value *fast_next = Builder.CreateAdd(typedLoad(iv_ptr, i32Ty()), ConstantInt::get(i32Ty(), step_val, true), "for_v_fast_next");
+    Builder.CreateStore(fast_next, iv_ptr);
+    Value *fast_cont = (step_val > 0)
+        ? Builder.CreateICmpSLT(fast_next, to_val, "for_v_fast_cont")
+        : Builder.CreateICmpSGT(fast_next, to_val, "for_v_fast_cont");
+    Builder.CreateCondBr(fast_cont, fast_body_BB, after_BB);
+
+    // Fallback checked path preserving exact iteration-by-iteration runtime diagnostics.
+    Builder.SetInsertPoint(slow_cond_BB);
+    Value *slow_cur = typedLoad(iv_ptr, i32Ty(), "for_v_slow_cur");
+    Value *slow_cond = (step_val > 0)
+        ? Builder.CreateICmpSLT(slow_cur, to_val, "for_v_slow_cond")
+        : Builder.CreateICmpSGT(slow_cur, to_val, "for_v_slow_cond");
+    Builder.CreateCondBr(slow_cond, slow_body_BB, after_BB);
+
+    Builder.SetInsertPoint(slow_body_BB);
+    static_int_intervals = body_static_intervals;
+    break_targets.push_back(after_BB);
+    continue_targets.push_back(slow_step_BB);
+    for_statement->for_block->accept(*this);
+    continue_targets.pop_back();
+    break_targets.pop_back();
+    if (!Builder.GetInsertBlock()->getTerminator()) Builder.CreateBr(slow_step_BB);
+
+    Builder.SetInsertPoint(slow_step_BB);
+    Value *slow_next = Builder.CreateAdd(typedLoad(iv_ptr, i32Ty()), ConstantInt::get(i32Ty(), step_val, true), "for_v_slow_next");
+    Builder.CreateStore(slow_next, iv_ptr);
+    Builder.CreateBr(slow_cond_BB);
+
+    Builder.SetInsertPoint(after_BB);
+    static_int_intervals = saved_intervals;
+    for (const auto &name : modified) static_int_intervals.erase(name);
+    static_int_intervals.erase(iv_name);
+    load_variable = 0;
+    return true;
+}
+
 int IR_Generator::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
     if (tryEmitUnrollAndJamReductionLoop(for_statement)) {
+        return 0;
+    }
+    if (tryEmitVersionedAffineForLoop(for_statement)) {
         return 0;
     }
 
@@ -2129,12 +2744,20 @@ int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
         return 0;
     }
     const auto num_elems = static_cast<std::int64_t>(array_type->getNumElements());
-    const bool proven_in_bounds = idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems;
+    const bool proven_in_bounds = (loop_versioned_safe_arrays.count(variable_array_int) > 0) ||
+                                  (idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems);
     if (!proven_in_bounds) {
-        Value *negative = Builder.CreateICmpSLT(index, ConstantInt::get(i32Ty(), 0, true), "array_index_negative");
-        Value *too_large = Builder.CreateICmpSGE(
-            index, ConstantInt::get(i32Ty(), array_type->getNumElements(), false), "array_index_too_large");
-        emitRuntimeFailureIf(Builder.CreateOr(negative, too_large, "array_bounds_error"),
+        Value *oob = nullptr;
+        if (num_elems <= static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())) {
+            oob = Builder.CreateICmpUGE(
+                index, ConstantInt::get(i32Ty(), array_type->getNumElements(), false), "array_bounds_error");
+        } else {
+            Value *negative = Builder.CreateICmpSLT(index, ConstantInt::get(i32Ty(), 0, true), "array_index_negative");
+            Value *too_large = Builder.CreateICmpSGE(
+                index, ConstantInt::get(i32Ty(), array_type->getNumElements(), false), "array_index_too_large");
+            oob = Builder.CreateOr(negative, too_large, "array_bounds_error");
+        }
+        emitRuntimeFailureIf(oob,
                              diag::RuntimeArrayBounds,
                              "array index is outside declared bounds for `" + array_name + "`");
     }
