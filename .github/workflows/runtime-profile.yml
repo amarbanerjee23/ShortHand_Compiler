@@ -63,7 +63,7 @@ jobs:
           python3 experiments/energy/frozen_protocol/test_frozen_energy_protocol.py > profile-output/frozen-protocol-tests.txt 2>&1
           python3 experiments/energy/test_pmu_energy_model.py > profile-output/pmu-model-tests.txt 2>&1
           python3 -m unittest discover -s experiments/energy -p test_package_energy_model.py -v
-          python3 -m unittest discover -s experiments/energy/wall_meter -p test_wall_meter.py -v
+          python3 -m unittest discover -s experiments/energy/wall_meter -p 'test_*.py' -v
           python3 -m unittest discover -s experiments/energy -p test_native_inference_comparison.py -v
           python3 scripts/test_export_auditor_kit.py > profile-output/auditor-kit-tests.txt 2>&1
       - name: Install locked Python baseline
@@ -118,7 +118,11 @@ jobs:
           study=experiments/energy/physics_bench/confirmation.py
           args=(profile-output/confirmation --solver /tmp/veda-solver --revision "$(git rev-parse HEAD)")
           python3 "$study" collect "${args[@]}" --compiler "$PWD/build-profile/short_hand"
-          python3 "$study" replay "${args[@]}"
+          sha256sum profile-output/confirmation/index.json | tee profile-output/confirmation.sha256
+          python3 "$study" replay "${args[@]}" --index-sha256 "$(cut -d' ' -f1 profile-output/confirmation.sha256)"
+          python3 experiments/energy/physics_bench/preloaded.py profile-output/confirmation profile-output/preloaded \
+            --compiler "$PWD/build-profile/short_hand" --revision "$(git rev-parse HEAD)"
+          python3 experiments/energy/ci_run_evidence.py --output profile-output --seal-native
           cat profile-output/confirmation/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
       - name: Verify profiling and application boundaries
         run: |

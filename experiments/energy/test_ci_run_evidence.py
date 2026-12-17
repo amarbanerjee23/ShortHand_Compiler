@@ -3,12 +3,13 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest.mock import patch
 import ci_run_evidence as evidence
 from test_event_diagnostics import report_fixture
 
 
 class RunEvidenceTest(unittest.TestCase):
-    def fixture(self, out):
+    def fixture(self, out, isolate_native=True):
         evidence.initialize(out)
         for claim, name in evidence.REQUIRED.items():
             path = out / name
@@ -30,9 +31,22 @@ class RunEvidenceTest(unittest.TestCase):
                 if claim == 'diagnostic_event_counters':
                     value = report_fixture()
                 evidence.write(path, value)
+                if claim == 'native_confirmation' and isolate_native:
+                    # Legacy gate tests supply no native compiler or profile archive.
+                    stub = patch.object(evidence, 'native_receipt', return_value=value)
+                    stub.start()
+                    self.addCleanup(stub.stop)
             else:
                 with path.open('a') as stream:
                     stream.write(evidence.PASS_MARKERS[claim] + '\n')
+
+    def test_unbacked_native_receipt_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            self.fixture(out, isolate_native=False)
+            report = evidence.finalize(out, 'success')
+            self.assertEqual(report['status'], 'incomplete')
+            self.assertEqual(report['missing'], ['native_confirmation'])
 
     def test_missing_or_failed_work_cannot_pass(self):
         with tempfile.TemporaryDirectory() as tmp:

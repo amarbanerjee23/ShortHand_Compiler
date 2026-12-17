@@ -368,12 +368,27 @@ def collect(root, compiler, solver, revision):
 
 
 def verify_index(root, revision):
+    check(root.is_dir() and not root.is_symlink(), "missing confirmation archive")
     expected = inventory(root)
     expected.pop("index.json", None)
     check(expected == read(root / "index.json"), "corrupt or incomplete archive")
     report = read(root / "report.json")
     check(digest(root / "manifest.json") == report["manifest_sha256"], "manifest mismatch")
     audit_matrix(report, revision)
+    frozen = read(root / "manifest.json")
+    check(frozen["spec"] == spec() and frozen["revision"] == revision and
+          frozen["schema"] == SCHEMA, "invalid frozen study")
+    check((root / "RESULTS.md").read_text() == render(report), "stale result summary")
+    for workload, _, key in cell_ids():
+        binaries = frozen["cells"][key]["binaries"]
+        check(set(binaries) == {"shorthand", "repeat", *PRIMARY, *EXTRA, *controls(workload)},
+              "missing peer")
+        check(f"{key}/observations/timings.json" in expected, "missing timing data")
+        for arm, meta in binaries.items():
+            check(expected.get(f"{key}/build/{meta['path']}") == meta["sha256"], "binary digest")
+            for geo in GEOMETRIES:
+                for ext in ("cg", "stdout"):
+                    check(f"{key}/observations/{geo}-{arm}.{ext}" in expected, "missing raw data")
     return report
 
 
@@ -382,6 +397,7 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=["collect", "replay"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--compiler", type=Path)
+    parser.add_argument("--index-sha256", help="independently recorded archive index digest")
     parser.add_argument("--solver", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
@@ -389,6 +405,8 @@ if __name__ == "__main__":
     if args.mode == "collect":
         collect(out, args.compiler.resolve(), args.solver.resolve(), args.revision)
     else:
+        if args.index_sha256:
+            check(digest(out / "index.json") == args.index_sha256, "changed archive index")
         saved = verify_index(out, args.revision)
         rebuilt = analyze(out, args.solver.resolve(), args.revision, saved["manifest_sha256"])
         check(rebuilt == saved and render(rebuilt) == (out / "RESULTS.md").read_text(),

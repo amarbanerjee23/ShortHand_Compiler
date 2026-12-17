@@ -49,6 +49,21 @@ class Confirmation(unittest.TestCase):
                 with self.assertRaises(FileExistsError):
                     c.profile_build(d, "gcc", "gcc-cpp17-pgo", [], None, train)
 
+    def test_preloaded_markers_and_replay(self):
+        from physics_bench import preloaded as pre
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, graph, _, expected = c.fixture(root / "fixture", "optdigits", 50)
+            source = pre.insert_markers(c.expert(graph, 50), False)
+            exe = root / "gcc"
+            subprocess.run(["g++", "-x", "c++", "-std=c++17", *c.STRICT, "-", "-o", exe],
+                           input=source.encode(), check=True)
+            self.assertGreater(pre.observe(exe, root / "fixture/input.txt", expected), 0)
+            with self.assertRaises(ValueError):
+                pre.observe(exe, root / "fixture/input.txt", b"incorrect")
+            with self.assertRaises(ValueError):
+                pre.insert_markers("no kernel", True)
+
     def test_missing_matrix_entry_and_non_dominance(self):
         witness = dict(max_witness={"ratio": "2"}, min_witness={"ratio": "1"},
                        max_ratio_exact="2", claim_authorized=False, physical_energy_measured=False)

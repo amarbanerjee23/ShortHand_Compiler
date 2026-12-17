@@ -163,6 +163,16 @@ def render(profile: pathlib.Path, run_url: str = "") -> str:
         "The compiled lane is a runtime-overhead experiment. The resident lane is the real-digit application comparison. These measurements do not prove lower average power, lower joules/task, superiority to optimized C++/ORT, or a language-wide result. Archive the retained CI bundle before its 90-day retention expires if the result must remain citable.",
         "",
     ]
+    if (profile / "native-replay.json").exists():
+        from physics_bench.confirmation import render as native_summary
+        result = read_json(profile / "confirmation/report.json")
+        kernel = read_json(profile / "preloaded/report.json")
+        lines += ["", native_summary(result).replace("# Native confirmation","## Native confirmation"),
+                  "Preloaded Optdigits diagnostic for 50 passes, including marker overhead", "",
+                  "| Implementation | Median ms |", "|---|---:|"]
+        lines += [f"| {name} | {ns / 1e6:.4f} |" for name, ns in kernel["median_ns"].items()]
+        lines += ["", "The diagnostic excludes loading. The resident ONNX campaign and training "
+                  "reports use separate scopes. Physical savings remain unverified.", ""]
     return "\n".join(lines)
 
 
