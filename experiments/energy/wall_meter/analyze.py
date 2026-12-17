@@ -11,7 +11,10 @@ import re
 import uuid
 from urllib.request import urlopen
 
-from workload import ARMS, LAUNCHES, PREFIX, ROUNDS, phase_name, phases, schedule
+if __package__:
+    from .workload import ARMS, LAUNCHES, PREFIX, ROUNDS, phase_name, phases, schedule
+else:
+    from workload import ARMS, LAUNCHES, PREFIX, ROUNDS, phase_name, phases, schedule
 
 WALL = 'psu_energy_ac_mcp_machine'
 PACKAGE = 'cpu_energy_rapl_msr_component'

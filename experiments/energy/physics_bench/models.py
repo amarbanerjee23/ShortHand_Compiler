@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "veda"))
-from analyze import extreme as veda_extreme
+sys.path.insert(0, str(HERE.parent))
+from veda.analyze import extreme as veda_extreme
 
 # Units: picojoules per unit count.
 # For duration_ns: 1 Watt = 1 J/s = 1e12 pJ / 1e9 ns = 1000 pJ/ns.

@@ -3,9 +3,11 @@ import lzma
 import json
 import unittest
 from pathlib import Path
-from analyze import (CLOCK_MARGIN_US, DOMAINS, ORACLE, REPO, SCENARIO, WALL, Trace,
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from wall_meter.analyze import (CLOCK_MARGIN_US, DOMAINS, ORACLE, REPO, SCENARIO, WALL, Trace,
                      analyze, parse_blocks, validate_records, replay_archive, summarize)
-from workload import ARMS, LAUNCHES, PREFIX, ROUNDS, phase_name, phases, schedule
+from wall_meter.workload import ARMS, LAUNCHES, PREFIX, ROUNDS, phase_name, phases, schedule
 
 REV = 'a' * 40
 

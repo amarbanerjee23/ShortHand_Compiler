@@ -9,7 +9,10 @@ from fractions import Fraction as F
 from pathlib import Path
 from zipfile import ZipFile
 
-from collect import EVENTS, GEOMETRIES, HERE, summary, workload
+if __package__:
+    from .collect import EVENTS, GEOMETRIES, HERE, summary, workload
+else:
+    from collect import EVENTS, GEOMETRIES, HERE, summary, workload
 
 NATIVE = HERE.parent / "results/2026-11-29-native-inference.json"
 PEERS = ("c11", "cpp17", "rust", "go", "python_numpy")
