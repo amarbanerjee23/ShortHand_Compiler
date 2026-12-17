@@ -1,8 +1,42 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `81b139d6266c7f18d3269aacb1d3fce7b25333fc`
+Comparison base: `ebb17ffca1889b24e323dedcbd8a34d8c5612032`
 
 ## Current PR evidence
+
+### PACE Energy Framework & EDMC SIMD/Transpose Codegen Optimizations
+
+Implemented **PACE (Physics-Constrained Attribution & Conformal Energy)** alongside **EDMC (Energy-Driven MLIR/LLVM Compilation)** while maintaining byte-for-byte IEEE-754 correctness and strict `E3` governance (`physical_energy_measured: false`, `claim_authorized: false`):
+
+1. **PACE Measurement & Proof Framework ([`experiments/energy/pace/`](../experiments/energy/pace/README.md) & [`veda/solver.cpp`](../experiments/energy/veda/solver.cpp)):**
+   - **Orthogonal Micro-Kernel Basis ([`microkernels.c`](../experiments/energy/pace/microkernels.c)):** Seven portable C11 kernels (`idle`, `alu_reg`, `l1_hit`, `l2_hit`, `llc_hit`, `dram_stream`, `branch_miss`) isolating distinct hardware event dimensions.
+   - **Thermodynamically Constrained NNLS & Conformal $V(f)^2$ Bounds ([`calibrate.py`](../experiments/energy/pace/calibrate.py)):** Preconditioned FISTA with exact $O(L)$ Weighted Pool-Adjacent-Violators Algorithm (PAVA) enforcing $0 \le e_{\text{hit}} \le e_{\text{L1-miss}} \le e_{\text{LLC/DRAM-miss}}$, $V(f)^2$ frequency scaling, Jacobi condition-number diagnostics, and finite-sample distribution-free split-conformal bounds.
+   - **Exact Multi-SKU Rational Polytope Dominance ([`polytope.py`](../experiments/energy/pace/polytope.py) + GMP `mpq_class` `polytope` simplex in [`solver.cpp`](../experiments/energy/veda/solver.cpp)):** Charnes–Cooper Simplex with Bland's rule over single-SKU thermodynamic polytopes and multi-SKU convex hulls (`conv(desktop-7nm-thermo-e3 U server-22nm-thermo-e3)`), returning exact `fractions.Fraction` primal and dual certificates (`primal_ratio == dual_mu`).
+   - **Thermal-Drift-Canceling `ABBA` Protocol ([`abba.py`](../experiments/energy/pace/abba.py)):** Paired `ABBA`/`BAAB` block averaging with additive & multiplicative linear drift cancellation, thermal stabilization check, mandatory $\pm 2\%$ `AA` null-control gate, and paired bootstrap confidence intervals.
+
+2. **EDMC Compiler Optimizations ([`IR_Generator.h`](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h), [`IR_Generator.cpp`](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp), [`IR_Generator_Module.cpp`](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator_Module.cpp)):**
+   - **Immutable Float Array Transpose Packing (`preAnalyzeImmutableFloatArrays`, `getOrCreateTransposedConstantGlobal`):** Pre-analyzes immutable constant float weight matrices (`w[c * K + i]`) at compile time and packs contiguous transposed slices for outer-channel unit-stride loads without changing semantics on mutated arrays or module library globals (`library_poisoned_arrays`).
+   - **Strip-Mined Outer-SIMD Reduction Vectorization (`tryEmitUnrollAndJamReductionLoop`, `splatF64Vector`):** Tile strip-mining (`kTileM = 16`, $M \in [2, 128]$) with `<4 x f64>` / `<2 x f64>` / scalar chunks across `Argmax`, `LinearStore`, and `ReluStore`, preserving IEEE-754 left-to-right per-channel reduction order (no horizontal `FADD` reassociation) and exact post-loop live-out scalar state.
+   - **Main-Only Global Stack Localization (`localizeMainOnlyGlobals`):** Promotes scalars and arrays accessed solely in `main` (and never passed to user functions) onto stack `alloca`s with dead `ConstantExpr` user cleanup and entry `MemSet` zero-initialization.
+   - **Order-Preserving Buffered Stdout (`ensureFlushStdout`, `ensureFastPrintI32`):** 64 KiB FD-1 POSIX buffered `i32`/`bool` output with explicit `fflush(nullptr)` serialization before `printf`, returns, `runtime_fail`, and AI hooks (no `atexit` under JIT).
+
+3. **Observed Comparative Benchmarks & Dominance (`physics_bench/study.py` — Optdigits & 3-Layer ReLU MLP):**
+   - **Optdigits Marginal-Slope Decomposition (`--passes 1 5 20 50 --repeats 5`, baseline host target, zero-reassociation):**
+     - `shorthand`: **`0.272 ms/pass`** (`6.870 ms` startup+IO; `6.646 ms` at `p=1`, `20.159 ms` at `p=50`).
+     - `c11_transposed_fma_clang` (`-O3 -ffp-contract=fast`): `1.105 ms/pass` (`10.296 ms` startup+IO; `64.930 ms` at `p=50` — **4.06× higher marginal slope**).
+     - `c11_clang` (`-O3 -fno-fast-math`): `1.146 ms/pass` (`10.606 ms` startup+IO; `67.409 ms` at `p=50`).
+     - `cpp17_clang` (`std::from_chars`, `-O3 -fno-fast-math`): `1.151 ms/pass` (`9.379 ms` startup+IO; `66.289 ms` at `p=50`).
+     - `c11_gcc` / `cpp17_gcc` / `cpp17_transposed_fma_clang`: `1.132` / `1.179` / `1.115 ms/pass`.
+   - **Exact `E3` & Multi-SKU PACE Thermodynamic Polytope Dominance (`--sweep`, Cachegrind `small`):**
+     - **24/24** single-family `E3` pairs and **12/12** multi-SKU convex hull pairs (`conv(desktop-7nm-thermo-e3 U server-22nm-thermo-e3)`) across `p = 1, 5, 20, 50` × `c11_clang`, `cpp17_clang`, `c11_transposed_fma_clang` achieve **`strict_polytope_dominance: True`** and **`primal_dual_verified: True`**.
+     - Multi-SKU polytope `ShortHand / Baseline` ratios at `p = 50`: **`[0.2720, 0.3481]`** vs `c11_clang`, **`[0.2766, 0.3541]`** vs `cpp17_clang`, and **`[0.2826, 0.3638]`** vs strong `c11_transposed_fma_clang`. At `p = 50`, Cachegrind captures `Ir = 139,319,846` vs `260,288,175` (`c11_transposed_fma_clang`), `Dr = 40,453,039` vs `123,176,372` (`3.04×` reduction), and `Bcm = 141,719` vs `1,025,341` (`7.23×` reduction).
+   - **Static `llvm-mca` (`x86-64-v3`, 50 iterations):** `c11_clang` (`10865` cycles, `23700` uOps, `1.68` IPC), `cpp17_clang` (`14606` cycles, `29750` uOps, `1.62` IPC), `c11_transposed_fma_clang` (`12065` cycles, `26600` uOps, `1.58` IPC).
+   - **3-Layer ReLU MLP (`64->32->16->10`, `passes=10`, `repeats=5`, oracle SHA-verified):** `shorthand` **`6.507 ms`** median (`6.346 ms` min) vs `c11_transposed_fma_clang` **`11.244 ms`** (**42.1% lower runtime**) and `c11_clang` **`11.670 ms`** (**44.2% lower runtime**).
+
+4. **Verification & CI Gates:**
+   - Expanded [comprehensive suite](../tests/language_comprehensive/run_comprehensive_suite.sh) to **92 passing scenarios (`pass=92 fail=0`)**, including `-O1` parity on tests `28`–`29`, width `M = 2..33` unroll-and-jam, row-major constant transpose MLP, >70 KiB stdout rollover, main-only global localization, and 3-way `[SHD7002]` OOB checks (`err_mlp_store_oob`).
+   - Added 60-seed deterministic differential AST fuzzer ([`test_differential_fuzzer.py`](../tests/language_comprehensive/test_differential_fuzzer.py)) registered as CTest `language_differential_fuzzer` (`60/60` byte-for-byte parity across Interpreter, `lli`, `-O3` native) and wired PACE unit tests (`9/9`) into [runtime-profile.yml](../.github/workflows/runtime-profile.yml), alongside `veda` (`11/11`) and `physics_bench` (`8/8`).
+   - Governance fields stay `evidence_class: "E3"`, `physical_energy_measured: false`, and `claim_authorized: false`.
 
 ### General LLVM IR codegen improvements & strict `E3` comparative dominance
 
@@ -176,6 +210,17 @@ No physical energy runner or valid new calibrated joule observations are availab
 ## Reproduction
 
 Build the SDK with `SHORTHAND_BUILD_MLIR=ON` and the pinned real ONNX SDK. Run `tests/mlir_lowering/test_aot_execution.py --build <build> --sdk <sdk>` in the pinned Python environment, then repeat with `--sanitizers`. The environment must set `ORT_DISABLE_TELEMETRY=1` before process startup. Retain existing source, SemanticIR, ABI, sanitizer, compiler and installer gates.
+
+To reproduce PACE, `physics_bench`, and EDMC correctness/dominance locally:
+
+```sh
+c++ -std=c++17 -O2 -Wall -Wextra -Werror experiments/energy/veda/solver.cpp -lgmpxx -lgmp -o /tmp/veda-solver
+VEDA_SOLVER=/tmp/veda-solver python3 -m unittest discover -s experiments/energy/pace -p "test_*.py" -v
+VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build/short_hand" python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
+python3 experiments/energy/physics_bench/study.py /tmp/pace-sweep --compiler "$PWD/build/short_hand" --solver /tmp/veda-solver --passes 1 5 20 50 --repeats 5 --sweep
+SHORTHAND_BIN="$PWD/build/short_hand" SHORTHAND_RUNTIME_LIB="$PWD/build/libshorthand_runtime.a" bash tests/language_comprehensive/run_comprehensive_suite.sh
+SHORTHAND_BIN="$PWD/build/short_hand" SHORTHAND_RUNTIME_LIB="$PWD/build/libshorthand_runtime.a" python3 -m unittest tests/language_comprehensive/test_differential_fuzzer.py -v
+```
 
 ## Historical PR127 evidence
 

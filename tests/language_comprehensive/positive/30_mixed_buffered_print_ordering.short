@@ -1,0 +1,31 @@
+int k, imin, imax;
+double d;
+bool bf, bt;
+
+def void emit_in_fn(int val; bool flag; string tag;) {
+    print "fn:", tag, val, flag;
+    return;
+};
+
+imin = -2147483647 - 1;
+imax = 2147483647;
+bf = false;
+bt = true;
+d = 3.141592653589793;
+
+print "edge-start", imin, imax, 0, -1, 1, -10, 10;
+print "bool-float", bt, bf, 0.0, -0.5, d, 1000000.25;
+emit_in_fn(imin, bt, "min");
+emit_in_fn(imax, bf, "max");
+
+// Roll past the 64 KiB stdout buffer (>75 KiB) with interleaved pure-int fast prints and mixed prints
+loop k = 0, 1, 5200 {
+    print k + 100000, k - 50000;
+    if k == 2500 {
+        emit_in_fn(k, true, "mid");
+        print "mid-mix", imin, d, false, imax;
+    }
+}
+
+print "after-flush", imax, imin, bt, bf, d;
+emit_in_fn(42, true, "end");

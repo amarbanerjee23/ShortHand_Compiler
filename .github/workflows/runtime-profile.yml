@@ -101,6 +101,8 @@ jobs:
           SHORTHAND_COMPILER="$PWD/build-profile/short_hand" VEDA_SIMULATOR=/tmp/veda-trace VEDA_SOLVER=/tmp/veda-solver \
             baseline-venv/bin/python -m unittest discover -s experiments/energy/veda_cc -v
           VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build-profile/short_hand" \
+            python3 -m unittest discover -s experiments/energy/pace -p "test_*.py" -v
+          VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build-profile/short_hand" \
             python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
           python3 experiments/energy/physics_bench/study.py /tmp/physics-sweep \
             --compiler "$PWD/build-profile/short_hand" \
