@@ -253,6 +253,7 @@ class PaceCalibrationAndMicrokernelTests(unittest.TestCase):
                 "I1mr": rng.uniform(1e4, 4e5),
                 "ILmr": rng.uniform(500.0, 5e4),
             }
+            obs = {k: round(v) for k, v in obs.items()}
             v2 = vr * vr
             clean = true_w[0] * obs["duration_ns"] + v2 * (
                 true_w[1] * obs["Ir"] + true_w[2] * obs["I1mr"] + true_w[3] * obs["ILmr"]

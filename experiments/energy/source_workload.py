@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real held-out FP64 classifier baselines for the Shorthand energy study."""
 import argparse
+from decimal import Decimal
 import json
 import pathlib
 import sys
@@ -10,7 +11,12 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from create_digit_application_fixture import read_split, write_json
 
 
-def prepare(output, repetitions):
+def literal(v):
+    """Round-trip binary64 without exponent notation in Shorthand source."""
+    return format(Decimal(repr(float(v))), "f")
+
+
+def prepare(output, repetitions, *, archived=False):
     """Fit only the pinned training split; freeze identical FP64 weights/input."""
     train = read_split(ROOT / 'tests/ai_application/data/optdigits.tra.csv')
     test = read_split(ROOT / 'tests/ai_application/data/optdigits.tes.csv')
@@ -44,8 +50,9 @@ def prepare(output, repetitions):
         ' '.join(map(str, row[:-1])) for row in test) + '\n')
     source = ['int repeats, iteration, row, inputrow, shift, i, label, best, checksum, predictions[1797];',
               'float raw0[65536], raw1[49472], values[64], weights[640], bias[10], score, maximum;']
-    source += [f'weights[{i}] = {v:.17f};' for i, v in enumerate(weights)]
-    source += [f'bias[{i}] = {v:.17f};' for i, v in enumerate(bias)]
+    render = (lambda v: format(v, '.17f')) if archived else literal
+    source += [f'weights[{i}] = {render(v)};' for i, v in enumerate(weights)]
+    source += [f'bias[{i}] = {render(v)};' for i, v in enumerate(bias)]
     source += ['read repeats; i = 0;', 'loop i = 0, 1, 65536 { read score; raw0[i] = score; }',
                'i = 0;', 'loop i = 0, 1, 49472 { read score; raw1[i] = score; }',
                'checksum = 0; iteration = 0; shift = 0;', 'loop iteration = 0, 1, repeats {',

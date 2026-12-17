@@ -14,7 +14,13 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from source_workload import prepare
+from source_workload import prepare as prepare_source
+
+
+def prepare(directory, passes):
+    # Keep the original signed-off source bytes for v1 wall and VEDA replay.
+    prepare_source(directory, passes, archived=True)
+
 
 CAPSULE = HERE / 'capsule'
 ARMS = ('shorthand', 'shorthand_repeat', 'c11', 'cpp17', 'rust', 'go', 'python_numpy')

@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE.parent))
 from pace.polytope import DEFAULT_THERMODYNAMIC_HULL, exact_polytope_dominance
 from physics_bench.mca import analyze_asm, extract_function_asm_from_s, find_llvm_mca
 from physics_bench.models import energy_pj_bounds, exact_dominance_interval
-from source_workload import prepare
+from source_workload import prepare, literal
 from veda.collect import GEOMETRIES, summary as parse_cachegrind_summary
 from wall_meter.workload import oracle
 
@@ -806,12 +806,12 @@ int main(void) {{
             f"int passes, pass, idx, shift, inputrow, c, i, best, checksum, preds[{rows}];",
             f"float raw[{rows * 64}], x[64], w1[2048], b1[32], w2[512], b2[16], w3[160], b3[10], h1[32], h2[16], acc, max_s, tmp;",
         ]
-        src.extend(f"w1[{idx}] = {v:.17f};" for idx, v in enumerate(mlp["w1"]))
-        src.extend(f"b1[{idx}] = {v:.17f};" for idx, v in enumerate(mlp["b1"]))
-        src.extend(f"w2[{idx}] = {v:.17f};" for idx, v in enumerate(mlp["w2"]))
-        src.extend(f"b2[{idx}] = {v:.17f};" for idx, v in enumerate(mlp["b2"]))
-        src.extend(f"w3[{idx}] = {v:.17f};" for idx, v in enumerate(mlp["w3"]))
-        src.extend(f"b3[{idx}] = {v:.17f};" for idx, v in enumerate(mlp["b3"]))
+        src.extend(f"w1[{idx}] = {literal(v)};" for idx, v in enumerate(mlp["w1"]))
+        src.extend(f"b1[{idx}] = {literal(v)};" for idx, v in enumerate(mlp["b1"]))
+        src.extend(f"w2[{idx}] = {literal(v)};" for idx, v in enumerate(mlp["w2"]))
+        src.extend(f"b2[{idx}] = {literal(v)};" for idx, v in enumerate(mlp["b2"]))
+        src.extend(f"w3[{idx}] = {literal(v)};" for idx, v in enumerate(mlp["w3"]))
+        src.extend(f"b3[{idx}] = {literal(v)};" for idx, v in enumerate(mlp["b3"]))
         src.extend([
             "read passes;",
             f"loop i = 0, 1, {rows * 64} {{ read tmp; raw[i] = tmp; }}",

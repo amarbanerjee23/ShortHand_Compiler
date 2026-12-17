@@ -7,19 +7,23 @@ import random
 from typing import Any, Sequence
 
 
+def _samples(seq):
+    if any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in seq):
+        raise ValueError("samples must be finite positive numbers")
+    return list(map(float, seq))
+
+
 def _mean(xs: Sequence[float]) -> float:
     return sum(xs) / len(xs)
 
 
 def _extract_pair(block: dict[str, Any]) -> tuple[float, float]:
     """Extract drift-canceled `(mean_A, mean_B)` from one ABBA or BAAB block."""
-    pattern = block.get("pattern", "ABBA")
+    pattern = block.get("pattern")
     seq = block.get("samples")
     if pattern not in ("ABBA", "BAAB") or not isinstance(seq, Sequence) or len(seq) != 4:
         raise ValueError(f"block must specify pattern ABBA|BAAB and 4 samples, got {block}")
-    vals = [float(v) for v in seq]
-    if any(not math.isfinite(v) or v <= 0.0 for v in vals):
-        raise ValueError("all ABBA energy samples must be finite and positive")
+    vals = _samples(seq)
     if pattern == "ABBA":
         a_mean = 0.5 * (vals[0] + vals[3])
         b_mean = 0.5 * (vals[1] + vals[2])
@@ -44,18 +48,23 @@ def evaluate_abba_campaign(
     """
     if not aa_blocks or not comparison_blocks:
         raise ValueError("aa_blocks and comparison_blocks must be non-empty")
-    if aa_tolerance <= 0.0 or max_thermal_drift_c_per_min <= 0.0:
+    if type(bootstrap_resamples) is not int or bootstrap_resamples < 1000:
+        raise ValueError("at least 1000 bootstrap resamples required")
+    if any(type(v) not in (float, int) or not math.isfinite(v) or v <= 0
+           for v in (aa_tolerance, max_thermal_drift_c_per_min)) or aa_tolerance >= 1:
         raise ValueError("tolerances must be positive")
 
     # 1. Thermal pre-burn gate
-    if thermal_drift_c_per_min is not None and abs(float(thermal_drift_c_per_min)) > max_thermal_drift_c_per_min:
+    if (type(thermal_drift_c_per_min) not in (int, float)
+            or not math.isfinite(thermal_drift_c_per_min)
+            or abs(thermal_drift_c_per_min) > max_thermal_drift_c_per_min):
         return {
             "schema": "shorthand.pace.abba_campaign.v1",
             "status": "rejected_thermal_drift",
             "thermal_stable": False,
             "null_control_passed": False,
             "claim_authorized": False,
-            "thermal_drift_c_per_min": float(thermal_drift_c_per_min),
+            "thermal_drift_c_per_min": thermal_drift_c_per_min if type(thermal_drift_c_per_min) in (float, int) and math.isfinite(thermal_drift_c_per_min) else None,
             "max_thermal_drift_c_per_min": max_thermal_drift_c_per_min,
         }
 
@@ -64,6 +73,7 @@ def evaluate_abba_campaign(
     aa_a1: list[float] = []
     aa_a2: list[float] = []
     for block in aa_blocks:
+        block = _samples(block)
         if len(block) == 2:
             v1, v2 = float(block[0]), float(block[1])
         elif len(block) == 4:
@@ -79,10 +89,8 @@ def evaluate_abba_campaign(
         aa_ratios.append(v1 / v2)
 
     pooled_aa_ratio = sum(aa_a1) / sum(aa_a2)
-    max_aa_dev = max(abs(pooled_aa_ratio - 1.0), max(abs(r - 1.0) for r in aa_ratios) if len(aa_ratios) == 1 else 0.0)
-    aa_passed = abs(pooled_aa_ratio - 1.0) <= aa_tolerance and (
-        len(aa_ratios) > 1 or abs(aa_ratios[0] - 1.0) <= aa_tolerance
-    )
+    max_aa_dev = max(abs(r - 1.0) for r in aa_ratios)
+    aa_passed = all(1 - aa_tolerance <= r <= 1 + aa_tolerance for r in [pooled_aa_ratio, *aa_ratios])
     if not aa_passed:
         return {
             "schema": "shorthand.pace.abba_campaign.v1",
@@ -94,6 +102,11 @@ def evaluate_abba_campaign(
             "aa_max_deviation": max_aa_dev,
             "aa_tolerance": aa_tolerance,
         }
+
+    if (len(aa_blocks) < 2 or len(comparison_blocks) < 4
+            or sum(b.get("pattern") == "ABBA" for b in comparison_blocks) * 2 != len(comparison_blocks)):
+        return dict(schema="shorthand.pace.abba_campaign.v1", status="insufficient_balanced_blocks",
+                    thermal_stable=True, null_control_passed=True, claim_authorized=False)
 
     # 3. Interleaved ABBA/BAAB paired block evaluation
     pair_means = [_extract_pair(block) for block in comparison_blocks]

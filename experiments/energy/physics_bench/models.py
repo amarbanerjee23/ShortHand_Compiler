@@ -85,17 +85,45 @@ PHYSICAL_BOX_FAMILIES: dict[str, dict[str, Any]] = {
 }
 
 
+def validate_observation(obs, features=FEATURES):
+    """Every recorded coordinate must be explicit, including zero counts."""
+    if (not isinstance(obs, dict) or len(set(features)) != len(features)
+            or "duration_ns" not in features or not set(features) <= set(FEATURES)
+            or set(obs) != set(features)):
+        raise ValueError("incomplete or mismatched activity schema")
+    if any(type(v) is not int or v < 0 for v in obs.values()) or obs["duration_ns"] == 0:
+        raise ValueError("expected integer counts and a positive native duration")
+
+
+def envelope(rows):
+    if not rows:
+        raise ValueError("empty observation set")
+    for row in rows:
+        validate_observation(row)
+    return ([min(o[f] for o in rows) for f in FEATURES],
+            [max(o[f] for o in rows) for f in FEATURES])
+
+
+def conformal_index(n, alpha):
+    """Zero-based split-conformal order statistic. Never clip an unavailable rank."""
+    if type(alpha) not in (int, float) or not 0 < alpha < 1:
+        raise ValueError("alpha must be in (0,1)")
+    rank = math.ceil((n + 1) * (1 - Fraction(str(alpha))))
+    if rank > n:
+        raise ValueError("insufficient independent calibration scores for finite bound")
+    return rank - 1
+
+
 def energy_pj_bounds(observation: dict[str, int], family_id: str) -> tuple[Fraction, Fraction]:
     """Return exact [min_pj, max_pj] bounds for one observation under a physical E3 family."""
+    validate_observation(observation)
     fam = PHYSICAL_BOX_FAMILIES[family_id]
     bounds = fam["bounds_pj"]
     rel = fam["relative_error"]
     lo = Fraction(0)
     hi = Fraction(0)
     for feat in FEATURES:
-        count = int(observation.get(feat, 0))
-        if count < 0:
-            raise ValueError(f"negative event count for {feat}: {count}")
+        count = observation[feat]
         w_lo, w_hi = bounds[feat]
         lo += count * Fraction(w_lo)
         hi += count * Fraction(w_hi)
@@ -116,10 +144,8 @@ def exact_dominance_interval(
     rel = fam["relative_error"]
     u_lo, u_hi = 1 - rel, 1 + rel
 
-    cand_lo = [min(int(o.get(f, 0)) for o in candidate_obs) for f in FEATURES]
-    cand_hi = [max(int(o.get(f, 0)) for o in candidate_obs) for f in FEATURES]
-    base_lo = [min(int(o.get(f, 0)) for o in baseline_obs) for f in FEATURES]
-    base_hi = [max(int(o.get(f, 0)) for o in baseline_obs) for f in FEATURES]
+    cand_lo, cand_hi = envelope(candidate_obs)
+    base_lo, base_hi = envelope(baseline_obs)
 
     box = [(Fraction(bounds_map[f][0]), Fraction(bounds_map[f][1])) for f in FEATURES]
 
@@ -194,8 +220,8 @@ def _nnls_projected_gd(X: list[list[float]], y: list[float], l2: float = 1e-6) -
 
 
 def fit_conformal_e3(
-    train_rows: list[tuple[dict[str, float], float]],
-    calib_rows: list[tuple[dict[str, float], float]],
+    train_rows: list[tuple[dict[str, int], float]],
+    calib_rows: list[tuple[dict[str, int], float]],
     features: tuple[str, ...] = FEATURES,
     alpha: float = 0.05,
 ) -> dict[str, Any]:
@@ -204,20 +230,21 @@ def fit_conformal_e3(
         raise ValueError("split-conformal E3 requires >= 6 train and >= 6 calibration rows")
     if not (0.0 < alpha < 1.0):
         raise ValueError("alpha must be in (0, 1)")
-    for _, target in train_rows + calib_rows:
-        if not math.isfinite(target) or target < 0.0:
+    q_idx = conformal_index(len(calib_rows), alpha)
+    for obs, target in train_rows + calib_rows:
+        validate_observation(obs, features)
+        if type(target) not in (int, float) or not math.isfinite(target) or target < 0.0:
             raise ValueError("all target energy values must be finite and nonnegative")
 
-    X_tr = [[float(obs.get(f, 0.0)) for f in features] for obs, _ in train_rows]
+    X_tr = [[float(obs[f]) for f in features] for obs, _ in train_rows]
     y_tr = [float(t) for _, t in train_rows]
     weights = _nnls_projected_gd(X_tr, y_tr)
 
-    def predict(obs: dict[str, float]) -> float:
-        return sum(weights[j] * float(obs.get(f, 0.0)) for j, f in enumerate(features))
+    def predict(obs: dict[str, int]) -> float:
+        return sum(weights[j] * float(obs[f]) for j, f in enumerate(features))
 
     residuals = sorted(abs(float(target) - predict(obs)) for obs, target in calib_rows)
     n_cal = len(residuals)
-    q_idx = min(n_cal - 1, max(0, math.ceil((n_cal + 1) * (1.0 - alpha)) - 1))
     q_hat = residuals[q_idx]
 
     return {
@@ -234,8 +261,9 @@ def fit_conformal_e3(
     }
 
 
-def predict_conformal_e3(model: dict[str, Any], obs: dict[str, float]) -> tuple[float, float, float]:
+def predict_conformal_e3(model: dict[str, Any], obs: dict[str, int]) -> tuple[float, float, float]:
     """Return (point_estimate, lower_bound, upper_bound) using a fitted conformal E3 model."""
-    est = sum(model["weights"][f] * float(obs.get(f, 0.0)) for f in model["features"])
+    validate_observation(obs, model["features"])
+    est = sum(model["weights"][f] * float(obs[f]) for f in model["features"])
     q = float(model["conformal_half_width"])
     return est, max(0.0, est - q), est + q
