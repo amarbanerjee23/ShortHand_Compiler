@@ -1,0 +1,45 @@
+int i, main_scalar, main_arr[16];
+int shared_counter, shared_arr[8];
+double main_acc, df, main_farr[8], shared_farr[4];
+
+def int bump_shared(int x; double dx; int idx;) {
+    shared_counter = shared_counter + x;
+    shared_arr[idx] = shared_arr[idx] + x;
+    shared_farr[idx % 4] = shared_farr[idx % 4] + 0.25 * dx;
+    return shared_counter + shared_arr[idx];
+};
+
+def int rec_sum(int n;) {
+    if n <= 0 {
+        return 0;
+    }
+    shared_counter = shared_counter + 1;
+    return n + rec_sum(n - 1);
+};
+
+// Initialize main-only globals and arrays
+main_scalar = 17;
+main_acc = 1.5;
+loop i = 0, 1, 16 {
+    main_arr[i] = i * 3 - 5;
+}
+df = -1.0;
+loop i = 0, 1, 8 {
+    main_farr[i] = df;
+    df = df + 0.5;
+    shared_arr[i] = i + 10;
+}
+loop i = 0, 1, 4 {
+    shared_farr[i] = 0.5;
+}
+shared_counter = 100;
+
+// Call functions passing elements read from main-only localized arrays & scalars
+loop i = 0, 1, 8 {
+    main_scalar = main_scalar + bump_shared(main_arr[i], main_farr[i], i);
+    main_acc = main_acc + main_farr[i] + shared_farr[i % 4];
+}
+
+main_scalar = main_scalar + rec_sum(main_arr[5] % 7 + 4);
+print main_scalar, shared_counter, main_acc;
+print main_arr[0], main_arr[15], shared_arr[0], shared_arr[7], shared_farr[0], shared_farr[3];

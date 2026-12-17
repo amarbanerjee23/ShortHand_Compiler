@@ -1,0 +1,157 @@
+int c, i, best;
+double score, maximum, fi;
+double w[396], b[33], x[12], out[33];
+
+fi = -1.125;
+loop i = 0, 1, 396 {
+    w[i] = fi;
+    fi = fi + 0.25;
+    if fi > 1.0 { fi = -1.125; }
+}
+fi = -0.75;
+loop i = 0, 1, 33 {
+    b[i] = fi;
+    fi = fi + 0.25;
+    if fi > 0.75 { fi = -0.75; }
+}
+fi = -1.5;
+loop i = 0, 1, 12 {
+    x[i] = fi;
+    fi = fi + 0.5;
+    if fi > 1.5 { fi = -1.5; }
+}
+
+// 1) Width M = 2 (2-wide SIMD remainder path) with ties & negative weights
+w[0] = 1.0; w[1] = 1.0;
+w[2] = -0.5; w[3] = -0.5;
+b[0] = 0.25; b[1] = 0.25;
+best = 0; maximum = -1000000.0;
+loop c = 0, 1, 2 {
+    score = b[c];
+    loop i = 0, 1, 2 {
+        score = score + x[i] * w[i * 2 + c];
+    }
+    if score > maximum {
+        maximum = score;
+        best = c;
+    }
+}
+print 2, c, i, best, score, maximum;
+
+// 2) Width M = 3 (2+1 SIMD+scalar tail) ReLU store
+fi = -1.5;
+loop i = 0, 1, 15 {
+    w[i] = fi;
+    fi = fi + 0.5;
+    if fi > 0.5 { fi = -1.5; }
+}
+loop c = 0, 1, 3 {
+    score = b[c];
+    loop i = 0, 1, 5 {
+        score = score + x[i] * w[i * 3 + c];
+    }
+    if score < 0.0 {
+        score = 0.0;
+    }
+    out[c] = score;
+}
+print 3, c, i, score, out[0], out[1], out[2];
+
+// 3) Width M = 4, 6, 7, 10, 13, 17, 33 LinearStore + Argmax + post-loop live-outs
+fi = -1.5;
+loop i = 0, 1, 396 {
+    w[i] = fi;
+    fi = fi + 0.25;
+    if fi > 1.5 { fi = -1.5; }
+}
+// Make channel 2 and channel 3 tie on M=4 by copying weights/biases
+loop i = 0, 1, 8 {
+    w[i * 4 + 3] = w[i * 4 + 2];
+}
+b[3] = b[2];
+best = 0; maximum = -1000000.0;
+loop c = 0, 1, 4 {
+    score = b[c];
+    loop i = 0, 1, 8 {
+        score = score + x[i] * w[i * 4 + c];
+    }
+    if score > maximum {
+        maximum = score;
+        best = c;
+    }
+}
+print 4, c, i, best, score, maximum;
+
+// Width M = 6 (4+2)
+loop c = 0, 1, 6 {
+    score = b[c];
+    loop i = 0, 1, 7 {
+        score = score + x[i] * w[i * 6 + c];
+    }
+    out[c] = score;
+}
+print 6, c, i, score, out[0], out[5];
+
+// Width M = 7 (4+2+1)
+loop c = 0, 1, 7 {
+    score = b[c];
+    loop i = 0, 1, 7 {
+        score = score + x[i] * w[i * 7 + c];
+    }
+    if score < 0.0 {
+        score = 0.0;
+    }
+    out[c] = score;
+}
+print 7, c, i, score, out[0], out[6];
+
+// Width M = 10 (4+4+2)
+best = 0; maximum = -1000000.0;
+loop c = 0, 1, 10 {
+    score = b[c];
+    loop i = 0, 1, 10 {
+        score = score + x[i] * w[i * 10 + c];
+    }
+    if score > maximum {
+        maximum = score;
+        best = c;
+    }
+}
+print 10, c, i, best, score, maximum;
+
+// Width M = 13 (4+4+4+1)
+loop c = 0, 1, 13 {
+    score = b[c];
+    loop i = 0, 1, 9 {
+        score = score + x[i] * w[i * 13 + c];
+    }
+    out[c] = score;
+}
+print 13, c, i, score, out[0], out[12];
+
+// Width M = 17 (kTileM=16 + 1 remainder)
+loop c = 0, 1, 17 {
+    score = b[c];
+    loop i = 0, 1, 6 {
+        score = score + x[i] * w[i * 17 + c];
+    }
+    if score < 0.0 {
+        score = 0.0;
+    }
+    out[c] = score;
+}
+print 17, c, i, score, out[0], out[15], out[16];
+
+// Width M = 33 (2 * kTileM=16 + 1 remainder) with c * K + i layout
+best = 0; maximum = -1000000.0;
+loop c = 0, 1, 33 {
+    score = b[c];
+    loop i = 0, 1, 12 {
+        score = score + x[i] * w[c * 12 + i];
+    }
+    if score > maximum {
+        maximum = score;
+        best = c;
+    }
+}
+print 33, c, i, best, score, maximum;

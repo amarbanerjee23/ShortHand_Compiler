@@ -1,0 +1,24 @@
+int c, i;
+double acc, w[40], b[10], x[4], out[5];
+
+loop c = 0, 1, 10 {
+    b[c] = 0.25;
+    loop i = 0, 1, 4 {
+        w[c * 4 + i] = 0.5;
+    }
+}
+loop i = 0, 1, 4 {
+    x[i] = 1.0;
+}
+
+// Destination array `out` has size 5 while reduction loop iterates c = 0..9 -> [SHD7002]
+loop c = 0, 1, 10 {
+    acc = b[c];
+    loop i = 0, 1, 4 {
+        acc = acc + x[i] * w[c * 4 + i];
+    }
+    if acc < 0.0 {
+        acc = 0.0;
+    }
+    out[c] = acc;
+}

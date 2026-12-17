@@ -140,6 +140,9 @@ class McaAndMatchedBenchmarkTests(unittest.TestCase):
             arms1 = compile_matched_arms(root / "bin1", model, 1, compiler)
             arms5 = compile_matched_arms(root / "bin5", model, 5, compiler)
 
+            self.assertIn("c11_transposed_fma_clang", arms1)
+            self.assertIn("cpp17_transposed_fma_clang", arms1)
+
             res1 = run_verified_timings(arms1, stdin1, exp1, repeats=2)
             res5 = run_verified_timings(arms5, stdin5, exp5, repeats=2)
 
@@ -187,8 +190,71 @@ class McaAndMatchedBenchmarkTests(unittest.TestCase):
             self.assertFalse(report["claim_authorized"])
             self.assertIn("c11_clang", report["marginal_slope_ms"])
             self.assertIn("cpp17_clang", report["marginal_slope_ms"])
+            self.assertIn("c11_transposed_fma_clang", report["marginal_slope_ms"])
+            self.assertIn("cpp17_transposed_fma_clang", report["marginal_slope_ms"])
+            self.assertIn("pace_polytope_dominance_by_pass", report)
+
+            report["pace_polytope_dominance_by_pass"] = {
+                5: {
+                    "c11_transposed_fma_clang": {
+                        "min_ratio": 0.85,
+                        "max_ratio": 0.95,
+                        "primal_dual_verified": True,
+                        "strict_polytope_dominance": True,
+                    }
+                }
+            }
             md = format_sweep_markdown(report)
             self.assertIn("Marginal-Slope Timing Decomposition", md)
+            self.assertIn("c11_transposed_fma_clang", md)
+            self.assertIn("Multi-SKU Certified PACE Thermodynamic Polytope Dominance", md)
+
+    def test_mlp_workload_benchmark_and_pace_polytope(self) -> None:
+        from pace.polytope import DEFAULT_THERMODYNAMIC_HULL, exact_polytope_dominance
+        from physics_bench.study import run_mlp_workload_benchmark
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mlp_report = run_mlp_workload_benchmark(
+                Path(tmp),
+                passes=2,
+                repeats=1,
+                compiler_bin=os.environ.get("SHORTHAND_COMPILER"),
+            )
+            self.assertEqual(mlp_report["schema"], "shorthand.physics_bench.mlp.v1")
+            self.assertEqual(mlp_report["evidence_class"], "E3")
+            self.assertFalse(mlp_report["physical_energy_measured"])
+            self.assertFalse(mlp_report["claim_authorized"])
+            self.assertIn("c11_clang", mlp_report["arms"])
+            self.assertIn("c11_transposed_fma_clang", mlp_report["arms"])
+            if os.environ.get("SHORTHAND_COMPILER"):
+                self.assertIn("shorthand", mlp_report["arms"])
+
+            solver = os.environ.get("VEDA_SOLVER")
+            if solver and Path(solver).is_file():
+                base_ev = {
+                    "Ir": 1000,
+                    "Dr": 500,
+                    "Dw": 200,
+                    "I1mr": 2,
+                    "D1mr": 10,
+                    "D1mw": 5,
+                    "ILmr": 1,
+                    "DLmr": 2,
+                    "DLmw": 1,
+                    "Bc": 100,
+                    "Bcm": 5,
+                    "Bi": 0,
+                    "Bim": 0,
+                    "duration_ns": 1000,
+                }
+                cand_ev = {k: (v // 2 if k != "Bi" and k != "Bim" else v) for k, v in base_ev.items()}
+                dom = exact_polytope_dominance(solver, DEFAULT_THERMODYNAMIC_HULL, [cand_ev], [base_ev])
+                self.assertTrue(dom["primal_dual_verified"])
+                self.assertTrue(dom["strict_polytope_dominance"])
+                self.assertGreater(dom["min_ratio"], 0.4)
+                self.assertLessEqual(dom["min_ratio"], 0.5)
+                self.assertGreaterEqual(dom["max_ratio"], 0.5)
+                self.assertLess(dom["max_ratio"], 1.0)
 
 
 if __name__ == "__main__":

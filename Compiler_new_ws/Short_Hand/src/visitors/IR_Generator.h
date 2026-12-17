@@ -3,6 +3,7 @@
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/Instructions.h>
@@ -69,6 +70,8 @@ private:
     };
     std::map<std::string, StaticIntInterval> static_int_intervals;
     std::set<const AST_ARRAY_VARIABLE *> loop_versioned_safe_arrays;
+    std::map<std::string, std::vector<double>> immutable_float_arrays;
+    std::set<std::string> library_poisoned_arrays;
 
     void emitRuntimeFailureIf(llvm::Value *condition,
                               const std::string &code,
@@ -97,11 +100,17 @@ private:
     static bool expressionReferencesAnyVar(AST_EXPRESSION_RULE *expr, const std::set<std::string> &vars);
     static void collectArraysInExpr(AST_EXPRESSION_RULE *expr, std::vector<AST_ARRAY_VARIABLE *> &out);
     static bool collectSimpleStmtArrays(AST_STATEMENT_RULE *stmt, std::vector<AST_ARRAY_VARIABLE *> &out);
+    void preAnalyzeImmutableFloatArrays(AST_PROGRAM *program);
+    llvm::GlobalVariable *getOrCreateTransposedConstantGlobal(const std::string &name, int M, int K);
+    llvm::Value *splatF64Vector(llvm::Value *scalar, unsigned width);
     void promoteConstantGlobalArrays();
+    void localizeMainOnlyGlobals();
     bool specialize_veda_input = false;
     llvm::FunctionCallee inputByteReader();
     llvm::Function *ensureFastReadI32();
     llvm::Function *ensureFastReadF64();
+    llvm::Function *ensureFlushStdout();
+    llvm::Function *ensureFastPrintI32();
     void optimizeModuleForNative();
 
     static const int ERROR = 0;

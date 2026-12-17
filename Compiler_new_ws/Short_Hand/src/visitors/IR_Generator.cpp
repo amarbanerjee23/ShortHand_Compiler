@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -405,6 +406,9 @@ void IR_Generator::emitRuntimeFailureIf(Value *condition,
     Builder.CreateCondBr(asBool(condition), fail, cont);
 
     Builder.SetInsertPoint(fail);
+    if (Function *flush_fn = ensureFlushStdout()) {
+        Builder.CreateCall(flush_fn, {});
+    }
     const std::string text = "error: [" + code + "] " + message + "\n";
     Value *textValue = Builder.CreateGlobalStringPtr(text, "runtime_error_text");
 #if defined(_WIN32)
@@ -1289,6 +1293,556 @@ Function *IR_Generator::ensureFastReadF64() {
     return reader_fn;
 }
 
+Function *IR_Generator::ensureFlushStdout() {
+#if defined(_WIN32)
+    return nullptr;
+#else
+    if (!module || specialize_veda_input) return nullptr;
+    const char *flush_name = "__sh_flush_stdout";
+    if (Function *existing = module->getFunction(flush_name)) return existing;
+
+    Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 65536);
+    GlobalVariable *buf_gv = module->getNamedGlobal("__sh_stdout_buf");
+    if (!buf_gv) {
+        buf_gv = new GlobalVariable(
+            *module, buf_arr_ty, false, GlobalValue::InternalLinkage,
+            ConstantAggregateZero::get(buf_arr_ty), "__sh_stdout_buf");
+        buf_gv->setAlignment(MaybeAlign(64));
+    }
+    GlobalVariable *pos_gv = module->getNamedGlobal("__sh_stdout_pos");
+    if (!pos_gv) {
+        pos_gv = new GlobalVariable(
+            *module, i32Ty(), false, GlobalValue::InternalLinkage,
+            ConstantInt::get(i32Ty(), 0, true), "__sh_stdout_pos");
+    }
+
+    FunctionType *flush_ty = FunctionType::get(voidTy(), {}, false);
+    Function *flush_fn = Function::Create(flush_ty, GlobalValue::InternalLinkage, flush_name, module);
+
+    FunctionType *fflush_ty = FunctionType::get(i32Ty(), {i8PtrTy()}, false);
+    FunctionCallee fflush_fn = module->getOrInsertFunction("fflush", fflush_ty);
+    FunctionType *write_ty = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
+    FunctionCallee posix_write = module->getOrInsertFunction("write", write_ty);
+
+    IRBuilder<> b(ShortGlobalContext);
+    BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", flush_fn);
+    BasicBlock *flush_body_bb = BasicBlock::Create(ShortGlobalContext, "flush_body", flush_fn);
+    BasicBlock *loop_cond_bb = BasicBlock::Create(ShortGlobalContext, "loop_cond", flush_fn);
+    BasicBlock *loop_body_bb = BasicBlock::Create(ShortGlobalContext, "loop_body", flush_fn);
+    BasicBlock *loop_step_bb = BasicBlock::Create(ShortGlobalContext, "loop_step", flush_fn);
+    BasicBlock *loop_done_bb = BasicBlock::Create(ShortGlobalContext, "loop_done", flush_fn);
+    BasicBlock *done_bb = BasicBlock::Create(ShortGlobalContext, "done", flush_fn);
+
+    b.SetInsertPoint(entry_bb);
+    Value *pos = b.CreateLoad(i32Ty(), pos_gv, "pos");
+    Value *has_data = b.CreateICmpSGT(pos, ConstantInt::get(i32Ty(), 0, true), "has_data");
+    b.CreateCondBr(has_data, flush_body_bb, done_bb);
+
+    b.SetInsertPoint(flush_body_bb);
+    b.CreateCall(fflush_fn, {ConstantPointerNull::get(i8PtrTy())});
+    Value *pos64 = b.CreateSExt(pos, i64Ty(), "pos64");
+    b.CreateBr(loop_cond_bb);
+
+    b.SetInsertPoint(loop_cond_bb);
+    PHINode *written = b.CreatePHI(i64Ty(), 2, "written");
+    written->addIncoming(ConstantInt::get(i64Ty(), 0, true), flush_body_bb);
+    Value *rem = b.CreateSub(pos64, written, "rem");
+    Value *more = b.CreateICmpSGT(rem, ConstantInt::get(i64Ty(), 0, true), "more");
+    b.CreateCondBr(more, loop_body_bb, loop_done_bb);
+
+    b.SetInsertPoint(loop_body_bb);
+    Value *ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), written}, "ptr");
+    Value *nw = b.CreateCall(posix_write, {ConstantInt::get(i32Ty(), 1, true), ptr, rem}, "nw");
+    Value *ok = b.CreateICmpSGT(nw, ConstantInt::get(i64Ty(), 0, true), "ok");
+    b.CreateCondBr(ok, loop_step_bb, loop_done_bb);
+
+    b.SetInsertPoint(loop_step_bb);
+    Value *written_next = b.CreateAdd(written, nw, "written_next");
+    written->addIncoming(written_next, loop_step_bb);
+    b.CreateBr(loop_cond_bb);
+
+    b.SetInsertPoint(loop_done_bb);
+    b.CreateStore(ConstantInt::get(i32Ty(), 0, true), pos_gv);
+    b.CreateRetVoid();
+
+    b.SetInsertPoint(done_bb);
+    b.CreateRetVoid();
+
+    return flush_fn;
+#endif
+}
+
+Function *IR_Generator::ensureFastPrintI32() {
+#if defined(_WIN32)
+    return nullptr;
+#else
+    if (!module || specialize_veda_input) return nullptr;
+    const char *print_name = "__sh_print_i32";
+    if (Function *existing = module->getFunction(print_name)) return existing;
+
+    Function *flush_fn = ensureFlushStdout();
+    if (!flush_fn) return nullptr;
+
+    GlobalVariable *buf_gv = module->getNamedGlobal("__sh_stdout_buf");
+    GlobalVariable *pos_gv = module->getNamedGlobal("__sh_stdout_pos");
+    Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 65536);
+    ArrayType *tmp_arr_ty = ArrayType::get(i8_ty, 16);
+
+    FunctionType *print_ty = FunctionType::get(voidTy(), {i32Ty(), i32Ty()}, false);
+    Function *print_fn = Function::Create(print_ty, GlobalValue::InternalLinkage, print_name, module);
+    Argument *val_arg = print_fn->getArg(0);
+    Argument *sep_arg = print_fn->getArg(1);
+    val_arg->setName("val");
+    sep_arg->setName("sep");
+
+    IRBuilder<> b(ShortGlobalContext);
+    BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", print_fn);
+    BasicBlock *do_flush_bb = BasicBlock::Create(ShortGlobalContext, "do_flush", print_fn);
+    BasicBlock *after_flush_bb = BasicBlock::Create(ShortGlobalContext, "after_flush", print_fn);
+    BasicBlock *digit_loop_bb = BasicBlock::Create(ShortGlobalContext, "digit_loop", print_fn);
+    BasicBlock *copy_loop_bb = BasicBlock::Create(ShortGlobalContext, "copy_loop", print_fn);
+    BasicBlock *done_bb = BasicBlock::Create(ShortGlobalContext, "done", print_fn);
+
+    b.SetInsertPoint(entry_bb);
+    AllocaInst *tmp = b.CreateAlloca(tmp_arr_ty, nullptr, "tmp");
+    Value *pos0 = b.CreateLoad(i32Ty(), pos_gv, "pos0");
+    Value *need_flush = b.CreateICmpSGT(pos0, ConstantInt::get(i32Ty(), 65500, true), "need_flush");
+    b.CreateCondBr(need_flush, do_flush_bb, after_flush_bb);
+
+    b.SetInsertPoint(do_flush_bb);
+    b.CreateCall(flush_fn, {});
+    b.CreateBr(after_flush_bb);
+
+    b.SetInsertPoint(after_flush_bb);
+    Value *pos_cur = b.CreateLoad(i32Ty(), pos_gv, "pos_cur");
+    Value *val64 = b.CreateSExt(val_arg, i64Ty(), "val64");
+    Value *is_neg = b.CreateICmpSLT(val64, ConstantInt::get(i64Ty(), 0, true), "is_neg");
+    Value *neg_v = b.CreateSub(ConstantInt::get(i64Ty(), 0, true), val64, "neg_v");
+    Value *mag0 = b.CreateSelect(is_neg, neg_v, val64, "mag0");
+    Value *sign_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), pos_cur}, "sign_ptr");
+    b.CreateStore(ConstantInt::get(i8_ty, 45, false), sign_ptr);
+    Value *start_pos = b.CreateAdd(pos_cur, b.CreateZExt(is_neg, i32Ty(), "neg_ext"), "start_pos");
+    b.CreateBr(digit_loop_bb);
+
+    b.SetInsertPoint(digit_loop_bb);
+    PHINode *mag = b.CreatePHI(i64Ty(), 2, "mag");
+    mag->addIncoming(mag0, after_flush_bb);
+    PHINode *dlen = b.CreatePHI(i32Ty(), 2, "dlen");
+    dlen->addIncoming(ConstantInt::get(i32Ty(), 0, true), after_flush_bb);
+    Value *rem10 = b.CreateURem(mag, ConstantInt::get(i64Ty(), 10, false), "rem10");
+    Value *ch_dig = b.CreateAdd(b.CreateTrunc(rem10, i8_ty, "dig_i8"), ConstantInt::get(i8_ty, 48, false), "ch_dig");
+    Value *tptr = b.CreateInBoundsGEP(tmp_arr_ty, tmp, {ConstantInt::get(i32Ty(), 0, true), dlen}, "tptr");
+    b.CreateStore(ch_dig, tptr);
+    Value *mag_next = b.CreateUDiv(mag, ConstantInt::get(i64Ty(), 10, false), "mag_next");
+    Value *dlen_next = b.CreateAdd(dlen, ConstantInt::get(i32Ty(), 1, true), "dlen_next");
+    mag->addIncoming(mag_next, digit_loop_bb);
+    dlen->addIncoming(dlen_next, digit_loop_bb);
+    Value *more_dig = b.CreateICmpNE(mag_next, ConstantInt::get(i64Ty(), 0, false), "more_dig");
+    b.CreateCondBr(more_dig, digit_loop_bb, copy_loop_bb);
+
+    b.SetInsertPoint(copy_loop_bb);
+    PHINode *rem_idx = b.CreatePHI(i32Ty(), 2, "rem_idx");
+    rem_idx->addIncoming(dlen_next, digit_loop_bb);
+    PHINode *out_pos = b.CreatePHI(i32Ty(), 2, "out_pos");
+    out_pos->addIncoming(start_pos, digit_loop_bb);
+    Value *rev_idx = b.CreateSub(rem_idx, ConstantInt::get(i32Ty(), 1, true), "rev_idx");
+    Value *src_ptr = b.CreateInBoundsGEP(tmp_arr_ty, tmp, {ConstantInt::get(i32Ty(), 0, true), rev_idx}, "src_ptr");
+    Value *dst_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), out_pos}, "dst_ptr");
+    b.CreateStore(b.CreateLoad(i8_ty, src_ptr, "dch"), dst_ptr);
+    Value *out_next = b.CreateAdd(out_pos, ConstantInt::get(i32Ty(), 1, true), "out_next");
+    rem_idx->addIncoming(rev_idx, copy_loop_bb);
+    out_pos->addIncoming(out_next, copy_loop_bb);
+    Value *more_cp = b.CreateICmpSGT(rev_idx, ConstantInt::get(i32Ty(), 0, true), "more_cp");
+    b.CreateCondBr(more_cp, copy_loop_bb, done_bb);
+
+    b.SetInsertPoint(done_bb);
+    Value *sep_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), out_next}, "sep_ptr");
+    b.CreateStore(b.CreateTrunc(sep_arg, i8_ty, "sep_i8"), sep_ptr);
+    Value *pos_fin = b.CreateAdd(out_next, ConstantInt::get(i32Ty(), 1, true), "pos_fin");
+    b.CreateStore(pos_fin, pos_gv);
+    b.CreateRetVoid();
+
+    return print_fn;
+#endif
+}
+
+void IR_Generator::preAnalyzeImmutableFloatArrays(AST_PROGRAM *program) {
+    immutable_float_arrays.clear();
+    if (!program || !program->decl_block || !program->code_block || !program->code_block->block_statement) {
+        return;
+    }
+
+    std::map<std::string, std::vector<double>> candidates;
+    std::set<std::string> poisoned = library_poisoned_arrays;
+    for (const auto &entry : program->decl_block->typed_arrays) {
+        if (entry.type == ShortType::Float && entry.size > 0 && entry.size <= 65536 &&
+            poisoned.count(entry.name) == 0) {
+            if (!candidates.emplace(entry.name, std::vector<double>(static_cast<std::size_t>(entry.size), 0.0)).second) {
+                poisoned.insert(entry.name);
+            }
+        }
+    }
+    if (candidates.empty()) return;
+
+    auto extractConstInt = [](AST_EXPRESSION_RULE *e, int &out) -> bool {
+        if (auto *il = dynamic_cast<AST_LITERAL *>(e)) {
+            out = il->int_literal;
+            return true;
+        }
+        if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(e)) {
+            if (un->op == UMINUS) {
+                if (auto *il = dynamic_cast<AST_LITERAL *>(un->expression)) {
+                    if (il->int_literal != std::numeric_limits<int>::min()) {
+                        out = -il->int_literal;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+
+    std::function<bool(AST_EXPRESSION_RULE *, double &)> extractConstDouble =
+        [&](AST_EXPRESSION_RULE *e, double &out) -> bool {
+        if (auto *fl = dynamic_cast<AST_FLOAT_LITERAL *>(e)) {
+            out = fl->value;
+            return true;
+        }
+        if (auto *il = dynamic_cast<AST_LITERAL *>(e)) {
+            out = static_cast<double>(il->int_literal);
+            return true;
+        }
+        if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(e)) {
+            if (un->op == UMINUS && extractConstDouble(un->expression, out)) {
+                out = -out;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::map<std::string, std::size_t> total_writes;
+    std::set<std::string> func_touched_arrays;
+    std::function<void(AST_EXPRESSION_RULE *, std::set<std::string> *, bool &)> scanExpr =
+        [&](AST_EXPRESSION_RULE *e, std::set<std::string> *touched, bool &has_call) {
+        if (!e) return;
+        if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(e)) {
+            if (!av->tensor_element && touched) touched->insert(av->array_name);
+            scanExpr(av->index, touched, has_call);
+        } else if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(e)) {
+            scanExpr(un->expression, touched, has_call);
+        } else if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(e)) {
+            scanExpr(bin->left, touched, has_call);
+            scanExpr(bin->right, touched, has_call);
+        } else if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(e)) {
+            has_call = true;
+            for (auto *arg : call->arguments) scanExpr(arg, touched, has_call);
+        }
+    };
+
+    std::function<void(AST_STATEMENT_RULE *, std::set<std::string> *, bool, bool &)> scanStmt =
+        [&](AST_STATEMENT_RULE *s, std::set<std::string> *touched, bool count_writes, bool &has_call) {
+        if (!s) return;
+        if (auto *decl = dynamic_cast<AST_DATA_DECLARATION_BLOCK *>(s)) {
+            for (const auto &entry : decl->typed_arrays) poisoned.insert(entry.name);
+        } else if (auto *blk = dynamic_cast<AST_STATEMENTS_BLOCK *>(s)) {
+            for (auto *child : blk->statements) scanStmt(child, touched, count_writes, has_call);
+        } else if (auto *assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(s)) {
+            if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(assign->variable)) {
+                if (!av->tensor_element) {
+                    if (count_writes) ++total_writes[av->array_name];
+                    if (touched) touched->insert(av->array_name);
+                    scanExpr(av->index, touched, has_call);
+                }
+            }
+            scanExpr(assign->expression, touched, has_call);
+        } else if (auto *read_s = dynamic_cast<AST_READ_RULE *>(s)) {
+            for (auto *v : read_s->variables) {
+                if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(v)) {
+                    if (!av->tensor_element) {
+                        if (count_writes) ++total_writes[av->array_name];
+                        if (touched) touched->insert(av->array_name);
+                        scanExpr(av->index, touched, has_call);
+                    }
+                }
+            }
+        } else if (auto *if_s = dynamic_cast<AST_IF_STATEMENT *>(s)) {
+            scanExpr(if_s->condition, touched, has_call);
+            scanStmt(if_s->if_block, touched, count_writes, has_call);
+        } else if (auto *ife_s = dynamic_cast<AST_IF_ELSE_STATEMENT *>(s)) {
+            scanExpr(ife_s->condition, touched, has_call);
+            scanStmt(ife_s->if_block, touched, count_writes, has_call);
+            scanStmt(ife_s->else_block, touched, count_writes, has_call);
+        } else if (auto *for_s = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(s)) {
+            if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(for_s->variable)) {
+                if (!av->tensor_element) poisoned.insert(av->array_name);
+            }
+            scanExpr(for_s->from, touched, has_call);
+            scanExpr(for_s->step, touched, has_call);
+            scanExpr(for_s->to, touched, has_call);
+            scanStmt(for_s->for_block, touched, count_writes, has_call);
+        } else if (auto *wh_s = dynamic_cast<AST_WHILE_LOOP_STATEMENT_RULE *>(s)) {
+            scanExpr(wh_s->condition, touched, has_call);
+            scanStmt(wh_s->while_block, touched, count_writes, has_call);
+        } else if (auto *call_s = dynamic_cast<AST_FUNCTION_CALL_RULE *>(s)) {
+            has_call = true;
+            if (call_s->parameters) {
+                for (auto *arg : call_s->parameters->variables) scanExpr(arg, touched, has_call);
+            }
+        } else if (auto *expr_s = dynamic_cast<AST_EXPRESSION_STATEMENT_RULE *>(s)) {
+            scanExpr(expr_s->expression, touched, has_call);
+        } else if (auto *ret_s = dynamic_cast<AST_RETURN_STATEMENT *>(s)) {
+            scanExpr(ret_s->expression, touched, has_call);
+        } else if (auto *print_s = dynamic_cast<AST_PRINT_RULE *>(s)) {
+            for (const auto &item : print_s->printables) scanExpr(item.expression, touched, has_call);
+        } else if (auto *gai_s = dynamic_cast<AST_GREENAI_REPORT_RULE *>(s)) {
+            scanExpr(gai_s->inferences, touched, has_call);
+            scanExpr(gai_s->watts, touched, has_call);
+            scanExpr(gai_s->seconds, touched, has_call);
+        } else if (auto *goto_s = dynamic_cast<AST_GOTO_STATEMENT_RULE *>(s)) {
+            scanExpr(goto_s->condition, touched, has_call);
+        }
+    };
+
+    bool dummy_call = false;
+    if (program->functions) {
+        for (AST_FUNCTION_RULE *fn : program->functions->functions) {
+            if (fn && fn->block_statement) {
+                scanStmt(fn->block_statement, &func_touched_arrays, true, dummy_call);
+            }
+        }
+    }
+    scanStmt(program->code_block->block_statement, nullptr, true, dummy_call);
+
+    std::set<std::string> already_read;
+    std::map<std::string, std::size_t> prefix_writes;
+    for (AST_STATEMENT_RULE *stmt : program->code_block->block_statement->statements) {
+        if (!stmt) continue;
+        if (dynamic_cast<AST_LABEL_RULE *>(stmt) != nullptr ||
+            dynamic_cast<AST_GOTO_STATEMENT_RULE *>(stmt) != nullptr ||
+            dynamic_cast<AST_RETURN_STATEMENT *>(stmt) != nullptr) {
+            break;
+        }
+        if (auto *assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmt)) {
+            if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(assign->variable)) {
+                auto it = candidates.find(av->array_name);
+                int idx = -1;
+                double val = 0.0;
+                if (!av->tensor_element &&
+                    it != candidates.end() &&
+                    poisoned.count(av->array_name) == 0 &&
+                    already_read.count(av->array_name) == 0 &&
+                    extractConstInt(av->index, idx) &&
+                    idx >= 0 &&
+                    static_cast<std::size_t>(idx) < it->second.size() &&
+                    extractConstDouble(assign->expression, val)) {
+                    it->second[static_cast<std::size_t>(idx)] = val;
+                    ++prefix_writes[av->array_name];
+                    continue;
+                }
+            }
+        }
+        bool stmt_call = false;
+        scanStmt(stmt, &already_read, false, stmt_call);
+        if (stmt_call) {
+            already_read.insert(func_touched_arrays.begin(), func_touched_arrays.end());
+        }
+    }
+
+    for (auto &kv : candidates) {
+        const std::string &name = kv.first;
+        if (poisoned.count(name) > 0) continue;
+        auto pw = prefix_writes.find(name);
+        auto tw = total_writes.find(name);
+        const std::size_t pw_cnt = (pw != prefix_writes.end()) ? pw->second : 0;
+        const std::size_t tw_cnt = (tw != total_writes.end()) ? tw->second : 0;
+        if (pw_cnt > 0 && pw_cnt == tw_cnt) {
+            immutable_float_arrays.emplace(name, std::move(kv.second));
+        }
+    }
+}
+
+GlobalVariable *IR_Generator::getOrCreateTransposedConstantGlobal(const std::string &name, int M, int K) {
+    if (!module || M <= 0 || K <= 0) return nullptr;
+    auto it = immutable_float_arrays.find(name);
+    if (it == immutable_float_arrays.end()) return nullptr;
+    const std::size_t need = static_cast<std::size_t>(M) * static_cast<std::size_t>(K);
+    if (need > it->second.size()) return nullptr;
+
+    const std::string gv_name = "__sh.packed_T." + name + "." + std::to_string(M) + "x" + std::to_string(K);
+    if (GlobalVariable *existing = module->getNamedGlobal(gv_name)) return existing;
+
+    std::vector<Constant *> packed;
+    packed.reserve(need);
+    for (int i = 0; i < K; ++i) {
+        for (int c = 0; c < M; ++c) {
+            const std::size_t src_idx = static_cast<std::size_t>(c) * static_cast<std::size_t>(K) + static_cast<std::size_t>(i);
+            packed.push_back(ConstantFP::get(f64Ty(), it->second[src_idx]));
+        }
+    }
+    ArrayType *arr_ty = ArrayType::get(f64Ty(), static_cast<std::uint64_t>(need));
+    GlobalVariable *gv = new GlobalVariable(
+        *module, arr_ty, true, GlobalValue::PrivateLinkage,
+        ConstantArray::get(arr_ty, packed), gv_name);
+    gv->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
+    gv->setAlignment(MaybeAlign(64));
+    return gv;
+}
+
+Value *IR_Generator::splatF64Vector(Value *scalar, unsigned width) {
+    auto *vec_ty = FixedVectorType::get(f64Ty(), width);
+    Value *ins = Builder.CreateInsertElement(
+        PoisonValue::get(vec_ty), scalar, ConstantInt::get(i32Ty(), 0, false), "splat_ins");
+    std::vector<int> mask(width, 0);
+    return Builder.CreateShuffleVector(ins, PoisonValue::get(vec_ty), mask, "splat_vec");
+}
+
+void IR_Generator::localizeMainOnlyGlobals() {
+    if (!module || !main_function || main_function->empty() || !main_function->use_empty()) return;
+
+    BasicBlock &entry_bb = main_function->getEntryBlock();
+    std::vector<GlobalVariable *> to_localize;
+    std::size_t total_localized_array_bytes = 0;
+
+    for (GlobalVariable &gv : module->globals()) {
+        if (!gv.hasInternalLinkage() || gv.isConstant() || !gv.hasInitializer()) continue;
+        if (!isa<ConstantAggregateZero>(gv.getInitializer())) continue;
+        const std::string name = gv.getName().str();
+        if (name.rfind("__sh", 0) == 0 || name.rfind("shorthand_ai_", 0) == 0 || name.rfind("string_literal", 0) == 0) {
+            continue;
+        }
+
+        Type *val_ty = gv.getValueType();
+        std::size_t array_bytes = 0;
+        if (val_ty->isIntegerTy(32) || val_ty->isIntegerTy(1) || val_ty->isDoubleTy()) {
+            // Scalar i32/bool/double.
+        } else if (auto *arr_ty = dyn_cast<ArrayType>(val_ty)) {
+            Type *elem = arr_ty->getElementType();
+            if (!elem->isIntegerTy(32) && !elem->isIntegerTy(1) && !elem->isDoubleTy()) continue;
+            const std::uint64_t elems = arr_ty->getNumElements();
+            const std::size_t elem_bytes = elem->isDoubleTy() ? 8 : 4;
+            if (elems == 0 || elems > 4096 / elem_bytes) continue;
+            array_bytes = static_cast<std::size_t>(elems) * elem_bytes;
+            if (total_localized_array_bytes + array_bytes > 16384) continue;
+        } else {
+            continue;
+        }
+
+        bool safe = true;
+        auto checkLeafUser = [&](User *leaf, Value *ptr_expected) -> bool {
+            if (auto *ld = dyn_cast<LoadInst>(leaf)) {
+                return ld->getFunction() == main_function && ld->getPointerOperand() == ptr_expected;
+            }
+            if (auto *st = dyn_cast<StoreInst>(leaf)) {
+                return st->getFunction() == main_function &&
+                       st->getPointerOperand() == ptr_expected &&
+                       st->getValueOperand() != ptr_expected;
+            }
+            return false;
+        };
+
+        std::vector<Value *> stack = {&gv};
+        std::set<Value *> visited = {&gv};
+        while (!stack.empty() && safe) {
+            Value *cur = stack.back();
+            stack.pop_back();
+            for (User *u : cur->users()) {
+                if (checkLeafUser(u, cur)) continue;
+                if (auto *gep = dyn_cast<GetElementPtrInst>(u)) {
+                    if (gep->getFunction() != main_function || gep->getPointerOperand() != cur) {
+                        safe = false;
+                        break;
+                    }
+                    if (visited.insert(gep).second) stack.push_back(gep);
+                } else if (cur == &gv) {
+                    if (auto *ce = dyn_cast<ConstantExpr>(u)) {
+                        if (ce->getOpcode() == Instruction::GetElementPtr && ce->getOperand(0) == &gv) {
+                            for (User *cu : ce->users()) {
+                                if (!checkLeafUser(cu, ce)) {
+                                    safe = false;
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    safe = false;
+                    break;
+                } else {
+                    safe = false;
+                    break;
+                }
+            }
+        }
+        if (safe) {
+            total_localized_array_bytes += array_bytes;
+            to_localize.push_back(&gv);
+        }
+    }
+
+    for (GlobalVariable *gv : to_localize) {
+        // Materialize direct ConstantExpr GEP users into instructions before replacing gv with AllocaInst.
+        std::vector<User *> gv_users(gv->user_begin(), gv->user_end());
+        std::vector<ConstantExpr *> dead_ces;
+        for (User *u : gv_users) {
+            auto *ce = dyn_cast<ConstantExpr>(u);
+            if (!ce) continue;
+            std::vector<Use *> ce_uses;
+            for (Use &use : ce->uses()) ce_uses.push_back(&use);
+            SmallVector<Value *, 4> idxs;
+            for (unsigned i = 1; i < ce->getNumOperands(); ++i) idxs.push_back(ce->getOperand(i));
+            const bool is_inbounds = cast<GEPOperator>(ce)->isInBounds();
+            for (Use *use_ptr : ce_uses) {
+                Instruction *user_inst = cast<Instruction>(use_ptr->getUser());
+                IRBuilder<> gb(user_inst);
+                Value *gep = is_inbounds
+                    ? gb.CreateInBoundsGEP(gv->getValueType(), gv, idxs, "loc_gep")
+                    : gb.CreateGEP(gv->getValueType(), gv, idxs, "loc_gep");
+                use_ptr->set(gep);
+            }
+            dead_ces.push_back(ce);
+        }
+        for (ConstantExpr *ce : dead_ces) {
+            if (ce->use_empty()) ce->destroyConstant();
+        }
+        gv->removeDeadConstantUsers();
+
+        bool has_non_inst_user = false;
+        for (User *u : gv->users()) {
+            if (!isa<Instruction>(u)) {
+                has_non_inst_user = true;
+                break;
+            }
+        }
+        if (has_non_inst_user) continue;
+
+        Type *val_ty = gv->getValueType();
+        Instruction *insert_pt = nullptr;
+        for (Instruction &inst : entry_bb) {
+            if (!isa<AllocaInst>(&inst)) {
+                insert_pt = &inst;
+                break;
+            }
+        }
+        if (!insert_pt) continue;
+        AllocaInst *local = createEntryBlockAlloca(main_function, val_ty, gv->getName().str() + ".local");
+        IRBuilder<> eb(insert_pt);
+        if (auto *arr_ty = dyn_cast<ArrayType>(val_ty)) {
+            local->setAlignment(Align(64));
+            const std::size_t elem_bytes = arr_ty->getElementType()->isDoubleTy() ? 8 : 4;
+            const std::uint64_t total_bytes = arr_ty->getNumElements() * elem_bytes;
+            eb.CreateMemSet(local, eb.getInt8(0), total_bytes, MaybeAlign(64));
+        } else {
+            eb.CreateStore(Constant::getNullValue(val_ty), local);
+        }
+
+        gv->replaceAllUsesWith(local);
+        gv->eraseFromParent();
+    }
+}
+
 bool IR_Generator::blockHasDeclOrNonLocalControl(AST_STATEMENTS_BLOCK *blk) {
     if (!blk) return true;
     for (AST_STATEMENT_RULE *stmt : blk->statements) {
@@ -1326,11 +1880,11 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
     if (!outer_var || !outer_from || !outer_step || !outer_to) return false;
     if (outer_from->int_literal != 0 || outer_step->int_literal != 1) return false;
     const int M = outer_to->int_literal;
-    if (M < 2 || M > 32) return false;
+    if (M < 2 || M > 128) return false;
     if (variableType(outer_var->variable_name, false) != ShortType::Int) return false;
 
     const auto &stmts = for_statement->for_block->statements;
-    if (stmts.size() != 3 && stmts.size() != 4) return false;
+    if (stmts.size() < 3 || stmts.size() > 5) return false;
 
     auto *init_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmts[0]);
     if (!init_assign) return false;
@@ -1343,7 +1897,7 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
 
     std::size_t idx_pos = 1;
     AST_SIMPLE_VARIABLE *pre_inner_var = nullptr;
-    if (stmts.size() == 4) {
+    if (dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmts[1]) == nullptr) {
         auto *pre_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmts[1]);
         if (!pre_assign) return false;
         pre_inner_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(pre_assign->variable);
@@ -1351,10 +1905,10 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
         if (!pre_inner_var || !pre_lit || pre_lit->int_literal != 0) return false;
         idx_pos = 2;
     }
+    if (idx_pos + 1 >= stmts.size()) return false;
 
     auto *inner_loop = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmts[idx_pos]);
-    auto *argmax_if = dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 1]);
-    if (!inner_loop || !argmax_if || !inner_loop->for_block || blockHasDeclOrNonLocalControl(inner_loop->for_block)) return false;
+    if (!inner_loop || !inner_loop->for_block || blockHasDeclOrNonLocalControl(inner_loop->for_block)) return false;
 
     auto *inner_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(inner_loop->variable);
     auto *inner_from = dynamic_cast<AST_LITERAL *>(inner_loop->from);
@@ -1398,29 +1952,102 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
         return false;
     }
 
-    // Match argmax_if: if (acc_var > max_var) { max_var = acc_var; best_var = outer_var; }
-    if (!argmax_if->if_block || blockHasDeclOrNonLocalControl(argmax_if->if_block)) return false;
-    auto *cmp_bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(argmax_if->condition);
-    if (!cmp_bin || cmp_bin->op != GREATER) return false;
-    auto *cmp_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(cmp_bin->left);
-    auto *max_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(cmp_bin->right);
-    if (!cmp_lhs || !max_var || cmp_lhs->variable_name != acc_var->variable_name) return false;
-    if (variableType(max_var->variable_name, false) != ShortType::Float) return false;
+    enum class EpilogueKind { Argmax, LinearStore, ReluStore };
+    EpilogueKind ep_kind = EpilogueKind::Argmax;
+    AST_SIMPLE_VARIABLE *max_var = nullptr;
+    AST_SIMPLE_VARIABLE *best_var = nullptr;
+    AST_ARRAY_VARIABLE *out_arr = nullptr;
+    AST_EXPRESSION_RULE *out_base = nullptr;
 
-    const auto &if_stmts = argmax_if->if_block->statements;
-    if (if_stmts.size() != 2) return false;
-    auto *max_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_stmts[0]);
-    auto *best_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_stmts[1]);
-    if (!max_assign || !best_assign) return false;
-    auto *max_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(max_assign->variable);
-    auto *max_rhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(max_assign->expression);
-    auto *best_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(best_assign->variable);
-    auto *best_rhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(best_assign->expression);
-    if (!max_lhs || !max_rhs || !best_var || !best_rhs) return false;
-    if (max_lhs->variable_name != max_var->variable_name ||
-        max_rhs->variable_name != acc_var->variable_name ||
-        best_rhs->variable_name != outer_var->variable_name ||
-        variableType(best_var->variable_name, false) != ShortType::Int) {
+    const std::size_t rem_stmts = stmts.size() - (idx_pos + 1);
+    auto matchOutStore = [&](AST_STATEMENT_RULE *st) -> bool {
+        auto *store_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(st);
+        if (!store_assign) return false;
+        auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(store_assign->variable);
+        auto *rhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(store_assign->expression);
+        if (!av || av->tensor_element || !rhs || rhs->variable_name != acc_var->variable_name) return false;
+        if (variableType(av->array_name, true) != ShortType::Float) return false;
+        if (expressionContainsCall(av->index) || expressionHasDivOrMod(av->index)) return false;
+
+        AST_EXPRESSION_RULE *base = nullptr;
+        if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(av->index)) {
+            if (sv->variable_name != outer_var->variable_name) return false;
+        } else if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(av->index)) {
+            if (bin->op != PLUS) return false;
+            auto *l_sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(bin->left);
+            auto *r_sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(bin->right);
+            if (l_sv && l_sv->variable_name == outer_var->variable_name &&
+                !expressionReferencesVar(bin->right, outer_var->variable_name)) {
+                base = bin->right;
+            } else if (r_sv && r_sv->variable_name == outer_var->variable_name &&
+                       !expressionReferencesVar(bin->left, outer_var->variable_name)) {
+                base = bin->left;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        out_arr = av;
+        out_base = base;
+        return true;
+    };
+
+    if (rem_stmts == 1) {
+        if (auto *argmax_if = dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 1])) {
+            if (!argmax_if->if_block || blockHasDeclOrNonLocalControl(argmax_if->if_block)) return false;
+            auto *cmp_bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(argmax_if->condition);
+            if (!cmp_bin || cmp_bin->op != GREATER) return false;
+            auto *cmp_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(cmp_bin->left);
+            max_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(cmp_bin->right);
+            if (!cmp_lhs || !max_var || cmp_lhs->variable_name != acc_var->variable_name) return false;
+            if (variableType(max_var->variable_name, false) != ShortType::Float) return false;
+
+            const auto &if_stmts = argmax_if->if_block->statements;
+            if (if_stmts.size() != 2) return false;
+            auto *max_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_stmts[0]);
+            auto *best_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_stmts[1]);
+            if (!max_assign || !best_assign) return false;
+            auto *max_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(max_assign->variable);
+            auto *max_rhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(max_assign->expression);
+            best_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(best_assign->variable);
+            auto *best_rhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(best_assign->expression);
+            if (!max_lhs || !max_rhs || !best_var || !best_rhs) return false;
+            if (max_lhs->variable_name != max_var->variable_name ||
+                max_rhs->variable_name != acc_var->variable_name ||
+                best_rhs->variable_name != outer_var->variable_name ||
+                variableType(best_var->variable_name, false) != ShortType::Int) {
+                return false;
+            }
+            ep_kind = EpilogueKind::Argmax;
+        } else if (matchOutStore(stmts[idx_pos + 1])) {
+            ep_kind = EpilogueKind::LinearStore;
+        } else {
+            return false;
+        }
+    } else if (rem_stmts == 2) {
+        auto *relu_if = dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 1]);
+        if (!relu_if || !relu_if->if_block || blockHasDeclOrNonLocalControl(relu_if->if_block)) return false;
+        auto *cmp_bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(relu_if->condition);
+        if (!cmp_bin || cmp_bin->op != LESS) return false;
+        auto *cmp_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(cmp_bin->left);
+        auto *cmp_rhs = dynamic_cast<AST_FLOAT_LITERAL *>(cmp_bin->right);
+        if (!cmp_lhs || cmp_lhs->variable_name != acc_var->variable_name || !cmp_rhs || cmp_rhs->value != 0.0) {
+            return false;
+        }
+        const auto &relu_stmts = relu_if->if_block->statements;
+        if (relu_stmts.size() != 1) return false;
+        auto *relu_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(relu_stmts[0]);
+        if (!relu_assign) return false;
+        auto *relu_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(relu_assign->variable);
+        auto *relu_rhs = dynamic_cast<AST_FLOAT_LITERAL *>(relu_assign->expression);
+        if (!relu_lhs || relu_lhs->variable_name != acc_var->variable_name ||
+            !relu_rhs || relu_rhs->value != 0.0 || std::signbit(relu_rhs->value)) {
+            return false;
+        }
+        if (!matchOutStore(stmts[idx_pos + 2])) return false;
+        ep_kind = EpilogueKind::ReluStore;
+    } else {
         return false;
     }
 
@@ -1428,31 +2055,50 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
     std::set<std::string> roles = {
         outer_var->variable_name,
         inner_var->variable_name,
-        acc_var->variable_name,
-        max_var->variable_name,
-        best_var->variable_name
+        acc_var->variable_name
     };
-    if (roles.size() != 5) return false;
+    if (roles.size() != 3) return false;
     if (idx_var && !roles.insert(idx_var->variable_name).second) return false;
+    if (ep_kind == EpilogueKind::Argmax) {
+        if (!roles.insert(max_var->variable_name).second) return false;
+        if (!roles.insert(best_var->variable_name).second) return false;
+    }
     if (expressionReferencesVar(init_assign->expression, inner_var->variable_name) ||
-        expressionReferencesVar(init_assign->expression, max_var->variable_name) ||
-        expressionReferencesVar(init_assign->expression, best_var->variable_name) ||
-        expressionReferencesVar(term_expr, max_var->variable_name) ||
-        expressionReferencesVar(term_expr, best_var->variable_name)) {
+        (idx_var && expressionReferencesVar(init_assign->expression, idx_var->variable_name))) {
         return false;
     }
-    if (idx_assign &&
-        (expressionReferencesVar(idx_assign->expression, max_var->variable_name) ||
-         expressionReferencesVar(idx_assign->expression, best_var->variable_name))) {
-        return false;
+    if (ep_kind == EpilogueKind::Argmax) {
+        if (expressionReferencesVar(init_assign->expression, max_var->variable_name) ||
+            expressionReferencesVar(init_assign->expression, best_var->variable_name) ||
+            expressionReferencesVar(term_expr, max_var->variable_name) ||
+            expressionReferencesVar(term_expr, best_var->variable_name)) {
+            return false;
+        }
+        if (idx_assign &&
+            (expressionReferencesVar(idx_assign->expression, max_var->variable_name) ||
+             expressionReferencesVar(idx_assign->expression, best_var->variable_name))) {
+            return false;
+        }
+    } else {
+        // Store epilogues must not alias or read out_arr inside initialization, reduction, or base index.
+        const std::string &out_name = out_arr->array_name;
+        if (roles.count(out_name) > 0) return false;
+        if (expressionReferencesVar(init_assign->expression, out_name) ||
+            expressionReferencesVar(term_expr, out_name) ||
+            (idx_assign && expressionReferencesVar(idx_assign->expression, out_name)) ||
+            (out_base && (expressionReferencesAnyVar(out_base, roles) ||
+                          expressionReferencesVar(out_base, out_name)))) {
+            return false;
+        }
     }
 
-    // Verify all array accesses inside init_assign, idx_assign, and term_expr are statically in bounds
+    // Verify all array accesses inside init_assign, out_arr, idx_assign, and term_expr are statically in bounds
     // so fission + unroll-and-jam preserves exact runtime error semantics even on malformed inputs.
     std::map<std::string, StaticIntInterval> check_intervals = static_int_intervals;
     check_intervals[outer_var->variable_name] = {true, 0, M - 1};
     check_intervals.erase(inner_var->variable_name);
     if (!expressionArraysStaticallyInBounds(init_assign->expression, check_intervals)) return false;
+    if (out_arr && !expressionArraysStaticallyInBounds(out_arr, check_intervals)) return false;
     check_intervals[inner_var->variable_name] = {true, 0, K - 1};
     if (idx_assign) {
         if (!expressionArraysStaticallyInBounds(idx_assign->expression, check_intervals)) return false;
@@ -1462,7 +2108,129 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
     }
     if (!expressionArraysStaticallyInBounds(term_expr, check_intervals)) return false;
 
-    // Pattern verified! Emit Loop Fission + Unroll-and-Jam + Branchless Argmax Epilogue.
+    // Resolve out_arr LLVM storage if storing to an output array.
+    Value *out_arr_ptr = nullptr;
+    ArrayType *out_arr_ty = nullptr;
+    if (out_arr) {
+        Value *local_ptr = symbol_table_obj.return_locals(out_arr->array_name);
+        GlobalVariable *gv_ptr = module->getNamedGlobal(out_arr->array_name);
+        out_arr_ptr = local_ptr ? local_ptr : gv_ptr;
+        Type *stored_ty = nullptr;
+        if (auto *al = dyn_cast_or_null<AllocaInst>(local_ptr)) stored_ty = al->getAllocatedType();
+        else if (gv_ptr) stored_ty = gv_ptr->getValueType();
+        out_arr_ty = dyn_cast_or_null<ArrayType>(stored_ty);
+        if (!out_arr_ptr || !out_arr_ty) return false;
+    }
+
+    // Attempt to match an explicit outer-SIMD vectorizable dot-product term:
+    //   term_expr == inv_expr * w_arr[w_base + outer_var]   (UnitStrideOuter)
+    //   OR        == inv_expr * W_const[outer_var * K + inner_var] (StridedConstantOuter -> auto-transpose!)
+    struct SimdTermMatch {
+        bool matched = false;
+        bool inv_is_left = true;
+        bool is_transposed_const = false;
+        AST_EXPRESSION_RULE *inv_expr = nullptr;
+        AST_EXPRESSION_RULE *w_base_expr = nullptr;
+        Value *w_ptr = nullptr;
+        ArrayType *w_arr_ty = nullptr;
+    } simd;
+
+    if (!idx_assign) {
+        auto *term_bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(term_expr);
+        if (term_bin && term_bin->op == MULTIPLY) {
+            auto tryMatchSide = [&](AST_EXPRESSION_RULE *cand_w, AST_EXPRESSION_RULE *cand_inv, bool inv_left) -> bool {
+                auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(cand_w);
+                if (!av || av->tensor_element || variableType(av->array_name, true) != ShortType::Float) return false;
+                if (expressionReferencesVar(cand_inv, outer_var->variable_name)) return false;
+
+                // Match unit-stride outer access: av->index == outer_var OR (w_base + outer_var)
+                AST_EXPRESSION_RULE *base_e = nullptr;
+                bool unit_stride = false;
+                if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(av->index)) {
+                    if (sv->variable_name == outer_var->variable_name) unit_stride = true;
+                } else if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(av->index)) {
+                    if (bin->op == PLUS) {
+                        auto *l_sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(bin->left);
+                        auto *r_sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(bin->right);
+                        if (l_sv && l_sv->variable_name == outer_var->variable_name &&
+                            !expressionReferencesVar(bin->right, outer_var->variable_name) &&
+                            !expressionContainsArray(bin->right)) {
+                            base_e = bin->right;
+                            unit_stride = true;
+                        } else if (r_sv && r_sv->variable_name == outer_var->variable_name &&
+                                   !expressionReferencesVar(bin->left, outer_var->variable_name) &&
+                                   !expressionContainsArray(bin->left)) {
+                            base_e = bin->left;
+                            unit_stride = true;
+                        }
+                    }
+                }
+                if (unit_stride) {
+                    Value *lp = symbol_table_obj.return_locals(av->array_name);
+                    GlobalVariable *gp = module->getNamedGlobal(av->array_name);
+                    Value *wp = lp ? lp : gp;
+                    Type *sty = nullptr;
+                    if (auto *al = dyn_cast_or_null<AllocaInst>(lp)) sty = al->getAllocatedType();
+                    else if (gp) sty = gp->getValueType();
+                    ArrayType *aty = dyn_cast_or_null<ArrayType>(sty);
+                    if (wp && aty && aty->getElementType()->isDoubleTy()) {
+                        simd.matched = true;
+                        simd.inv_is_left = inv_left;
+                        simd.is_transposed_const = false;
+                        simd.inv_expr = cand_inv;
+                        simd.w_base_expr = base_e;
+                        simd.w_ptr = wp;
+                        simd.w_arr_ty = aty;
+                        return true;
+                    }
+                }
+
+                // Match strided constant global access: W[outer_var * K + inner_var] (or commuted forms)
+                auto isOuterMulK = [&](AST_EXPRESSION_RULE *e) -> bool {
+                    auto *mul = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(e);
+                    if (!mul || mul->op != MULTIPLY) return false;
+                    auto *l_sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(mul->left);
+                    auto *r_sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(mul->right);
+                    auto *l_lit = dynamic_cast<AST_LITERAL *>(mul->left);
+                    auto *r_lit = dynamic_cast<AST_LITERAL *>(mul->right);
+                    return (l_sv && l_sv->variable_name == outer_var->variable_name && r_lit && r_lit->int_literal == K) ||
+                           (r_sv && r_sv->variable_name == outer_var->variable_name && l_lit && l_lit->int_literal == K);
+                };
+                auto isInnerVar = [&](AST_EXPRESSION_RULE *e) -> bool {
+                    auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(e);
+                    return sv && sv->variable_name == inner_var->variable_name;
+                };
+
+                if (symbol_table_obj.return_locals(av->array_name) == nullptr &&
+                    immutable_float_arrays.count(av->array_name) > 0) {
+                    bool strided_match = false;
+                    if (auto *plus = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(av->index); plus && plus->op == PLUS) {
+                        strided_match = (isOuterMulK(plus->left) && isInnerVar(plus->right)) ||
+                                        (isOuterMulK(plus->right) && isInnerVar(plus->left));
+                    }
+                    if (strided_match) {
+                        if (GlobalVariable *packed = getOrCreateTransposedConstantGlobal(av->array_name, M, K)) {
+                            simd.matched = true;
+                            simd.inv_is_left = inv_left;
+                            simd.is_transposed_const = true;
+                            simd.inv_expr = cand_inv;
+                            simd.w_base_expr = nullptr;
+                            simd.w_ptr = packed;
+                            simd.w_arr_ty = cast<ArrayType>(packed->getValueType());
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
+            if (!tryMatchSide(term_bin->right, term_bin->left, true)) {
+                tryMatchSide(term_bin->left, term_bin->right, false);
+            }
+        }
+    }
+
+    // Pattern verified! Emit Strip-Mined Loop Fission + Outer-SIMD Unroll-and-Jam + Epilogue.
     Function *funct = Builder.GetInsertBlock()->getParent();
     const auto saved_intervals = static_int_intervals;
 
@@ -1478,81 +2246,275 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
     Value *acc_var_ptr = ret;
     load_variable = 0;
 
-    max_var->accept(*this);
-    Value *max_var_ptr = ret;
-    load_variable = 0;
+    Value *max_var_ptr = nullptr;
+    Value *best_var_ptr = nullptr;
+    Value *cur_max = nullptr;
+    Value *cur_best = nullptr;
+    if (ep_kind == EpilogueKind::Argmax) {
+        max_var->accept(*this);
+        max_var_ptr = ret;
+        load_variable = 0;
 
-    best_var->accept(*this);
-    Value *best_var_ptr = ret;
-    load_variable = 0;
+        best_var->accept(*this);
+        best_var_ptr = ret;
+        load_variable = 0;
 
-    std::vector<AllocaInst *> acc_slots(static_cast<std::size_t>(M));
-    for (int c = 0; c < M; ++c) {
-        acc_slots[static_cast<std::size_t>(c)] =
-            createEntryBlockAlloca(funct, f64Ty(), "jam_acc_" + std::to_string(c));
+        cur_max = typedLoad(max_var_ptr, f64Ty(), "jam_max_init");
+        cur_best = typedLoad(best_var_ptr, i32Ty(), "jam_best_init");
     }
 
-    // Stage 1: Fissioned accumulator initialization across c = 0 .. M-1.
-    for (int c = 0; c < M; ++c) {
-        Builder.CreateStore(ConstantInt::get(i32Ty(), c, true), outer_var_ptr);
-        static_int_intervals[outer_var->variable_name] = {true, c, c};
-        init_assign->expression->accept(*this);
-        Value *init_val = asExactLoweredType(get_expression(), ShortType::Float);
-        Builder.CreateStore(init_val, acc_slots[static_cast<std::size_t>(c)]);
+    Value *out_base_val = nullptr;
+    if (out_arr && out_base) {
+        static_int_intervals = saved_intervals;
+        out_base->accept(*this);
+        out_base_val = asI32(get_expression());
+        load_variable = 0;
     }
 
-    // Stage 2: Unroll-and-jammed reduction loop over inner_var = 0 .. K-1.
-    Builder.CreateStore(ConstantInt::get(i32Ty(), 0, true), inner_var_ptr);
-    BasicBlock *cond_BB = BasicBlock::Create(ShortGlobalContext, "jam_for_cond", funct);
-    BasicBlock *body_BB = BasicBlock::Create(ShortGlobalContext, "jam_for_body", funct);
-    BasicBlock *after_BB = BasicBlock::Create(ShortGlobalContext, "jam_for_after", funct);
-    Builder.CreateBr(cond_BB);
-
-    Builder.SetInsertPoint(cond_BB);
-    Value *cur_i = typedLoad(inner_var_ptr, i32Ty(), "jam_i");
-    Value *cond = Builder.CreateICmpSLT(cur_i, ConstantInt::get(i32Ty(), K, true), "jam_cond");
-    Builder.CreateCondBr(cond, body_BB, after_BB);
-
-    Builder.SetInsertPoint(body_BB);
-    static_int_intervals[inner_var->variable_name] = {true, 0, K - 1};
-    for (int c = 0; c < M; ++c) {
-        Builder.CreateStore(ConstantInt::get(i32Ty(), c, true), outer_var_ptr);
-        static_int_intervals[outer_var->variable_name] = {true, c, c};
-        if (idx_assign) {
-            idx_assign->accept(*this);
+    constexpr int kTileM = 16;
+    std::vector<AllocaInst *> scalar_acc_slots;
+    if (!simd.matched) {
+        const int max_tile = std::min(M, kTileM);
+        scalar_acc_slots.resize(static_cast<std::size_t>(max_tile));
+        for (int lc = 0; lc < max_tile; ++lc) {
+            scalar_acc_slots[static_cast<std::size_t>(lc)] =
+                createEntryBlockAlloca(funct, f64Ty(), "jam_acc_" + std::to_string(lc));
         }
-        term_expr->accept(*this);
-        Value *term_val = asExactLoweredType(get_expression(), ShortType::Float);
-        Value *prev_acc = typedLoad(acc_slots[static_cast<std::size_t>(c)], f64Ty(), "jam_acc_load");
-        Value *next_acc = Builder.CreateFAdd(prev_acc, term_val, "jam_acc_add");
-        Builder.CreateStore(next_acc, acc_slots[static_cast<std::size_t>(c)]);
     }
-    Value *next_i = Builder.CreateAdd(typedLoad(inner_var_ptr, i32Ty()), ConstantInt::get(i32Ty(), 1, true), "jam_next_i");
-    Builder.CreateStore(next_i, inner_var_ptr);
-    Builder.CreateBr(cond_BB);
 
-    // Stage 3: Branchless argmax reduction epilogue across c = 0 .. M-1.
-    Builder.SetInsertPoint(after_BB);
-    Value *cur_max = typedLoad(max_var_ptr, f64Ty(), "jam_max_init");
-    Value *cur_best = typedLoad(best_var_ptr, i32Ty(), "jam_best_init");
     Value *last_acc = nullptr;
-    for (int c = 0; c < M; ++c) {
-        Value *acc_c = typedLoad(acc_slots[static_cast<std::size_t>(c)], f64Ty(), "jam_acc_final");
-        last_acc = acc_c;
-        Value *is_greater = Builder.CreateFCmpOGT(acc_c, cur_max, "jam_argmax_cmp");
-        cur_max = Builder.CreateSelect(is_greater, acc_c, cur_max, "jam_max_sel");
-        cur_best = Builder.CreateSelect(is_greater, ConstantInt::get(i32Ty(), c, true), cur_best, "jam_best_sel");
+    Value *f64_zero = ConstantFP::get(f64Ty(), 0.0);
+
+    for (int c_start = 0; c_start < M; c_start += kTileM) {
+        const int c_end = std::min(M, c_start + kTileM);
+        const int tile_w = c_end - c_start;
+
+        // Stage 1: Fissioned accumulator initialization for tile c = c_start .. c_end - 1.
+        std::vector<Value *> init_vals(static_cast<std::size_t>(tile_w));
+        for (int lc = 0; lc < tile_w; ++lc) {
+            const int c = c_start + lc;
+            Builder.CreateStore(ConstantInt::get(i32Ty(), c, true), outer_var_ptr);
+            static_int_intervals[outer_var->variable_name] = {true, c, c};
+            init_assign->expression->accept(*this);
+            Value *init_val = asExactLoweredType(get_expression(), ShortType::Float);
+            init_vals[static_cast<std::size_t>(lc)] = init_val;
+            if (!simd.matched) {
+                Builder.CreateStore(init_val, scalar_acc_slots[static_cast<std::size_t>(lc)]);
+            }
+        }
+
+        if (simd.matched) {
+            // Greedy chunking into widths 4, 2, 1 so tile_w <= 16 fits cleanly in <= 4 vector registers.
+            struct VecChunk {
+                int local_off = 0;
+                int abs_off = 0;
+                unsigned width = 1;
+                Type *ty = nullptr;
+                Value *init_val = nullptr;
+                PHINode *phi = nullptr;
+            };
+            std::vector<VecChunk> chunks;
+            int pos = 0;
+            while (pos < tile_w) {
+                unsigned w = 1;
+                if (tile_w - pos >= 4) w = 4;
+                else if (tile_w - pos >= 2) w = 2;
+                Type *cty = (w == 1) ? f64Ty() : static_cast<Type *>(FixedVectorType::get(f64Ty(), w));
+                Value *iv = nullptr;
+                if (w == 1) {
+                    iv = init_vals[static_cast<std::size_t>(pos)];
+                } else {
+                    iv = PoisonValue::get(cty);
+                    for (unsigned lane = 0; lane < w; ++lane) {
+                        iv = Builder.CreateInsertElement(
+                            iv,
+                            init_vals[static_cast<std::size_t>(pos + static_cast<int>(lane))],
+                            ConstantInt::get(i32Ty(), static_cast<int>(lane), false),
+                            "init_pack");
+                    }
+                }
+                chunks.push_back(VecChunk{pos, c_start + pos, w, cty, iv, nullptr});
+                pos += static_cast<int>(w);
+            }
+
+            BasicBlock *preheader_BB = Builder.GetInsertBlock();
+            BasicBlock *cond_BB = BasicBlock::Create(ShortGlobalContext, "simd_for_cond", funct);
+            BasicBlock *body_BB = BasicBlock::Create(ShortGlobalContext, "simd_for_body", funct);
+            BasicBlock *after_BB = BasicBlock::Create(ShortGlobalContext, "simd_for_after", funct);
+            Builder.CreateBr(cond_BB);
+
+            Builder.SetInsertPoint(cond_BB);
+            PHINode *i_phi = Builder.CreatePHI(i32Ty(), 2, "simd_i");
+            i_phi->addIncoming(ConstantInt::get(i32Ty(), 0, true), preheader_BB);
+            for (std::size_t g = 0; g < chunks.size(); ++g) {
+                PHINode *phi = Builder.CreatePHI(chunks[g].ty, 2, "simd_acc_" + std::to_string(g));
+                phi->addIncoming(chunks[g].init_val, preheader_BB);
+                chunks[g].phi = phi;
+            }
+            Value *cond = Builder.CreateICmpSLT(i_phi, ConstantInt::get(i32Ty(), K, true), "simd_cond");
+            Builder.CreateCondBr(cond, body_BB, after_BB);
+
+            Builder.SetInsertPoint(body_BB);
+            Builder.CreateStore(i_phi, inner_var_ptr);
+            static_int_intervals[inner_var->variable_name] = {true, 0, K - 1};
+            static_int_intervals.erase(outer_var->variable_name);
+
+            simd.inv_expr->accept(*this);
+            Value *inv_scalar = asExactLoweredType(get_expression(), ShortType::Float);
+            Value *base_idx_val = nullptr;
+            if (simd.is_transposed_const) {
+                base_idx_val = Builder.CreateMul(i_phi, ConstantInt::get(i32Ty(), M, true), "tr_row_off");
+            } else if (simd.w_base_expr) {
+                simd.w_base_expr->accept(*this);
+                base_idx_val = asI32(get_expression());
+            }
+
+            Value *inv_vec4 = nullptr;
+            Value *inv_vec2 = nullptr;
+            for (auto &chk : chunks) {
+                Value *idx_val = base_idx_val
+                    ? (chk.abs_off == 0
+                        ? base_idx_val
+                        : Builder.CreateAdd(base_idx_val, ConstantInt::get(i32Ty(), chk.abs_off, true), "vec_idx"))
+                    : ConstantInt::get(i32Ty(), chk.abs_off, true);
+                Value *elem_ptr = Builder.CreateInBoundsGEP(
+                    simd.w_arr_ty, simd.w_ptr, {ConstantInt::get(i32Ty(), 0, true), idx_val}, "vec_elem_ptr");
+                Value *w_val = nullptr;
+                Value *inv_op = nullptr;
+                if (chk.width == 1) {
+                    LoadInst *ld = Builder.CreateLoad(f64Ty(), elem_ptr, "w_scalar_ld");
+                    ld->setAlignment(Align(8));
+                    w_val = ld;
+                    inv_op = inv_scalar;
+                } else {
+                    if (chk.width == 4) {
+                        if (!inv_vec4) inv_vec4 = splatF64Vector(inv_scalar, 4);
+                        inv_op = inv_vec4;
+                    } else {
+                        if (!inv_vec2) inv_vec2 = splatF64Vector(inv_scalar, 2);
+                        inv_op = inv_vec2;
+                    }
+                    Value *vec_ptr = elem_ptr;
+#if LLVM_VERSION_MAJOR < 15
+                    vec_ptr = Builder.CreateBitCast(elem_ptr, PointerType::get(chk.ty, 0), "w_vec_ptr");
+#endif
+                    LoadInst *ld = Builder.CreateLoad(chk.ty, vec_ptr, "w_vec_ld");
+                    ld->setAlignment(Align(8));
+                    w_val = ld;
+                }
+                Value *prod = simd.inv_is_left
+                    ? Builder.CreateFMul(inv_op, w_val, "simd_mul")
+                    : Builder.CreateFMul(w_val, inv_op, "simd_mul");
+                Value *acc_next = Builder.CreateFAdd(chk.phi, prod, "simd_add");
+                chk.phi->addIncoming(acc_next, body_BB);
+            }
+            Value *i_next = Builder.CreateAdd(i_phi, ConstantInt::get(i32Ty(), 1, true), "simd_next_i");
+            i_phi->addIncoming(i_next, body_BB);
+            Builder.CreateBr(cond_BB);
+
+            // Stage 3: Extract vector lanes and execute epilogue across tile c = c_start .. c_end - 1.
+            Builder.SetInsertPoint(after_BB);
+            for (const auto &chk : chunks) {
+                for (unsigned lane = 0; lane < chk.width; ++lane) {
+                    const int c = chk.abs_off + static_cast<int>(lane);
+                    Value *acc_c = (chk.width == 1)
+                        ? static_cast<Value *>(chk.phi)
+                        : Builder.CreateExtractElement(
+                              chk.phi, ConstantInt::get(i32Ty(), static_cast<int>(lane), false), "simd_lane");
+                    if (ep_kind == EpilogueKind::Argmax) {
+                        last_acc = acc_c;
+                        Value *is_greater = Builder.CreateFCmpOGT(acc_c, cur_max, "jam_argmax_cmp");
+                        cur_max = Builder.CreateSelect(is_greater, acc_c, cur_max, "jam_max_sel");
+                        cur_best = Builder.CreateSelect(is_greater, ConstantInt::get(i32Ty(), c, true), cur_best, "jam_best_sel");
+                    } else {
+                        Value *store_v = acc_c;
+                        if (ep_kind == EpilogueKind::ReluStore) {
+                            Value *is_lt = Builder.CreateFCmpOLT(acc_c, f64_zero, "relu_lt_zero");
+                            store_v = Builder.CreateSelect(is_lt, f64_zero, acc_c, "relu_sel");
+                        }
+                        last_acc = store_v;
+                        Value *out_idx = out_base_val
+                            ? Builder.CreateAdd(out_base_val, ConstantInt::get(i32Ty(), c, true), "out_idx")
+                            : ConstantInt::get(i32Ty(), c, true);
+                        Value *out_ptr = Builder.CreateInBoundsGEP(
+                            out_arr_ty, out_arr_ptr, {ConstantInt::get(i32Ty(), 0, true), out_idx}, "out_ptr");
+                        Builder.CreateStore(store_v, out_ptr);
+                    }
+                }
+            }
+        } else {
+            // General scalar unroll-and-jammed tile over inner_var = 0 .. K-1.
+            Builder.CreateStore(ConstantInt::get(i32Ty(), 0, true), inner_var_ptr);
+            BasicBlock *cond_BB = BasicBlock::Create(ShortGlobalContext, "jam_for_cond", funct);
+            BasicBlock *body_BB = BasicBlock::Create(ShortGlobalContext, "jam_for_body", funct);
+            BasicBlock *after_BB = BasicBlock::Create(ShortGlobalContext, "jam_for_after", funct);
+            Builder.CreateBr(cond_BB);
+
+            Builder.SetInsertPoint(cond_BB);
+            Value *cur_i = typedLoad(inner_var_ptr, i32Ty(), "jam_i");
+            Value *cond = Builder.CreateICmpSLT(cur_i, ConstantInt::get(i32Ty(), K, true), "jam_cond");
+            Builder.CreateCondBr(cond, body_BB, after_BB);
+
+            Builder.SetInsertPoint(body_BB);
+            static_int_intervals[inner_var->variable_name] = {true, 0, K - 1};
+            for (int lc = 0; lc < tile_w; ++lc) {
+                const int c = c_start + lc;
+                Builder.CreateStore(ConstantInt::get(i32Ty(), c, true), outer_var_ptr);
+                static_int_intervals[outer_var->variable_name] = {true, c, c};
+                if (idx_assign) {
+                    idx_assign->accept(*this);
+                }
+                term_expr->accept(*this);
+                Value *term_val = asExactLoweredType(get_expression(), ShortType::Float);
+                Value *prev_acc = typedLoad(scalar_acc_slots[static_cast<std::size_t>(lc)], f64Ty(), "jam_acc_load");
+                Value *next_acc = Builder.CreateFAdd(prev_acc, term_val, "jam_acc_add");
+                Builder.CreateStore(next_acc, scalar_acc_slots[static_cast<std::size_t>(lc)]);
+            }
+            Value *next_i = Builder.CreateAdd(typedLoad(inner_var_ptr, i32Ty()), ConstantInt::get(i32Ty(), 1, true), "jam_next_i");
+            Builder.CreateStore(next_i, inner_var_ptr);
+            Builder.CreateBr(cond_BB);
+
+            Builder.SetInsertPoint(after_BB);
+            for (int lc = 0; lc < tile_w; ++lc) {
+                const int c = c_start + lc;
+                Value *acc_c = typedLoad(scalar_acc_slots[static_cast<std::size_t>(lc)], f64Ty(), "jam_acc_final");
+                if (ep_kind == EpilogueKind::Argmax) {
+                    last_acc = acc_c;
+                    Value *is_greater = Builder.CreateFCmpOGT(acc_c, cur_max, "jam_argmax_cmp");
+                    cur_max = Builder.CreateSelect(is_greater, acc_c, cur_max, "jam_max_sel");
+                    cur_best = Builder.CreateSelect(is_greater, ConstantInt::get(i32Ty(), c, true), cur_best, "jam_best_sel");
+                } else {
+                    Value *store_v = acc_c;
+                    if (ep_kind == EpilogueKind::ReluStore) {
+                        Value *is_lt = Builder.CreateFCmpOLT(acc_c, f64_zero, "relu_lt_zero");
+                        store_v = Builder.CreateSelect(is_lt, f64_zero, acc_c, "relu_sel");
+                    }
+                    last_acc = store_v;
+                    Value *out_idx = out_base_val
+                        ? Builder.CreateAdd(out_base_val, ConstantInt::get(i32Ty(), c, true), "out_idx")
+                        : ConstantInt::get(i32Ty(), c, true);
+                    Value *out_ptr = Builder.CreateInBoundsGEP(
+                        out_arr_ty, out_arr_ptr, {ConstantInt::get(i32Ty(), 0, true), out_idx}, "out_ptr");
+                    Builder.CreateStore(store_v, out_ptr);
+                }
+            }
+        }
     }
+
     if (last_acc) Builder.CreateStore(last_acc, acc_var_ptr);
-    Builder.CreateStore(cur_max, max_var_ptr);
-    Builder.CreateStore(cur_best, best_var_ptr);
+    if (ep_kind == EpilogueKind::Argmax) {
+        Builder.CreateStore(cur_max, max_var_ptr);
+        Builder.CreateStore(cur_best, best_var_ptr);
+    }
     Builder.CreateStore(ConstantInt::get(i32Ty(), M, true), outer_var_ptr);
     Builder.CreateStore(ConstantInt::get(i32Ty(), K, true), inner_var_ptr);
 
     static_int_intervals = saved_intervals;
     static_int_intervals[outer_var->variable_name] = {true, M, M};
     static_int_intervals[inner_var->variable_name] = {true, K, K};
-    static_int_intervals[best_var->variable_name] = {false, 0, 0};
+    if (ep_kind == EpilogueKind::Argmax) {
+        static_int_intervals[best_var->variable_name] = {false, 0, 0};
+    }
     if (idx_var) static_int_intervals.erase(idx_var->variable_name);
     load_variable = 0;
     return true;
@@ -1560,6 +2522,7 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
 
 int IR_Generator::visit(AST_PROGRAM *program) {
     static_int_intervals.clear();
+    preAnalyzeImmutableFloatArrays(program);
     emitting_global_declarations = true;
     program->decl_block->accept(*this);
     emitting_global_declarations = false;
@@ -1575,10 +2538,22 @@ int IR_Generator::visit(AST_PROGRAM *program) {
     program->code_block->accept(*this);
     if (!Builder.GetInsertBlock()->getTerminator())
         Builder.CreateRet(ConstantInt::get(i32Ty(), 0, true));
+    if (module->getFunction("__sh_print_i32") != nullptr) {
+        if (Function *flush_fn = ensureFlushStdout()) {
+            for (BasicBlock &bb : *main_function) {
+                if (auto *ri = dyn_cast<ReturnInst>(bb.getTerminator())) {
+                    IRBuilder<> rb(ri);
+                    rb.CreateCall(flush_fn, {});
+                }
+            }
+        }
+    }
     local_type_scopes.pop_back();
     symbol_table_obj.pop_block();
     static_int_intervals.clear();
     promoteConstantGlobalArrays();
+    localizeMainOnlyGlobals();
+    immutable_float_arrays.clear();
     return 0;
 }
 
@@ -2503,18 +3478,27 @@ int IR_Generator::visit(AST_PRINT_RULE *print_statement) {
             p.expression->accept(*this);
             Value *v = get_expression();
             if (ret_type == ShortType::Float) {
+                if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
                 args.push_back(Builder.CreateGlobalStringPtr(std::string("%.17g") + sep));
                 args.push_back(v);
             } else if (ret_type == ShortType::String) {
+                if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
                 args.push_back(Builder.CreateGlobalStringPtr(std::string("%s") + sep));
                 args.push_back(safeStringPointer(v));
             } else {
-                args.push_back(Builder.CreateGlobalStringPtr(std::string("%d") + sep));
                 Value *print_value = asExactLoweredType(v, ret_type);
                 if (!print_value) return 0;
+                if (Function *fast_print = ensureFastPrintI32()) {
+                    ret = Builder.CreateCall(
+                        fast_print,
+                        {print_value, ConstantInt::get(i32Ty(), static_cast<unsigned char>(sep[0]), true)});
+                    continue;
+                }
+                args.push_back(Builder.CreateGlobalStringPtr(std::string("%d") + sep));
                 args.push_back(print_value);
             }
         } else {
+            if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
             p.string_literal->accept(*this);
             string printable = str_;
             if (printable.size() >= 2 && printable.front() == '"' && printable.back() == '"')
@@ -2557,6 +3541,7 @@ int IR_Generator::visit(AST_GREENAI_REPORT_RULE *greenai_report) {
     Value *raw_efficiency = Builder.CreateSDiv(inferences, safe_energy, "greenai_raw_inf_per_j");
     Value *efficiency = Builder.CreateSelect(zero_energy, ConstantInt::get(i32Ty(), 0, true), raw_efficiency, "greenai_inf_per_j");
     std::string workload = stripQuotes(greenai_report->workload_name);
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     vector<Value*> args;
     args.push_back(Builder.CreateGlobalStringPtr("GreenAI workload %s: inferences=%d energy_j=%d inf_per_j=%d\n"));
     args.push_back(Builder.CreateGlobalStringPtr(workload));
@@ -2571,6 +3556,7 @@ int IR_Generator::visit(AST_AI_INFER_RULE *ai_infer) {
     std::string model_path = stripQuotes(ai_infer->model_path);
     std::string shape_csv = stripQuotes(ai_infer->shape_csv);
     std::string input_csv = stripQuotes(ai_infer->input_csv);
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     vector<Value*> args;
     args.push_back(Builder.CreateGlobalStringPtr("AI inference request: model=%s shape=%s input=%s\n"));
     args.push_back(Builder.CreateGlobalStringPtr(model_path));
@@ -2808,6 +3794,7 @@ int IR_Generator::visit(AST_MODEL_DECLARATION *n){
         ";input_shape=" + d.input_shape + ";output_shape=" + d.output_shape +
         ";backend_preference=" + backend_preference +
         ";compact=" + std::string(d.compact ? "true" : "false"));
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     emitShortHandRuntimeCall("short_ai_register_model", {
         d.name, d.format, stripQuotes(d.path), stripQuotes(d.task), d.source_tensor_values?"float32":d.precision,
         d.input_shape, d.output_shape, backend_preference});
@@ -2840,6 +3827,7 @@ int IR_Generator::visit(AST_TENSOR_DECLARATION *n){
         "name=" + d.name + ";element_type=" + d.element_type +
         ";shape=" + d.shape_csv + ";rank=" + std::to_string(d.rank) +
         ";total_elements=" + std::to_string(d.total_elements));
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     emitShortHandRuntimeCall("short_ai_register_tensor", {
         d.name, d.element_type, d.shape_csv,
         std::to_string(d.rank), std::to_string(d.total_elements)});
@@ -2857,6 +3845,7 @@ int IR_Generator::visit(AST_GREENAI_CONTRACT *n){
         ";data_quality=" + d.data_quality +
         ";carbon_factor=" + std::to_string(d.carbon_factor) +
         ";claims_mode=" + d.claims_mode);
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     emitShortHandRuntimeCall("short_greenai_register_contract", {
         d.name, stripQuotes(d.functional_unit), stripQuotes(d.success_criteria), boundary,
         d.measurement_quality, d.data_quality, std::to_string(d.carbon_factor), d.claims_mode});
@@ -2870,6 +3859,7 @@ int IR_Generator::visit(AST_GREENAI_MEASUREMENT *n){
         ";inferences=" + std::to_string(d.inferences) +
         ";watts=" + std::to_string(d.watts) +
         ";seconds=" + std::to_string(d.seconds));
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     emitShortHandRuntimeCall("short_greenai_record_measurement", {
         d.workload, d.backend, std::to_string(d.inferences),
         std::to_string(d.watts), std::to_string(d.seconds)});
@@ -2893,6 +3883,7 @@ int IR_Generator::visit(AST_INFER_STATEMENT *n){
     emitShortHandMetadata("infer", n->model_name,
         "model=" + n->model_name + ";input=" + n->input_name +
         ";output=" + n->output_name + ";compiled_runtime_hook=true");
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
     const bool typed=(n->input_declaration && (n->input_declaration->initialized || n->input_declaration->accessed)) ||
                      (n->output_declaration && (n->output_declaration->initialized || n->output_declaration->accessed));
     if(typed) {

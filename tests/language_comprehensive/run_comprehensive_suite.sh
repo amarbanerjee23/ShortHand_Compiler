@@ -218,7 +218,9 @@ fi
 
 for opt_src in \
   "${SUITE_DIR}/positive/19_algorithms_sieve_and_sort.short" \
-  "${SUITE_DIR}/positive/20_matrix_matmul_and_dot.short"; do
+  "${SUITE_DIR}/positive/20_matrix_matmul_and_dot.short" \
+  "${SUITE_DIR}/positive/28_simd_unroll_jam_widths_and_signs.short" \
+  "${SUITE_DIR}/positive/29_constant_transpose_packing_and_mlp.short"; do
   oname="$(basename "${opt_src}" .short)"
   odir="${WORK}/opt1/${oname}"
   mkdir -p "${odir}"

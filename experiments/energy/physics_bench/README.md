@@ -8,8 +8,10 @@
    - Always emits `evidence_class: "E3"`, `physical_energy_measured: false`, `claim_authorized: false`.
 2. **Static Microarchitectural Kernel Analysis ([mca.py](mca.py)):**
    - Analyzes hot functions with `llvm-mca` (`Cycles`, `Total uOps`, `IPC`, `Block RThroughput`) to compare ShortHand vs. Clang/GCC C11 and C++17 instruction scheduling.
-3. **Matched C11 & C++17 (`std::from_chars`) Baselines + Marginal Slope ([study.py](study.py)):**
-   - Compares ShortHand against **C11 (`fread + strtod`)** and **idiomatic C++17 (`fread + std::from_chars`, not `iostream`)** compiled with both **Clang `-O3`** and **GCC `-O3`**, verifying byte-for-byte Optdigits oracle parity and fitting $y(p) = y_{\text{startup+IO}} + p \cdot y_{\text{pass}}$.
+3. **Matched C11, C++17 (`std::from_chars`), Transposed-FMA & 3-Layer MLP Baselines + Marginal Slope ([study.py](study.py)):**
+   - Compares ShortHand against **C11 (`fread + strtod`)**, **idiomatic C++17 (`fread + std::from_chars`, not `iostream`)**, and **Transposed-FMA C11/C++17** baselines (`-ffp-contract=fast`) compiled with Clang/GCC `-O3`, verifying byte-for-byte oracle parity and fitting $y(p) = y_{\text{startup+IO}} + p \cdot y_{\text{pass}}$.
+   - Evaluates a multi-workload **3-layer ReLU MLP** (`64->32->16->10`, `run_mlp_workload_benchmark`) alongside Optdigits.
+   - Integrates **PACE thermodynamic polytope dominance** ([`../pace/polytope.py`](../pace/polytope.py)) across `desktop-7nm-pace`, `server-22nm-pace`, and `laptop-4nm-pace` with exact rational primal–dual certificates when Cachegrind traces are present.
 
 ## Reproduce
 
@@ -19,5 +21,5 @@ VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build/short_hand" \
   python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
 python3 experiments/energy/physics_bench/study.py /tmp/physics-sweep \
   --compiler "$PWD/build/short_hand" --solver /tmp/veda-solver \
-  --passes 1 5 20 50 --repeats 3 --sweep
+  --passes 1 5 20 50 --repeats 5 --sweep
 ```
