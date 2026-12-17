@@ -50,7 +50,7 @@ jobs:
           set -euo pipefail
           APT_SOURCES=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo apt-get "${APT_SOURCES[@]}" update
-          sudo apt-get "${APT_SOURCES[@]}" install -y build-essential clang-18 lld-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv time flex bison libfl-dev libssl-dev curl binutils strace libgmp-dev valgrind
+          sudo apt-get "${APT_SOURCES[@]}" install -y build-essential clang-18 lld-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv time flex bison libfl-dev libssl-dev curl binutils strace libgmp-dev valgrind libopenblas-dev pkg-config libclang-rt-18-dev
       - name: Verify VEDA certificates and independent profiler controls
         run: |
           set -euo pipefail
@@ -111,6 +111,15 @@ jobs:
             --json-out profile-output/physics-comparative-sweep.json \
             --markdown-out profile-output/physics-comparative-sweep.md
           cat profile-output/physics-comparative-sweep.md
+      - name: Confirm and independently replay native FP64 comparisons
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          study=experiments/energy/physics_bench/confirmation.py
+          args=(profile-output/confirmation --solver /tmp/veda-solver --revision "$(git rev-parse HEAD)")
+          python3 "$study" collect "${args[@]}" --compiler "$PWD/build-profile/short_hand"
+          python3 "$study" replay "${args[@]}"
+          cat profile-output/confirmation/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
       - name: Verify profiling and application boundaries
         run: |
           set -euo pipefail

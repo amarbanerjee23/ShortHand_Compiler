@@ -1,8 +1,31 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `ebb17ffca1889b24e323dedcbd8a34d8c5612032`
+Comparison base: `0ffe51119020d738b00968dc9fc9dc87c667618c`
 
 ## Current PR evidence
+
+### Native energy validation against optimized C++
+
+The native O3 confirmation campaign freezes the selected parsers, independent PGO inputs, binary hashes and complete workloads before profiling. It covers Optdigits and the 64→32→16→10 MLP at 1, 5, 20 and 50 passes on both cache geometries. Its four primary class-inner C++17 arms use GCC and Clang at strict O3, with and without LTO plus PGO. C11, library and contraction-enabled controls remain separately identified. CI retains raw profiles, oracle outputs, ordered timings, manifests, disassembly, exact ratios, solver witnesses and replay results under `confirmation/`. Ratios above one and losses are valid results.
+
+Local GCC 14.2 testing verified the ordered predictions and checksums of both strict and LTO/PGO builds on both one-pass workloads. The new checks reject missing activity, cancelling A/A outliers and unavailable conformal ranks. The full native and Cachegrind matrix runs in Linux CI. Its result belongs to the tested commit and runner.
+
+## Energy and power result
+
+No new hardware measurement is asserted. Conditional E3 costs include the observed timing range. The model coefficients and discrepancy assumptions remain unvalidated for physical use. Older experiments below use different controls or binaries.
+
+## Reproduction
+
+With the compiler and solver built as in `.github/workflows/runtime-profile.yml`, run the following from the repository root.
+
+```bash
+study=experiments/energy/physics_bench/confirmation.py
+args=(/tmp/new-confirmation --solver /tmp/veda-solver --revision "$(git rev-parse HEAD)")
+python3 "$study" collect "${args[@]}" --compiler "$PWD/build-profile/short_hand"
+python3 "$study" replay "${args[@]}"
+```
+
+## Previous PR evidence
 
 ### PACE Energy Framework & EDMC SIMD/Transpose Codegen Optimizations
 

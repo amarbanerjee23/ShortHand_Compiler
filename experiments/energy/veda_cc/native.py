@@ -3,7 +3,7 @@
 from plans import validate, extent
 
 
-def expert(g, passes, blas=False):
+def expert(g, passes, blas=False, *, from_chars=False):
     validate(g)
     extent(passes, 10000)
     rows, width = g["rows"], g["inputs"]
@@ -31,7 +31,7 @@ def expert(g, passes, blas=False):
         width = n
     inputs = g["inputs"]
     includes = "#include <cblas.h>\n" if blas else ""
-    return (
+    result = (
         includes
         + """
 #include <stdio.h>
@@ -84,3 +84,12 @@ int main(void) {{
 }}
 """
     )
+    if from_chars:
+        start = result.index("    if(small) return")
+        end = result.index("    return x;", start)
+        result = "#include <charconv>\n" + result[:start] + """
+    double x;
+    auto r=std::from_chars(token, token+n, x);
+    if(r.ec!=std::errc{} || r.ptr!=token+n || !isfinite(x)) exit(3);
+""" + result[end:]
+    return result

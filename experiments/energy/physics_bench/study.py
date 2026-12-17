@@ -379,6 +379,18 @@ def compile_matched_arms(
     return arms
 
 
+def balanced_orders(arms, repeats, seed=511):
+    import random
+    if type(repeats) is not int or repeats < 1:
+        raise ValueError("positive trial count required")
+    rng = random.Random(seed)
+    for i in range(repeats):
+        if i % 2 == 0:
+            order = sorted(arms)
+            rng.shuffle(order)
+        yield order[:] if i % 2 == 0 else order[::-1]
+
+
 def run_verified_timings(
     arms: dict[str, Path],
     stdin_bytes: bytes,
@@ -387,9 +399,10 @@ def run_verified_timings(
 ) -> dict[str, dict[str, Any]]:
     """Run each compiled arm `repeats` times, verifying byte-for-byte oracle parity."""
     results: dict[str, dict[str, Any]] = {}
-    for name, exe in arms.items():
-        durations_ms: list[float] = []
-        for _ in range(repeats):
+    samples = {arm: [] for arm in arms}
+    for order in balanced_orders(arms, repeats):
+        for name in order:
+            exe = arms[name]
             t0 = time.perf_counter_ns()
             proc = subprocess.run([str(exe)], input=stdin_bytes, capture_output=True)
             t1 = time.perf_counter_ns()
@@ -397,7 +410,9 @@ def run_verified_timings(
                 raise RuntimeError(f"{name} exited with {proc.returncode}: {proc.stderr.decode(errors='replace')}")
             if proc.stdout != expected_stdout:
                 raise AssertionError(f"{name} output mismatch against oracle")
-            durations_ms.append((t1 - t0) / 1e6)
+            samples[name].append((t1 - t0) / 1e6)
+    for name, exe in arms.items():
+        durations_ms = samples[name]
         results[name] = {
             "median_ms": statistics.median(durations_ms),
             "min_ms": min(durations_ms),
@@ -414,6 +429,7 @@ def capture_cachegrind_events(
     expected_stdout: bytes,
     geometry_name: str = "small",
     valgrind_exe: str | None = None,
+    retain: Path | None = None,
 ) -> dict[str, int]:
     """Run one verified Cachegrind capture and return the 13 microarchitectural event counts."""
     valgrind = valgrind_exe or shutil.which("valgrind")
@@ -438,6 +454,9 @@ def capture_cachegrind_events(
             raise RuntimeError(f"cachegrind failed ({proc.returncode}): {proc.stderr.decode(errors='replace')}")
         if proc.stdout != expected_stdout:
             raise AssertionError(f"{exe.name} output mismatch under Cachegrind")
+        if retain is not None:
+            shutil.copyfile(cg_out, retain)
+            retain.with_suffix(".stdout").write_bytes(proc.stdout)
         lines = cg_out.read_text(encoding="utf-8", errors="replace").splitlines()
     return parse_cachegrind_summary(lines, settings)
 
@@ -535,7 +554,9 @@ def run_comparative_sweep(
         by_pass[p] = timings
 
         if valgrind:
-            cg_arms = [a for a in ("shorthand", *baselines) if a in arms]
+            cg_arms = ["shorthand", *baselines]
+            if len(set(cg_arms)) != len(cg_arms) or not set(cg_arms) <= arms.keys():
+                raise ValueError("missing or duplicated profile arm")
             obs_map: dict[str, dict[str, int]] = {}
             bounds_map: dict[str, dict[str, list[float]]] = {}
             for arm_name in cg_arms:
@@ -554,8 +575,6 @@ def run_comparative_sweep(
                 for fam in families:
                     dom_fam[fam] = {}
                     for base_name in baselines:
-                        if base_name not in obs_map:
-                            continue
                         dom = exact_dominance_interval(solver_path, fam, [obs_map["shorthand"]], [obs_map[base_name]])
                         dom_fam[fam][base_name] = {
                             "min_ratio": dom["min_ratio"],
@@ -568,8 +587,6 @@ def run_comparative_sweep(
 
                 pace_map: dict[str, dict[str, Any]] = {}
                 for base_name in baselines:
-                    if base_name not in obs_map:
-                        continue
                     pdom = exact_polytope_dominance(
                         solver_path,
                         DEFAULT_THERMODYNAMIC_HULL,
@@ -690,17 +707,9 @@ def oracle_mlp(mlp: dict[str, Any], passes: int) -> tuple[bytes, bytes]:
     return stdin_bytes, expected.encode("ascii")
 
 
-def run_mlp_workload_benchmark(
-    workdir: Path,
-    passes: int = 5,
-    repeats: int = 3,
-    compiler_bin: str | Path | None = None,
-) -> dict[str, Any]:
-    """Benchmark 3-layer ReLU MLP (64->32->16->10) across ShortHand and matched/transposed-FMA C11/C++17."""
+def compile_mlp_arms(workdir, mlp, compiler_bin):
     workdir.mkdir(parents=True, exist_ok=True)
-    mlp = build_mlp_workload(256)
     rows = mlp["rows"]
-    stdin_bytes, expected_stdout = oracle_mlp(mlp, passes)
 
     def emit_c_mlp(transposed_fma: bool) -> str:
         w1 = mlp["w1"] if not transposed_fma else [mlp["w1"][c * 64 + i] for i in range(64) for c in range(32)]
@@ -858,6 +867,19 @@ int main(void) {{
         )
         arms["shorthand"] = sh_dir / "mlp"
 
+    return arms
+
+
+def run_mlp_workload_benchmark(
+    workdir: Path,
+    passes: int = 5,
+    repeats: int = 3,
+    compiler_bin: str | Path | None = None,
+) -> dict[str, Any]:
+    """Benchmark 3-layer ReLU MLP (64->32->16->10) across ShortHand and matched/transposed-FMA C11/C++17."""
+    mlp = build_mlp_workload(256)
+    stdin_bytes, expected_stdout = oracle_mlp(mlp, passes)
+    arms = compile_mlp_arms(workdir, mlp, compiler_bin)
     timings = run_verified_timings(arms, stdin_bytes, expected_stdout, repeats=repeats)
     return {
         "schema": "shorthand.physics_bench.mlp.v1",
