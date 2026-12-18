@@ -151,47 +151,58 @@ def build(root, g, passes, compiler, optdigits):
             "-flto",
             "-Wl,--as-needed",
         ]
-        if vendor == "clang":
-            args.append("-fuse-ld=lld")
-        profile = root / ("pgo-" + name)
-        profile.mkdir()
-        if vendor == "clang":
-            raw = profile / "train.profraw"
-            run([*args, "-fprofile-instr-generate", src, "-o", name], root, name)
-            run(
-                [root / name],
-                root,
-                name,
-                input=training,
-                env=dict(os.environ, LLVM_PROFILE_FILE=str(raw)),
-            )
-            run(
-                ["llvm-profdata", "merge", raw, "-o", profile / "train.profdata"],
-                root,
-                name,
-            )
-            use = "-fprofile-instr-use=" + str(profile / "train.profdata")
-        else:
-            run(
-                [*args, "-fprofile-generate=" + str(profile), src, "-o", name],
-                root,
-                name,
-            )
-            run([root / name], root, name, input=training)
-            args.append("-Werror=missing-profile")
-            use = "-fprofile-use=" + str(profile)
-        run([*args, use, src, "-o", name], root, name)
+        profile_build(root, vendor, name, args, src, training)
+    versions["openblas"] = build_blas(root, g, passes, FLAGS)
+    return candidates, list(PEERS) + controls, versions
+
+
+def profile_build(root, vendor, name, args, src, training):
+    """Train this exact source and output path in a fresh profile directory."""
+    args = list(args)
+    if vendor == "clang":
+        args.append("-fuse-ld=lld")
+    profile = root / ("pgo-" + name)
+    profile.mkdir()
+    if vendor == "clang":
+        raw = profile / "train.profraw"
+        run([*args, "-fprofile-instr-generate", src, "-o", name], root, name)
+        run(
+            [root / name],
+            root,
+            name,
+            input=training,
+            env=dict(os.environ, LLVM_PROFILE_FILE=str(raw)),
+        )
+        run(
+            ["llvm-profdata", "merge", raw, "-o", profile / "train.profdata"],
+            root,
+            name,
+        )
+        use = "-fprofile-instr-use=" + str(profile / "train.profdata")
+    else:
+        run(
+            [*args, "-fprofile-generate=" + str(profile), src, "-o", name],
+            root,
+            name,
+        )
+        run([root / name], root, name, input=training)
+        args.append("-Werror=missing-profile")
+        use = "-fprofile-use=" + str(profile)
+    run([*args, use, src, "-o", name], root, name)
+
+
+def build_blas(root, g, passes, flags):
     blas_src = root / "openblas-c11.c"
     blas_src.write_text(expert(g, passes, blas=True))
     pkg = lambda opt: subprocess.check_output(
         ["pkg-config", opt, "openblas"], text=True
     ).strip()
-    versions["openblas"] = pkg("--modversion")
+    version = pkg("--modversion")
     run(
         [
             "gcc",
             "-D_GNU_SOURCE",
-            *FLAGS,
+            *flags,
             "-std=c11",
             *shlex.split(pkg("--cflags")),
             blas_src,
@@ -202,4 +213,4 @@ def build(root, g, passes, compiler, optdigits):
         root,
         "openblas-c11",
     )
-    return candidates, list(PEERS) + controls, versions
+    return version

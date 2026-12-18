@@ -1,5 +1,7 @@
 # Shorthand energy experiments after PR103
 
+[Native validation against optimized C++](NATIVE_VALIDATION.md) describes the frozen software matrix, external meter workflow, held-out model checks and replay commands.
+
 Question: **How much operational energy, if any, does Shorthand save for an
 equivalent completed AI task on the same machine?** Zero savings and regressions
 are valid results. This suite implements a bounded starting experiment for the

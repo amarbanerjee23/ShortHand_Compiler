@@ -1,8 +1,53 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `ebb17ffca1889b24e323dedcbd8a34d8c5612032`
+Comparison base: `0ffe51119020d738b00968dc9fc9dc87c667618c`
 
 ## Current PR evidence
+
+### Native energy validation against optimized C++
+
+The native O3 confirmation campaign freezes the selected parsers, independent PGO inputs, binary hashes and complete workloads before profiling. It covers Optdigits and the 64→32→16→10 MLP at 1, 5, 20 and 50 passes on both cache geometries. Its four primary class-inner C++17 arms use GCC and Clang at strict O3, with and without LTO plus PGO. C11, library and contraction-enabled controls remain separately identified. CI retains raw profiles, oracle outputs, ordered timings, manifests, disassembly, exact ratios, solver witnesses and replay results under `confirmation/`. Ratios above one and losses are valid results.
+
+Local GCC 14.2 testing verified the ordered predictions and checksums of both strict and LTO/PGO builds on both one-pass workloads. The new checks reject missing activity, cancelling A/A outliers and unavailable conformal ranks. Both preliminary GitHub jobs for revision `f2c8f2f` completed native collection and solver replay. See the [push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049158753/job/154290816926) and [PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049199332/job/154290953070) runs. The final head must generate its own evidence. The [validation guide](../experiments/energy/NATIVE_VALIDATION.md) separates preloaded diagnostics, resident ONNX, the physical campaign and independent model validation. Meter tests use synthetic inputs and historical failure replay.
+
+#### Initial evidence on the second commit
+
+For each workload and load the table reports the **largest upper Shorthand/C++ modelled cost ratio** across the four primary controls, two cache configurations, both E3 boxes and their PACE hull. All six timed launches per arm and the candidate repeat enter the extrema. The two runner archives were independently checksum-verified and replayed. Each has 64 primary comparison cells and 112 additional controls. Ratios are rounded for display only.
+
+| Workload | Passes | Intel Xeon Platinum 8573C | AMD EPYC 7763 |
+|---|---:|---:|---:|
+| Optdigits | 1 | 1.230323 | 1.258421 |
+| Optdigits | 5 | 1.068096 | 1.066757 |
+| Optdigits | 20 | 1.084560 | 1.017627 |
+| Optdigits | 50 | 1.028752 | 1.033624 |
+| ReLU MLP | 1 | 1.007833 | 1.038043 |
+| ReLU MLP | 5 | 0.965716 | 0.957527 |
+| ReLU MLP | 20 | 0.991835 | 1.020829 |
+| ReLU MLP | 50 | 1.005901 | 0.983734 |
+
+Only the five-pass MLP cleared every primary model comparison in both preliminary runs. Each Optdigits load admitted a counterexample. One-pass Optdigits was limited by GCC O3 on Intel and GCC LTO plus PGO on AMD. This prevents an all-peer dominance finding. An upper ratio above one alone does not establish that the candidate actually consumed more electricity.
+
+| GitHub artifact at `f2c8f2ff65078c3d046055b48288da2a08ad5452` | ZIP SHA-256 |
+|---|---|
+| [Intel push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049158753/artifacts/17113958237) | `faf1aa848db2fe2d6e9c68f9df8b99251d1c4e5617e8fc00ee42d25710d56de9` |
+| [AMD PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049199332/artifacts/17115958093) | `d6af82fd11a1b20081cb57b730f0ebaf8c4babd95c4e785a55b9edff95525924` |
+
+## Energy and power result
+
+No new hardware measurement is asserted. Conditional E3 costs include the observed timing range. The model coefficients and discrepancy assumptions remain unvalidated for physical use. Older experiments below use different controls or binaries.
+
+## Reproduction
+
+With the compiler and solver built as in `.github/workflows/runtime-profile.yml`, run the following from the repository root.
+
+```bash
+study=experiments/energy/physics_bench/confirmation.py
+args=(/tmp/new-confirmation --solver /tmp/veda-solver --revision "$(git rev-parse HEAD)")
+python3 "$study" collect "${args[@]}" --compiler "$PWD/build-profile/short_hand"
+python3 "$study" replay "${args[@]}"
+```
+
+## Previous PR evidence
 
 ### PACE Energy Framework & EDMC SIMD/Transpose Codegen Optimizations
 

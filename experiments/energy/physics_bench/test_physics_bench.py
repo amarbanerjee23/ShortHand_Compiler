@@ -37,6 +37,7 @@ from wall_meter.workload import oracle
 class PhysicsModelsTests(unittest.TestCase):
     def test_energy_pj_bounds_includes_static_and_dynamic(self) -> None:
         obs = {
+            **dict.fromkeys(FEATURES, 0),
             "duration_ns": 1_000_000,  # 1 ms -> 4..12 mJ = 4e9..1.2e10 pJ static
             "Ir": 1_000_000,
             "DLmr": 1_000,
@@ -52,8 +53,8 @@ class PhysicsModelsTests(unittest.TestCase):
         if not solver or not Path(solver).is_file():
             self.skipTest("VEDA_SOLVER not configured")
 
-        cand = [{"duration_ns": 2_000_000, "Ir": 10_000_000, "Dr": 3_000_000, "DLmr": 500}]
-        base = [{"duration_ns": 5_000_000, "Ir": 25_000_000, "Dr": 8_000_000, "DLmr": 4_000}]
+        cand = [{**dict.fromkeys(FEATURES, 0), "duration_ns": 2_000_000, "Ir": 10_000_000, "Dr": 3_000_000, "DLmr": 500}]
+        base = [{**dict.fromkeys(FEATURES, 0), "duration_ns": 5_000_000, "Ir": 25_000_000, "Dr": 8_000_000, "DLmr": 4_000}]
         res = exact_dominance_interval(solver, "desktop-7nm-e3", cand, base)
         self.assertEqual(res["evidence_class"], "E3")
         self.assertFalse(res["physical_energy_measured"])
@@ -62,7 +63,7 @@ class PhysicsModelsTests(unittest.TestCase):
         self.assertLess(Fraction(res["max_ratio_exact"]), 1)
 
         # If candidate has higher duration_ns, static power defeats dominance
-        slower_cand = [{"duration_ns": 20_000_000, "Ir": 10_000_000, "Dr": 3_000_000, "DLmr": 500}]
+        slower_cand = [{**dict.fromkeys(FEATURES, 0), "duration_ns": 20_000_000, "Ir": 10_000_000, "Dr": 3_000_000, "DLmr": 500}]
         res2 = exact_dominance_interval(solver, "server-22nm-e3", slower_cand, base)
         self.assertFalse(res2["strict_e3_dominance"])
         self.assertGreaterEqual(Fraction(res2["max_ratio_exact"]), 1)
@@ -74,7 +75,7 @@ class PhysicsModelsTests(unittest.TestCase):
             dur = rng.uniform(1e6, 1e7)
             ir = rng.uniform(1e6, 5e7)
             dlmr = rng.uniform(100.0, 2e4)
-            obs = {"duration_ns": dur, "Ir": ir, "DLmr": dlmr}
+            obs = {"duration_ns": round(dur), "Ir": round(ir), "DLmr": round(dlmr)}
             # True synthetic energy (pJ) with bounded noise
             true_pj = 8000.0 * dur + 20.0 * ir + 3000.0 * dlmr + rng.uniform(-5e7, 5e7)
             return obs, max(0.0, true_pj)
@@ -161,8 +162,8 @@ class McaAndMatchedBenchmarkTests(unittest.TestCase):
         # Synthetic startup advantage (1 pass) that reverses at p=20, 50 due to higher per-pass slope.
         ratios_by_pass = {}
         for p in (1, 5, 20, 50):
-            cand = [{"duration_ns": int((7.8 + 1.50 * p) * 1e6), "Ir": 18_000_000 + 8_000_000 * p, "DLmr": 20_000 + 200 * p}]
-            base = [{"duration_ns": int((9.5 + 1.15 * p) * 1e6), "Ir": 35_000_000 + 6_500_000 * p, "DLmr": 20_000 + 180 * p}]
+            cand = [{**dict.fromkeys(FEATURES, 0), "duration_ns": int((7.8 + 1.50 * p) * 1e6), "Ir": 18_000_000 + 8_000_000 * p, "DLmr": 20_000 + 200 * p}]
+            base = [{**dict.fromkeys(FEATURES, 0), "duration_ns": int((9.5 + 1.15 * p) * 1e6), "Ir": 35_000_000 + 6_500_000 * p, "DLmr": 20_000 + 180 * p}]
             ratios_by_pass[p] = {
                 fam: exact_dominance_interval(solver, fam, cand, base)
                 for fam in ("desktop-7nm-e3", "server-22nm-e3")

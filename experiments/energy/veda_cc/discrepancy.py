@@ -150,7 +150,11 @@ def physical_archive_status(summary):
     )
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:2] == ["v2"]:
+    from reference_v2 import main
+    del sys.argv[1]
+    main()
+elif __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("model", type=Path)
     p.add_argument("records", type=Path)

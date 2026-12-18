@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Sequence
 
+from physics_bench.models import conformal_index, validate_observation
 from pace.polytope import FEATURES, THERMODYNAMIC_CHAINS
 
 
@@ -230,7 +231,7 @@ def _energy_point_estimate(
     v2 = float(voltage_ratio) ** 2
     total = 0.0
     for feat in features:
-        val = float(obs.get(feat, 0.0))
+        val = float(obs[feat])
         if feat == "duration_ns":
             total += weights[feat] * val
         else:
@@ -256,14 +257,18 @@ def fit_conformal_pace(
     if not (0.0 < alpha < 1.0):
         raise ValueError("alpha must lie in (0, 1)")
 
+    if measured_hardware_backing is not False:
+        raise ValueError("a flag cannot authenticate a measurement, use the trace importer")
+    q_idx = conformal_index(len(calib_rows), alpha)
     X_tr: list[list[float]] = []
     y_tr: list[float] = []
     for obs, target, v_ratio in train_rows:
-        if not math.isfinite(target) or target < 0.0 or v_ratio <= 0.0:
+        validate_observation(obs, features)
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in (target, v_ratio)):
             raise ValueError("invalid training observation target or voltage_ratio")
         v2 = float(v_ratio) ** 2
         row = [
-            float(obs.get(feat, 0.0)) if feat == "duration_ns" else v2 * float(obs.get(feat, 0.0))
+            float(obs[feat]) if feat == "duration_ns" else v2 * float(obs[feat])
             for feat in features
         ]
         X_tr.append(row)
@@ -274,24 +279,22 @@ def fit_conformal_pace(
 
     rel_residuals: list[float] = []
     for obs, target, v_ratio in calib_rows:
-        if not math.isfinite(target) or target < 0.0 or v_ratio <= 0.0:
+        validate_observation(obs, features)
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in (target, v_ratio)):
             raise ValueError("invalid calibration observation target or voltage_ratio")
         pred = _energy_point_estimate(weights, features, obs, voltage_ratio=v_ratio)
-        if pred <= 1e-12:
-            rel_residuals.append(0.0 if abs(target - pred) <= 1e-12 else 1.0)
-        else:
-            rel_residuals.append(abs(float(target) - pred) / pred)
+        if not math.isfinite(pred) or pred <= 0:
+            raise ValueError("undefined relative error")
+        rel_residuals.append(abs(float(target) - pred) / pred)
 
     rel_residuals.sort()
     n_cal = len(rel_residuals)
-    q_idx = min(n_cal - 1, max(0, math.ceil((n_cal + 1) * (1.0 - alpha)) - 1))
     q_hat = rel_residuals[q_idx]
 
-    evidence_class = "E2" if measured_hardware_backing else "E3"
     return {
         "schema": "shorthand.pace.conformal_model.v1",
-        "evidence_class": evidence_class,
-        "physical_energy_measured": bool(measured_hardware_backing),
+        "evidence_class": "E3",
+        "physical_energy_measured": False,
         "claim_authorized": False,
         "alpha": alpha,
         "features": list(features),
@@ -311,7 +314,8 @@ def predict_conformal_pace(
     voltage_ratio: float = 1.0,
 ) -> tuple[float, float, float]:
     """Return `(point_estimate_pj, lower_bound_pj, upper_bound_pj)` using V(f)^2 scaling + q_hat."""
-    if voltage_ratio <= 0.0:
+    validate_observation(obs, model["features"])
+    if type(voltage_ratio) not in (float, int) or not math.isfinite(voltage_ratio) or voltage_ratio <= 0.0:
         raise ValueError("voltage_ratio must be positive")
     features = tuple(model["features"])
     est = _energy_point_estimate(model["weights"], features, obs, voltage_ratio=voltage_ratio)

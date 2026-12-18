@@ -10,7 +10,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from physics_bench.models import FEATURES, PHYSICAL_BOX_FAMILIES  # noqa: E402
+from physics_bench.models import FEATURES, PHYSICAL_BOX_FAMILIES, envelope  # noqa: E402
 
 # Disjoint thermodynamic monotonicity chains (hit energy <= miss energy <= lower-tier miss).
 THERMODYNAMIC_CHAINS: tuple[tuple[str, ...], ...] = (
@@ -228,10 +228,8 @@ def exact_polytope_dominance(
     if not families:
         raise ValueError("at least one thermodynamic family must be specified")
 
-    cand_lo = [min(int(o.get(f, 0)) for o in candidate_obs) for f in FEATURES]
-    cand_hi = [max(int(o.get(f, 0)) for o in candidate_obs) for f in FEATURES]
-    base_lo = [min(int(o.get(f, 0)) for o in baseline_obs) for f in FEATURES]
-    base_hi = [max(int(o.get(f, 0)) for o in baseline_obs) for f in FEATURES]
+    cand_lo, cand_hi = envelope(candidate_obs)
+    base_lo, base_hi = envelope(baseline_obs)
 
     per_family: dict[str, dict[str, Any]] = {}
     best_min: Fraction | None = None

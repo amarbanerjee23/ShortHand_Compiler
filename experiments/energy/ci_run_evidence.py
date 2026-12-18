@@ -10,6 +10,7 @@ import subprocess
 import event_diagnostics
 
 REQUIRED = {
+    'native_confirmation': 'native-replay.json',
     'compiled_session_reuse_and_invalidation': 'cache-tests.txt',
     'compiled_cache_boundary_and_lifecycle_stress': 'cache-tests.txt',
     'compiled_descriptor_identity_and_policy': 'cache-tests.txt',
@@ -42,6 +43,7 @@ REQUIRED = {
     'persistent_training_evidence_replay': 'training-tests.txt',
 }
 SCHEMAS = {
+    'native_confirmation': 'shorthand.native.replay.v1',
     'compiled_fp32_observations': 'shorthand.generated_infer.report.v2',
     'compiled_phase_attribution': 'shorthand.generated_infer.phases.v1',
     'diagnostic_event_counters': 'shorthand.generated_infer.event_report.v1',
@@ -96,6 +98,37 @@ def initialize(out):
     return metadata
 
 
+def native_receipt(out, revision):
+    from physics_bench.confirmation import check, digest, read, verify_index
+    from physics_bench.preloaded import verify
+    profile = out / 'confirmation'
+    report = verify_index(profile, revision)
+    checksum = digest(profile / 'index.json')
+    check((out / "confirmation.sha256").read_text().split()[0] == checksum, "unbound native index")
+    diagnostic = verify(out / 'preloaded', revision)
+    cell = profile / 'optdigits-50/build/fixture'
+    check(diagnostic["input_sha256"] == digest(cell / 'input.txt')
+          and diagnostic["output_sha256"] == digest(cell / 'oracle.stdout'), "preloaded fixture changed")
+    legacy = out / 'physics-comparative-sweep.json'
+    sweep = read(legacy)
+    check(sweep["schema"] == "shorthand.physics_bench.comparative_sweep.v1"
+          and sweep["claim_authorized"] is False and sweep["physical_energy_measured"] is False
+          and sweep["passes"] == [1, 5, 20, 50], "missing legacy sweep")
+    peers = {"c11_clang", "cpp17_clang", "c11_transposed_fma_clang"}
+    for load in map(str, sweep["passes"]):
+        check(set(sweep["pace_polytope_dominance_by_pass"][load]) == peers and
+              set(sweep["observations_by_pass"][load]) == peers | {"shorthand"},
+              "incomplete legacy sweep")
+    core = sum(row["primary"] for cell in report["cells"].values()
+               for row in cell["comparisons"].values())
+    check(core == 64, "incomplete C++ matrix")
+    return dict(schema=SCHEMAS['native_confirmation'], success=True, revision=revision,
+                index_sha256=checksum, primary_cells=core, evidence_class="E3",
+                preloaded_sha256=digest(out / "preloaded/report.json"),
+                sweep_sha256=digest(legacy), physical_energy_measured=False,
+                physical_status="unavailable", claim_authorized=False)
+
+
 def finalize(out, job_status):
     path = out / 'run-evidence.json'
     metadata = json.loads(path.read_text()) if path.exists() else initialize(out)
@@ -114,6 +147,8 @@ def finalize(out, job_status):
                     present = present and value.get('success') is True
                 if value.get('available') is False and 'energy' not in claim:
                     present = False
+                if claim == 'native_confirmation':
+                    present = present and value == native_receipt(out, metadata['revision'])
                 if claim == 'immutable_latency_and_model_io':
                     present = present and value.get('model_io_trace_verified') is True
                 if claim == 'diagnostic_event_counters':
@@ -127,7 +162,7 @@ def finalize(out, job_status):
                         present = (present and value.get('evidence_class') is None
                                    and value.get('component_energy_measured') is False
                                    and bool(value.get('reason')))
-            except (ValueError, OSError):
+            except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError):
                 present = False
         if present and artifact.suffix in ('.txt', '.md'):
             present = PASS_MARKERS[claim] in artifact.read_text()
@@ -165,10 +200,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=pathlib.Path, required=True)
     parser.add_argument('--initialize', action='store_true')
+    parser.add_argument('--seal-native', action='store_true')
     parser.add_argument('--job-status', choices=['success', 'failure', 'cancelled'], default='success')
     args = parser.parse_args()
     if args.initialize:
         initialize(args.output)
+        return 0
+    if args.seal_native:
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+        write(args.output / REQUIRED['native_confirmation'], native_receipt(args.output, revision))
         return 0
     result = finalize(args.output, args.job_status)
     return 0 if result['status'] == 'complete' else 1
