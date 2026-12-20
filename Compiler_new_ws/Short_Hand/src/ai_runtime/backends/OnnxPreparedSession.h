@@ -2,6 +2,7 @@
 #include "../../runtime/RuntimePhaseProfile.h"
 // Private implementation, included only by OnnxRuntimeBackend.cpp.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <filesystem>
@@ -102,7 +103,7 @@ private:
             if (!output_tensor.IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
             auto info=output_tensor.GetTensorTypeAndShapeInfo();
             if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-                info.GetShape()!=out_.shape || info.GetElementCount()!=out_.element_count)
+                !matchesOutputShape(info) || info.GetElementCount()!=out_.element_count)
                 throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
             r.status=InferenceStatus::Success; r.reason="executed"; r.output_elements=output_elements;
             if constexpr (Profiled) telemetry=Clock::now();
@@ -159,7 +160,7 @@ private:
             if constexpr (Profiled) copy=Clock::now();
             if (values.size()!=1 || !values.front().IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
             auto info=values.front().GetTensorTypeAndShapeInfo();
-            if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || info.GetShape()!=out_.shape || info.GetElementCount()!=out_.element_count)
+            if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || !matchesOutputShape(info) || info.GetElementCount()!=out_.element_count)
                 throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
             const auto *data=values.front().GetTensorData<float>(); r.output_f32.assign(data,data+out_.element_count);
             r.status=InferenceStatus::Success; r.reason="executed";
@@ -190,6 +191,17 @@ private:
         return r;
     }
 private:
+    // Avoid a temporary vector for each inference on common tensor ranks.
+    // Storage is local to the call, including for concurrent session users.
+    bool matchesOutputShape(const Ort::TensorTypeAndShapeInfo &info) const {
+        std::array<int64_t, 8> dimensions;
+        const auto rank = out_.shape.size();
+        if (rank > dimensions.size()) return info.GetShape() == out_.shape;
+        if (info.GetDimensionsCount() != rank) return false;
+        Ort::ThrowOnError(Ort::GetApi().GetDimensions(info, dimensions.data(), rank));
+        return std::equal(out_.shape.begin(), out_.shape.end(), dimensions.begin());
+    }
+
     TensorSpec spec(const Ort::ConstTensorTypeAndShapeInfo &info,const std::string &name,const TensorSpec &declared) const {
         if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) throw std::runtime_error("prepared_tensor_precision_not_float32");
         TensorSpec s; s.name=name; s.element_type=ElementType::Float32; s.shape=info.GetShape(); std::size_t count=1;

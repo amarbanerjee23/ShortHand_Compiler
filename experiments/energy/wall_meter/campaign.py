@@ -13,14 +13,15 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from physics_bench.confirmation import (
-    PRIMARY, THREADS, check, digest, inventory, read, spec, verify_build, verify_index, write,
+    PRIMARY, THREADS, LOADS, check, digest, inventory, read, spec, verify_build, verify_index, write,
 )
 from wall_meter.analyze import CLOCK_MARGIN_US, DOMAINS, PACKAGE, Trace, WALL
 from wall_meter.workload import invoke
 
 ARMS = ("shorthand", *PRIMARY)
-VERSION = "shorthand.meter.native.v2"
+VERSION = "shorthand.meter.native.v2.1"
 ROWS = 1797
+WORKLOAD_ROWS = {"optdigits": ROWS, "mlp": 256, "trained": ROWS}
 AA = "identical"
 RESAMPLES = 20000
 
@@ -40,7 +41,9 @@ def number(x):
 
 
 def validate_design(m):
-    check(m["schema"] == VERSION and m["passes"] == 1 and m["rows"] == ROWS
+    check(m["schema"] == VERSION and integer(m["passes"]) and m["passes"] in LOADS
+          and integer(m["rows"]) and m["rows"] == WORKLOAD_ROWS.get(m["workload"])
+          and (m["workload"] != "trained" or m["passes"] == 1)
           and set(m["binaries"]) == set(ARMS), "bad capsule")
     check(integer(m["launches"]) and integer(m["cpu"], 0)
           and m["window_s"] in (30, 60), "bad launch contract")
@@ -52,20 +55,25 @@ def validate_design(m):
           and integer(m["valid_to_us"]), "bad calibration dates")
 
 
-def freeze(bundle, hardware, certificate, output, revision):
-    """Only the reviewed one-pass binaries are included in a measurement capsule."""
+def freeze(bundle, hardware, certificate, output, revision, workload="optdigits", passes=1):
+    """Freeze a single reviewed comparison. Each workload and load needs its own pilot."""
     verified = verify_index(bundle, revision)
     metadata = read(bundle / "manifest.json")
     check(metadata["spec"] == spec(), "different protocol")
-    cell = metadata["cells"]["optdigits-1"]
-    build = bundle / "optdigits-1/build"
-    verify_build(build, "optdigits", 1, cell)
+    check(workload in WORKLOAD_ROWS and integer(passes) and passes in LOADS, "invalid comparison")
+    key = f"{workload}-{passes}"
+    check(key in metadata["cells"], "unregistered scenario")
+    cell = metadata["cells"][key]
+    build = bundle / key / "build"
+    verify_build(build, workload, passes, cell)
+    check(cell["verified_predictions"] == WORKLOAD_ROWS[workload] * passes, "wrong work")
     check(certificate.stat().st_size > 0, "empty calibration certificate")
     output.mkdir()
     m = read(hardware)
     check(set(m) == {"host", "cpu", "cpu_model", "instrument", "ppm", "launches",
                      "window_s", "valid_from_us", "valid_to_us"}, "wrong hardware fields")
-    m.update(schema=VERSION, revision=revision, passes=1, rows=ROWS, binaries={},
+    m.update(schema=VERSION, revision=revision, workload=workload, passes=passes,
+             rows=WORKLOAD_ROWS[workload], binaries={},
              source_manifest=verified["manifest_sha256"], calibration=digest(certificate))
     shutil.copyfile(certificate, output / "calibration")
     for arm in ARMS:
@@ -101,8 +109,9 @@ def schedule(index):
     blocks = [(peer, "ABBA" if (i + index) % 2 else "BAAB") for i, peer in enumerate(peers)]
     if index % 2 == 0:
         blocks.reverse()
-    blocks.insert(rng.randrange(3), (AA, "AAAA"))
-    blocks.insert(rng.randrange(3, 6), (AA, "AAAA"))
+    half = len(peers)//2 + 1
+    blocks.insert(rng.randrange(half), (AA, "AAAA"))
+    blocks.insert(rng.randrange(half, 2*half), (AA, "AAAA"))
     return blocks
 
 
@@ -113,11 +122,11 @@ def order(index):
 def identity(m, arm):
     n = m["launches"]
     return dict(arm=arm, executable=m["binaries"][arm], input_sha256=m["input.txt"],
-                output_sha256=m["oracle.stdout"], completed=ROWS*n, launches=n, cpu=m["cpu"])
+                output_sha256=m["oracle.stdout"], completed=m["rows"]*m["passes"]*n, launches=n, cpu=m["cpu"])
 
 
 def execute(root, m, expected, index, destination):
-    """Use a fixed number of complete, one-pass processes. No synthetic energy source."""
+    """Use a fixed number of complete, verified processes. No synthetic energy source."""
     check(integer(index, 0), "invalid session index")
     model = next(line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                  if line.startswith("model name"))
@@ -226,14 +235,20 @@ def lock_pilot(m, capsule_pin, pilot, expected_raw, sessions, precision):
                 peers=list(PRIMARY), familywise_alpha=0.05)
 
 
-def interval(pairs, ppm, comparisons, count):
+def interval(pairs, ppm, comparisons, count, *, orders):
     """Paired percentile bootstrap of ratio of totals, resampling complete sessions."""
     check(len(pairs) >= 20 and len(pairs) % 2 == 0, "insufficient sessions")
+    check(len(orders) == len(pairs) and set(orders) == {"ABBA", "BAAB"}
+          and orders.count("ABBA") == len(pairs)//2, "unbalanced session orders")
+    check(all(len(row) == 4 and all(integer(x) for x in row)
+              and row[0] <= row[1] and row[2] <= row[3] for row in pairs), "bad paired bounds")
+    # Peer positions are shuffled. Parity of the session index does not encode order.
+    strata = [[row for row, observed in zip(pairs, orders) if observed == label]
+              for label in ("ABBA", "BAAB")]
     rng = random.Random(731941)
-    # Preserve the two order strata. Each session has the same verified work.
     upper = []
     for _ in range(RESAMPLES):
-        rows = rng.choices(pairs[::2], k=len(pairs)//2) + rng.choices(pairs[1::2], k=len(pairs)//2)
+        rows = [row for group in strata for row in rng.choices(group, k=len(group))]
         upper.append(sum(p[1] for p in rows) / sum(p[2] for p in rows))
     q = sorted(upper)[math.ceil((RESAMPLES+1)*(1-0.05/comparisons))-1]
     delta = ppm / 1_000_000
@@ -265,13 +280,17 @@ def replay(m, capsule_pin, lock, raw, expected_raw):
     channels = {}
     for sensor, ppm in m["ppm"].items():
         peers = {peer: interval([s["channels"][sensor]["pairs"][peer] for s in sessions],
-                                ppm, len(PRIMARY)*len(m["ppm"]), ROWS*m["launches"])
+                                ppm, len(PRIMARY)*len(m["ppm"]),
+                                m["rows"]*m["passes"]*m["launches"],
+                                orders=[dict(schedule(i))[peer] for i in range(1, len(sessions)+1)])
                  for peer in PRIMARY}
         worst = max(p["upper95"] for p in peers.values())
         channels[sensor] = dict(peers=peers, largest_upper95=worst,
                                 decision=("at_least_10_percent" if worst <= 0.90 else
                                           "lower" if worst < 1 else "inconclusive"))
     return dict(schema=VERSION, capsule=capsule_pin, trace_sha256=expected_raw,
+                workload=m["workload"], passes=m["passes"],
+                verified_predictions_per_launch=m["rows"]*m["passes"],
                 status="requires_independent_review", sessions=sessions, channels=channels,
                 method="stratified paired session bootstrap, one-sided Bonferroni, approximate",
                 claim_authorized=False, publication_authorized=False)
@@ -287,6 +306,8 @@ def main():
     f.add_argument("certificate", type=Path)
     f.add_argument("capsule", type=Path)
     f.add_argument("--revision", required=True)
+    f.add_argument("--workload", choices=WORKLOAD_ROWS, default="optdigits")
+    f.add_argument("--passes", choices=LOADS, type=int, default=1)
     for cmd in ("pilot", "lock", "run", "replay"):
         sub = commands.add_parser(cmd)
         sub.add_argument("capsule", type=Path)
@@ -308,7 +329,7 @@ def main():
         print(pin(a.directory) if a.directory.is_dir() else digest(a.directory))
         return
     if a.command == "freeze":
-        print(freeze(a.bundle, a.hardware, a.certificate, a.capsule, a.revision))
+        print(freeze(a.bundle, a.hardware, a.certificate, a.capsule, a.revision, a.workload, a.passes))
         return
     root = a.capsule.resolve()
     m = open_capsule(root, a.pin)

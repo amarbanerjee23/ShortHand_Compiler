@@ -17,7 +17,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from physics_bench import study
+from physics_bench import study, trained
 from physics_bench.models import PHYSICAL_BOX_FAMILIES, exact_dominance_interval
 from pace.polytope import DEFAULT_THERMODYNAMIC_HULL, exact_polytope_dominance
 from veda.collect import GEOMETRIES, summary
@@ -28,17 +28,19 @@ from wall_meter.workload import oracle
 sys.path.insert(0, str(HERE.parent / "veda_cc"))
 from build import build_blas, digest, profile_build, run
 from native import expert
+from plans import source
 
 LOADS = (1, 5, 20, 50)
 WORKLOADS = ("optdigits", "mlp")
-PRIMARY = ("gcc-cpp17", "clang-cpp17", "gcc-cpp17-pgo", "clang-cpp17-pgo")
+ORIGINAL = ("gcc-cpp17", "clang-cpp17", "gcc-cpp17-pgo", "clang-cpp17-pgo")
+PRIMARY = ORIGINAL + ("gcc-cpp17-tiled-pgo", "clang-cpp17-tiled-pgo")
 EXTRA = ("gcc-c11-pgo", "clang-c11-pgo", "openblas-c11")
 STRICT = ["-O3", "-march=x86-64", "-mtune=generic", "-fno-fast-math", "-ffp-contract=off"]
 THREADS = dict(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
                OPENBLAS_CORETYPE="Core2")
 REPEATS = 6
 SEED = 261217
-SCHEMA = "shorthand.native.confirmation.v1"
+SCHEMA = "shorthand.native.confirmation.v2"
 
 
 def check(ok, message):
@@ -58,7 +60,8 @@ def read(path):
 
 
 def spec():
-    return dict(workloads=list(WORKLOADS), passes=list(LOADS), geometries=GEOMETRIES,
+    return dict(scenarios=[key for _,_,key in cell_ids()], geometries=GEOMETRIES,
+                trained_floor=trained.QUALITY_FLOOR, original=list(ORIGINAL),
                 primary=list(PRIMARY), additional=list(EXTRA), flags=STRICT, threads=THREADS,
                 repeats=REPEATS, seed=SEED, candidate="compile-native O3", precision="FP64",
                 boundary="fresh process with input, output and verification",
@@ -70,6 +73,8 @@ def spec():
 
 
 def controls(workload):
+    if workload == "trained":
+        return []
     names = ["c11_clang", "c11_transposed_fma_clang"]
     if workload == "optdigits":
         names.extend(["c11_gcc", "cpp17_clang", "cpp17_gcc", "cpp17_transposed_fma_clang"])
@@ -80,10 +85,21 @@ def cell_ids():
     for workload in WORKLOADS:
         for passes in LOADS:
             yield workload, passes, f"{workload}-{passes}"
+    yield "trained", 1, "trained-1"
 
 
 def fixture(root, workload, passes):
     """Convert the exact benchmark model to the feature-major VEDA-CC layout."""
+    if workload == "trained":
+        check(passes == 1, "unregistered load")
+        root.mkdir()
+        graph, data, out, quality = trained.fixture()
+        write(root / "model.json", graph)
+        write(root / "graph.json", graph)
+        write(root / "quality.json", quality)
+        (root / "input.txt").write_bytes(data)
+        (root / "oracle.stdout").write_bytes(out)
+        return graph, graph, data, out
     if workload == "optdigits":
         prepare(root, passes)
         m = read(root / "model.json")
@@ -146,13 +162,22 @@ def tuned_pair(root, g, passes, vendor, training, tuning):
     src = parsers[choice].with_suffix(".cpp")
     parsers[choice].rename(root / name)
     profile_build(root, vendor, name + "-pgo", args + ["-flto"], src, training)
+    tiled = root / (name + "-tiled.cpp")
+    tiled.write_text(expert(g, passes, from_chars=choice == "from_chars", tiled=True))
+    profile_build(root, vendor, name + "-tiled-pgo", args + ["-flto"], tiled, training)
     return dict(parser=choice, tuning_ns=times, source=src.name)
 
 
 def build_cell(root, workload, passes, compiler):
     root.mkdir()
     model, g, data, expected = fixture(root / "fixture", workload, passes)
-    if workload == "optdigits":
+    if workload == "trained":
+        src = root / "trained.short"
+        src.write_text(source(g, "tiled", passes))
+        run([compiler, src, "compile-native"], root, "shorthand",
+            env=dict(os.environ, SHORTHAND_OPT_LEVEL="3"))
+        arms = {"shorthand":root / "trained"}
+    elif workload == "optdigits":
         arms = study.compile_matched_arms(root / "original", model, passes, compiler)
     else:
         arms = study.compile_mlp_arms(root / "original", model, compiler)
@@ -236,6 +261,9 @@ def verify_build(root, workload, passes, frozen):
         if arm.endswith("-pgo"):
             check(any(k.startswith(f"pgo-{arm}/") and k.endswith((".gcda", ".profdata"))
                       for k in frozen["builds"]), "missing PGO training")
+    if workload == "trained":
+        check((root / "trained.short").read_text() == source(graph, "tiled", passes),
+              "changed trained program")
     for vendor in ("gcc", "clang"):
         choice = frozen["choices"][vendor]
         times = choice["tuning_ns"]
@@ -246,6 +274,9 @@ def verify_build(root, workload, passes, frozen):
         check(choice["parser"] == parser and choice["source"] == f"{vendor}-cpp17-{parser}.cpp"
               and (root / choice["source"]).read_text() == expert(
                   graph, passes, from_chars=parser == "from_chars"), "parser choice mismatch")
+        tiled = root / (vendor + "-cpp17-tiled.cpp")
+        check(tiled.read_text() == expert(graph, passes, from_chars=parser=="from_chars", tiled=True),
+              "changed tiled C++ program")
     return expected
 
 
@@ -327,7 +358,7 @@ def audit_matrix(report, revision):
 def render(report):
     from fractions import Fraction
     lines = ["# Native confirmation", "", "Conditional E3 model costs. Physical energy unavailable.",
-             "", "Each row uses the largest upper ratio over four optimized C++ peers, both"
+             "", "Each row uses the largest upper ratio over six optimized C++ peers, both"
              " cache geometries and both model families. Timings use the full observed range.",
              "", "| Workload | Largest upper ratio | Limiting control | All below one |",
              "|---|---:|---|---|"]

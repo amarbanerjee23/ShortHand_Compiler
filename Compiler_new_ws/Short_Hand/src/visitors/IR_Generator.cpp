@@ -945,6 +945,9 @@ FunctionCallee IR_Generator::inputByteReader() {
         *module, i32Ty(), false, GlobalValue::InternalLinkage,
         ConstantInt::get(i32Ty(), 0, true), "__sh_stdin_len");
 
+    stdin_buffer = buf_gv;
+    stdin_position = pos_gv;
+    stdin_length = len_gv;
     FunctionType *read_type = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
     FunctionCallee posix_read = module->getOrInsertFunction("read", read_type);
 
@@ -1153,6 +1156,43 @@ Function *IR_Generator::ensureFastReadF64() {
     AllocaInst *fallback_slot = b.CreateAlloca(i1Ty(), nullptr, "fallback_slot");
     AllocaInst *len_slot = b.CreateAlloca(i32Ty(), nullptr, "len_slot");
     AllocaInst *buf_slot = b.CreateAlloca(buf_arr_ty, nullptr, "buf_slot");
+
+    // Parse short unsigned integer tokens directly out of our input buffer.
+    // Commit the cursor only when the complete token AND delimiter are in
+    // this buffer. Refills, EOF, signs, exponents and fractional inputs keep
+    // the general parser and its exact fallback behavior.
+#if !defined(_WIN32)
+    if (!specialize_veda_input && stdin_buffer) {
+        BasicBlock *probe = BasicBlock::Create(ShortGlobalContext, "integer_probe", reader_fn);
+        BasicBlock *accept = BasicBlock::Create(ShortGlobalContext, "integer_accept", reader_fn);
+        BasicBlock *general = BasicBlock::Create(ShortGlobalContext, "general_number", reader_fn);
+        Value *pos = b.CreateLoad(i32Ty(), stdin_position);
+        Value *end = b.CreateLoad(i32Ty(), stdin_length);
+        b.CreateCondBr(b.CreateICmpUGE(b.CreateSub(end, pos), b.getInt32(3)), probe, general);
+
+        b.SetInsertPoint(probe);
+        auto byte = [&](unsigned offset) {
+            Value *index = b.CreateAdd(pos, b.getInt32(offset));
+            Value *ptr = b.CreateInBoundsGEP(stdin_buffer->getValueType(), stdin_buffer, {b.getInt32(0), index});
+            return b.CreateZExt(b.CreateLoad(i8_ty, ptr), i32Ty());
+        };
+        Value *first = b.CreateSub(byte(0), b.getInt32('0'));
+        Value *next = byte(1);
+        Value *second = b.CreateSub(next, b.getInt32('0'));
+        Value *single = b.CreateICmpULE(next, b.getInt32(32));
+        Value *pair = b.CreateAnd(b.CreateICmpULT(second, b.getInt32(10)),
+                                  b.CreateICmpULE(byte(2), b.getInt32(32)));
+        b.CreateCondBr(b.CreateAnd(b.CreateICmpULT(first, b.getInt32(10)),
+                                    b.CreateOr(single, pair)), accept, general);
+
+        b.SetInsertPoint(accept);
+        Value *digits = b.CreateAdd(b.CreateMul(first, b.getInt32(10)), second);
+        Value *advance = b.CreateSelect(single, b.getInt32(2), b.getInt32(3));
+        b.CreateStore(b.CreateAdd(pos, advance), stdin_position);
+        b.CreateRet(b.CreateUIToFP(b.CreateSelect(single, first, digits), f64Ty()));
+        b.SetInsertPoint(general);
+    }
+#endif
 
     b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), neg_slot);
     b.CreateStore(ConstantInt::get(i64Ty(), 0, false), mant_slot);

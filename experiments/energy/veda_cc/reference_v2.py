@@ -13,6 +13,7 @@ import statistics
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from physics_bench import frozen, models
 from physics_bench.models import FEATURES, conformal_index, validate_observation
 from physics_bench.confirmation import PRIMARY, check, digest, read, write
 from pace.calibrate import fit_thermodynamic_nnls
@@ -22,14 +23,46 @@ from wall_meter.workload import invoke
 from physics_bench.study import capture_cachegrind_events
 from physics_bench.confirmation import THREADS
 
-SCHEMA = "shorthand.veda.reference_model.v2"
+SCHEMA = "shorthand.veda.reference_model.v2.1"
 BASES = {"full": FEATURES, "time": ("duration_ns",), "events": FEATURES[1:]}
+
+
+def prepared(root):
+    """Hash the independent pre-run contract. Derive work from the oracle and input."""
+    setup = read(root / "setup.json")
+    check(not set(setup).intersection({"windows","programs","input","oracle","meter","calibration"}),
+          "unexpected generated fields in setup")
+    data = (root / "input").read_bytes().splitlines()
+    oracle = (root / "oracle").read_bytes().splitlines()
+    check(len(data) >= 2 and len(data) == len(oracle) and data[0].isdigit()
+          and all(line.split() for line in data[1:]) and all(v.isdigit() for v in oracle),
+          "expected pass count, input rows, ordered predictions and checksum")
+    passes = int(data[0])
+    check(passes > 0 and sum(map(int, oracle[:-1])) * passes == int(oracle[-1]),
+          "invalid oracle checksum")
+    check(integer(setup["tasks"]) and setup["tasks"] == passes*(len(oracle)-1)
+          and integer(setup["launches"]) and integer(setup["cpu"], 0), "wrong verified work")
+    return {name:digest(root/name) for name in ("setup.json","input","oracle","certificate",*ARMS)}
+
+
+def design(root, plan):
+    """Run before profiling, with reviewed inputs, binaries and setup in place."""
+    ids = [sid for group in plan["partitions"].values() for sid in group]
+    check(len(set(ids)) == len(ids) and all(re.fullmatch(r"[A-Za-z0-9_-]+", i) for i in ids),
+          "invalid session identifiers")
+    return dict(plan, schema=SCHEMA, model_sha256=digest(Path(models.__file__)),
+                evaluator_sha256=digest(Path(frozen.__file__)),
+                prepared={sid:prepared(root/sid) for sid in ids})
 
 
 def run_session(root, expected_pin, mode):
     """On a reviewed lab host, run the prepared executables in two separate phases."""
     check(pin(root) == expected_pin, "wrong prepared session")
+    prepared(root)
     r = read(root / "setup.json")
+    cpu_model = next(line.split(":", 1)[1].strip() for line in
+                     Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name"))
+    check(r["host"] == os.uname().nodename and r["processor"] == cpu_model, "wrong capture host")
     check(mode in ("profile", "native") and r["pattern"] in ("ABBA", "BAAB")
           and integer(r["cpu"], 0) and integer(r["tasks"]) and integer(r["launches"]),
           "bad session protocol")
@@ -79,7 +112,16 @@ def seal(root):
 
 def reference(root, scope):
     """One session, one workload, all peers. Native energy and profiling runs are separate."""
+    files = prepared(root)
+    setup = read(root / "setup.json")
+    profiles = read(root / "profiles.json")
+    native = read(root / "native.json")
     r = read(root / "reference.json")
+    check(profiles["setup"] == files["setup.json"]
+          and native == dict(setup, input=files["input"], oracle=files["oracle"],
+                             calibration=files["certificate"], programs=profiles["programs"],
+                             windows=native["windows"])
+          and r == dict(native, meter=digest(root/"measurements.json")), "unbound reference log")
     check(r["scope"] == scope and all(isinstance(r[k], str) and r[k].strip()
           for k in ("session", "family", "instrument", "processor", "host")), "reference mismatch")
     check(integer(r["tasks"]) and integer(r["launches"]) and
@@ -175,7 +217,7 @@ def check_split(groups, scope):
     conformal_index(len(groups["calibration"]), 0.05)
     hold = groups["holdout"]
     check(len(hold) >= 3 and len({r["family"] for r in hold}) >= 3
-          and sum(len(r["pairs"]) for r in hold) >= 12, "insufficient holdout")
+          and all(set(r["pairs"]) == set(PRIMARY) for r in hold), "insufficient holdout")
 
 
 def fit(rows, features):
@@ -196,6 +238,7 @@ def predictions(row, weights):
             y = sum(w*item["x"][k] for k, w in weights.items())
             check(math.isfinite(y) and y > 0, "undefined prediction")
             return y
+        check(a["tasks"] == b["tasks"] and integer(a["tasks"]), "unequal work")
         x, y = estimate(a), estimate(b)
         al, ah = a["joules"]
         bl, bh = b["joules"]
@@ -218,13 +261,21 @@ def evaluate(rows, weights, q):
         for p in predictions(row, weights):
             upper = p["predicted"] * math.exp(q)
             covered &= upper >= p["upper"]
-            trials.append(dict(p, session=row["session"], family=row["family"],
+            errors = [max(abs(estimate/v - 1) for v in observed)
+                      for estimate, observed in zip(p["predicted_j_per_task"], p["observed_j_per_task"])]
+            trials.append(dict(p, joules_relative_errors=errors, session=row["session"], family=row["family"],
                                predicted_upper=upper, false_win=upper < 1 <= p["lower"],
                                unverified_win=upper < 1 <= p["upper"], abstain=upper >= 1,
                                ratio_error=max(abs(p[k]/p["predicted"]-1) for k in ("lower","upper"))))
         coverage.append(covered)
     return dict(session_coverage=statistics.mean(coverage), observations=trials,
                 mean_ratio_error=statistics.mean(t["ratio_error"] for t in trials),
+                mean_joules_relative_error=statistics.mean(
+                    e for t in trials for e in t["joules_relative_errors"]),
+                decision_rate=statistics.mean(not t["abstain"] for t in trials),
+                measured_outcomes={k:sum(t["upper"] < 1 if k == "win" else t["lower"] > 1
+                                         if k == "loss" else t["lower"] <= 1 <= t["upper"]
+                                         for t in trials) for k in ("win","loss","overlap")},
                 false_wins=sum(t["false_win"] for t in trials),
                 unverified_wins=sum(t["unverified_win"] for t in trials),
                 abstentions=sum(t["abstain"] for t in trials))
@@ -239,21 +290,27 @@ def validate(groups, scope):
         results = evaluate(groups["holdout"], model["weights"], q)
         models[name] = dict(model=model, log_allowance=q, **results)
     full = models["full"]
-    within = (full["session_coverage"] >= 0.95 and not full["unverified_wins"]
+    fixed = frozen.score(groups["holdout"])
+    absolute = full["mean_joules_relative_error"] <= scope.get("absolute_error_budget", scope["error_budget"])
+    comparative = (full["decision_rate"] > 0 and full["session_coverage"] >= 0.95 and not full["unverified_wins"]
               and full["mean_ratio_error"] <= scope["error_budget"]
               and full["mean_ratio_error"] < min(models[k]["mean_ratio_error"] for k in ("time","events")))
-    return dict(schema=SCHEMA, scope=scope, models=models, meets_screening_criteria=within,
+    return dict(schema=SCHEMA, scope=scope, models=models, frozen_e3=fixed,
+                absolute_screen_passed=absolute, comparative_screen_passed=comparative,
+                meets_screening_criteria=absolute and comparative,
                 evidence_class="E3", physical_energy_measured=False, claim_authorized=False)
 
 
 def run_validation(root, expected_design, expected_trace):
-    design = root / "design.json"
-    check(digest(design) == expected_design and pin(root) == expected_trace, "untrusted dataset")
-    plan = read(design)
+    design_path = root / "design.json"
+    check(digest(design_path) == expected_design and pin(root) == expected_trace, "untrusted dataset")
+    plan = read(design_path)
+    check(plan == design(root, plan), "changed pre-run contract or fixed model")
     scope = plan["scope"]
     check(plan["schema"] == SCHEMA and scope["boundary"] in DOMAINS and
-          scope["geometry"] in GEOMETRIES and scope["unit"] and scope["processor"] and
-          type(scope["transfer"]) is bool and 0 < scope["error_budget"] < 1, "bad scope")
+          scope["geometry"] in GEOMETRIES and scope["unit"] == "one prediction" and scope["processor"] and
+          type(scope["transfer"]) is bool and 0 < scope["error_budget"] < 1
+          and 0 < scope["absolute_error_budget"] < 1, "bad scope")
     groups = {}
     for key, ids in plan["partitions"].items():
         check(isinstance(ids, list) and all(re.fullmatch(r"[A-Za-z0-9_-]+", i) for i in ids),
@@ -265,6 +322,15 @@ def run_validation(root, expected_design, expected_trace):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["design"]:
+        p.add_argument("mode")
+        p.add_argument("root", type=Path)
+        a = p.parse_args()
+        dest = a.root / "design.json"
+        check(not dest.exists(), "design already exists")
+        write(dest, design(a.root, read(a.root / "plan.json")))
+        print(digest(dest))
+        return
     if sys.argv[1:2] in (["profile"], ["native"], ["seal"]):
         p.add_argument("mode")
         p.add_argument("root", type=Path)

@@ -15,7 +15,7 @@ class TestMeterV2(unittest.TestCase):
         self.root = Path(tmp.name)
         self.m = dict(schema=c.VERSION, host="fixture", cpu=0, cpu_model="toy",
                       instrument="test", revision="1"*40, launches=10, window_s=30,
-                      passes=1, rows=c.ROWS, valid_from_us=1, valid_to_us=10**14,
+                      workload="optdigits", passes=1, rows=c.ROWS, valid_from_us=1, valid_to_us=10**14,
                       ppm={c.WALL: 1000}, calibration="2"*64, binaries={a:a for a in c.ARMS},
                       **{"input.txt": "inputs", "oracle.stdout": "oracle"})
         c.validate_design(self.m)
@@ -23,7 +23,7 @@ class TestMeterV2(unittest.TestCase):
     def session(self, index):
         d = self.root / ("pilot" if index == 0 else str(index))
         d.mkdir()
-        start = 10_000_000 + index*1_000_000_000
+        start = 10_000_000 + index*2_000_000_000
         t = start
         windows, energies = [], []
         for arm in c.order(index):
@@ -82,8 +82,27 @@ class TestMeterV2(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identical"):
             c.evaluate_session(self.m, "frozen", d, 0)
 
+    def test_bootstrap_preserves_assigned_peer_order(self):
+        for peer in c.PRIMARY:
+            orders = [dict(c.schedule(i))[peer] for i in range(1, 21)]
+            self.assertEqual(set(orders[::2]), {"ABBA", "BAAB"})
+            pairs = [[x,x,1000,1000] for x in (900 if o == "ABBA" else 1040 for o in orders)]
+            result = c.interval(pairs, 1000, 4, 1, orders=orders)
+            self.assertAlmostEqual(result["upper95"], 0.97*1.001/0.999)
+        for bad in (orders[:-1], ["ABBA"]*20, ["ABBA","bad"]*10):
+            with self.assertRaises(ValueError):
+                c.interval(pairs, 1000, 4, 1, orders=bad)
+
+    def test_separate_mlp_capsule_and_work(self):
+        m = dict(self.m, workload="mlp", rows=256, passes=5)
+        c.validate_design(m)
+        self.assertEqual(c.identity(m, "shorthand")["completed"], 12800)
+        for bad in (dict(m, rows=1797), dict(m, passes=True), dict(m, passes=4)):
+            with self.assertRaises(ValueError):
+                c.validate_design(bad)
+
     def test_loss_and_uncertainty(self):
         for a, b in ((110, 100), (100, 100), (99, 100)):
-            self.assertGreater(c.interval([[a,a,b,b]]*20, 10000, 4, 100)["upper95"], 1)
+            self.assertGreater(c.interval([[a,a,b,b]]*20, 10000, 4, 100, orders=["ABBA","BAAB"]*10)["upper95"], 1)
         with self.assertRaises(ValueError):
             c.telemetry([[10, 40, 3000, 0, True], [20, 40, 3000, 0, False]], 11, 19)

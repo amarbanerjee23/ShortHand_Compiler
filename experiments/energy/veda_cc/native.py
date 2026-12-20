@@ -3,7 +3,7 @@
 from plans import validate, extent
 
 
-def expert(g, passes, blas=False, *, from_chars=False):
+def expert(g, passes, blas=False, *, from_chars=False, tiled=False):
     validate(g)
     extent(passes, 10000)
     rows, width = g["rows"], g["inputs"]
@@ -15,7 +15,24 @@ def expert(g, passes, blas=False, *, from_chars=False):
             values = ", ".join(float(x).hex() for x in constants)
             declarations.append(f"static const double {name}{i}[] = {{{values}}};")
         kernel.append(f"for (int j=0;j<{n};++j) dst[j]=b{i}[j];")
-        if blas:
+        if tiled:
+            if blas:
+                raise ValueError("choose one kernel")
+            # Fixed register blocks. Keep the exact reduction order for each
+            # class. Emit the final partial block without padding the model.
+            for start in range(0, n, 8):
+                stop = min(n, start+8)
+                kernel.append("{")
+                for j in range(start, stop):
+                    kernel.append(f"double s{j}=b{i}[{j}];")
+                kernel.append(f"for(int k=0;k<{width};++k) {{")
+                for j in range(start, stop):
+                    kernel.append(f"s{j}+=src[k]*w{i}[k*{n}+{j}];")
+                kernel.append("}")
+                for j in range(start, stop):
+                    kernel.append(f"dst[{j}]=s{j};")
+                kernel.append("}")
+        elif blas:
             # GEMV on the transposed row-major weight matrix. beta=1 adds
             # bias; output parity decides eligibility for library arithmetic.
             kernel.append(

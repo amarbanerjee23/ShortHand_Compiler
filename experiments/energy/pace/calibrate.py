@@ -58,66 +58,52 @@ def project_monotone_nonnegative(
     return out
 
 
-def _symmetric_eigenvalues_jacobi(mat: list[list[float]], max_sweeps: int = 80) -> list[float]:
-    """Compute eigenvalues of a small real symmetric matrix via cyclic Jacobi rotations."""
-    n = len(mat)
-    A = [[float(mat[i][j]) for j in range(n)] for i in range(n)]
-    for _ in range(max_sweeps):
-        off_max = 0.0
-        p = 0
-        q = 1 if n > 1 else 0
-        for i in range(n):
-            for j in range(i + 1, n):
-                v = abs(A[i][j])
-                if v > off_max:
-                    off_max = v
-                    p, q = i, j
-        if off_max <= 1e-15 or n <= 1:
-            break
-        app = A[p][p]
-        aqq = A[q][q]
-        apq = A[p][q]
-        tau = (aqq - app) / (2.0 * apq)
-        t = (1.0 / (abs(tau) + math.sqrt(1.0 + tau * tau))) * (1.0 if tau >= 0.0 else -1.0)
-        c = 1.0 / math.sqrt(1.0 + t * t)
-        s = t * c
-        A[p][p] = app - t * apq
-        A[q][q] = aqq + t * apq
-        A[p][q] = 0.0
-        A[q][p] = 0.0
-        for k in range(n):
-            if k == p or k == q:
-                continue
-            akp = A[k][p]
-            akq = A[k][q]
-            A[k][p] = c * akp - s * akq
-            A[p][k] = A[k][p]
-            A[k][q] = s * akp + c * akq
-            A[q][k] = A[k][q]
-    return [A[i][i] for i in range(n)]
-
-
 def evaluate_calibration_condition_number(X: Sequence[Sequence[float]]) -> float:
-    """Return spectral condition number kappa(X_col_normalized) via Jacobi eigenvalues of G."""
+    """Two-norm condition of the column-normalized design, via one-sided Jacobi SVD.
+
+    Work on X directly to avoid squaring its condition number. Each sweep
+    visits every column pair. Never accept the diagonal of an unconverged fit.
+    This implementation also runs in the dependency-free PACE tests.
+    """
     if not X or not X[0]:
-        raise ValueError("X must be non-empty")
-    d = len(X[0])
-    norms = []
-    for j in range(d):
-        s = math.sqrt(sum(float(row[j]) ** 2 for row in X))
-        if s == 0.0:
-            return math.inf
-        norms.append(s)
-    gram = [
-        [sum((float(row[a]) / norms[a]) * (float(row[b]) / norms[b]) for row in X) for b in range(d)]
-        for a in range(d)
-    ]
-    evals = _symmetric_eigenvalues_jacobi(gram)
-    lam_max = max(evals)
-    lam_min = min(evals)
-    if lam_min <= 1e-15:
+        raise ValueError("empty design matrix")
+    n, d = len(X), len(X[0])
+    if any(len(row) != d for row in X):
+        raise ValueError("ragged design matrix")
+    if n < d:
         return math.inf
-    return math.sqrt(max(0.0, lam_max) / lam_min)
+    cols = []
+    for col in zip(*X):
+        norm = math.hypot(*col)
+        if not math.isfinite(norm) or norm == 0:
+            return math.inf
+        cols.append([v / norm for v in col])
+
+    eps = math.ulp(1.0)
+    for _ in range(80):
+        rotated = False
+        for i in range(d):
+            for j in range(i + 1, d):
+                a, b = cols[i], cols[j]
+                na, nb = math.hypot(*a), math.hypot(*b)
+                if min(na, nb) <= max(n, d) * eps:
+                    return math.inf
+                cross = math.fsum(x*y for x, y in zip(a, b))
+                if abs(cross) <= 8 * eps * na * nb:
+                    continue
+                tau = (nb*nb - na*na) / (2 * cross)
+                t = math.copysign(1.0, tau) / (abs(tau) + math.hypot(1, tau))
+                c = 1 / math.hypot(1, t)
+                s = t * c
+                cols[i] = [c*x - s*y for x, y in zip(a, b)]
+                cols[j] = [s*x + c*y for x, y in zip(a, b)]
+                rotated = True
+        if not rotated:
+            sigma = [math.hypot(*col) for col in cols]
+            if min(sigma) <= max(sigma) * max(n, d) * eps:
+                return math.inf
+            return max(sigma) / min(sigma)
+    return math.inf
 
 
 def fit_thermodynamic_nnls(

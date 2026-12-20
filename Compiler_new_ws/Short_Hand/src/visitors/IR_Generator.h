@@ -106,6 +106,9 @@ private:
     void promoteConstantGlobalArrays();
     void localizeMainOnlyGlobals();
     bool specialize_veda_input = false;
+    llvm::GlobalVariable *stdin_buffer = nullptr;
+    llvm::GlobalVariable *stdin_position = nullptr;
+    llvm::GlobalVariable *stdin_length = nullptr;
     llvm::FunctionCallee inputByteReader();
     llvm::Function *ensureFastReadI32();
     llvm::Function *ensureFastReadF64();
