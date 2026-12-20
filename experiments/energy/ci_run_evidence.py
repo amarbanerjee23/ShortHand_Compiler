@@ -43,7 +43,7 @@ REQUIRED = {
     'persistent_training_evidence_replay': 'training-tests.txt',
 }
 SCHEMAS = {
-    'native_confirmation': 'shorthand.native.replay.v1',
+    'native_confirmation': 'shorthand.native.replay.v2',
     'compiled_fp32_observations': 'shorthand.generated_infer.report.v2',
     'compiled_phase_attribution': 'shorthand.generated_infer.phases.v1',
     'diagnostic_event_counters': 'shorthand.generated_infer.event_report.v1',
@@ -121,9 +121,16 @@ def native_receipt(out, revision):
               "incomplete legacy sweep")
     core = sum(row["primary"] for cell in report["cells"].values()
                for row in cell["comparisons"].values())
-    check(core == 64, "incomplete C++ matrix")
+    from physics_bench.reproducibility import capture, historical
+    current = capture(profile, report)
+    prior = historical()
+    check(core == current["expanded"]["comparisons"] == 108 and
+          current["original"]["comparisons"] == 64, "incomplete C++ matrix")
+    prior_passes = set.intersection(*(set(r["passed"]) for r in prior.values()))
     return dict(schema=SCHEMAS['native_confirmation'], success=True, revision=revision,
                 index_sha256=checksum, primary_cells=core, evidence_class="E3",
+                current=current, historical=prior,
+                original_passed_all_captures=sorted(prior_passes.intersection(current["original"]["passed"])),
                 preloaded_sha256=digest(out / "preloaded/report.json"),
                 sweep_sha256=digest(legacy), physical_energy_measured=False,
                 physical_status="unavailable", claim_authorized=False)

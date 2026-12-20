@@ -1,10 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `0ffe51119020d738b00968dc9fc9dc87c667618c`
+Comparison base: `cb7447de23f2a50f94e66fb5295fc724b5076d5d`
 
 ## Current PR evidence
 
-### Native energy validation against optimized C++
+### One PR for native performance and evidence quality
+
+| Workstream | Implementation | Test or decision |
+|---|---|---|
+| Scientific correctness | Full-rank calibration, actual execution-order strata, work derived from input and oracle, linked logs | Reject a singular fit, changed counts and inconsistent session records |
+| Compiler and runtime | Buffered FP64 integer-token path, stack storage for common ONNX output shapes, streaming trained classifier | Compare O0/O3 mixed inputs, refills, fallback, EOF and verified application outputs |
+| C++ competition | Add tiled GCC and Clang LTO/PGO peers and a trained ReLU classifier | Require six strict peers in all nine scenarios and retain the original 64 comparisons |
+| Model validation | Compare frozen E3 bounds with held-out measurements separately from fitted, time-only and event-only predictors | Reject 100× absolute scaling and all-abstention screening cases |
+| Evidence enforcement | Replay prior captures and independently recompute the current ratios in CI | Retain every counterexample and block missing or inconsistent evidence |
+
+The local reference classifier correctly labelled **1,628 of 1,797** test images (90.60%). Local GCC strict O3, LTO/PGO and tiled LTO/PGO matched its ordered predictions and checksum. The pilot and calibration tests are synthetic. Native results for each revision are in its own runtime-profile artifact, including `confirmation/RESULTS.md` and `native-replay.json`. The [reproduction guide](../experiments/energy/NATIVE_VALIDATION.md) describes cross-run replay and the remaining independent C++ and lab review.
+
+### Historical evidence from PR 146 and its merge
+
+| Verified archive | CPU | Individual model wins | Scenarios clearing all four original peers | Timing-only agreement |
+|---|---|---:|---:|---:|
+| [Push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50051865837/artifacts/17114489474) | AMD EPYC 9V45 | 39/64 | 3/8 | 63/64 |
+| [PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50051877882/artifacts/17115209723) | AMD EPYC 9V45 | 34/64 | 2/8 | 64/64 |
+| [Merge](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50296142896/artifacts/17225889969) | Intel Xeon 6975P-C | 16/64 | 0/8 | 64/64 |
+
+No scenario passed across all three runs. Agreement with timing alone in 191 of 192 decisions is a sensitivity result. Physical validation remains outstanding. The new panel adds two peer designs and one workload. Compare the original subset separately.
+
+### Earlier preliminary native energy validation against optimized C++
 
 The native O3 confirmation campaign freezes the selected parsers, independent PGO inputs, binary hashes and complete workloads before profiling. It covers Optdigits and the 64→32→16→10 MLP at 1, 5, 20 and 50 passes on both cache geometries. Its four primary class-inner C++17 arms use GCC and Clang at strict O3, with and without LTO plus PGO. C11, library and contraction-enabled controls remain separately identified. CI retains raw profiles, oracle outputs, ordered timings, manifests, disassembly, exact ratios, solver witnesses and replay results under `confirmation/`. Ratios above one and losses are valid results.
 

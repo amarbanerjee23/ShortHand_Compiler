@@ -37,14 +37,15 @@ class Confirmation(unittest.TestCase):
                     c.launch(exe, b"1\n0\n1\n", b"0\n0\n0\n")
 
     def test_real_class_inner_pgo_and_fresh_training(self):
-        for workload in c.WORKLOADS:
+        for workload in (*c.WORKLOADS, "trained"):
             with tempfile.TemporaryDirectory() as tmp:
                 d = Path(tmp)
-                _, g, data, expected = c.fixture(d / "fixture", workload, 5)
-                train, tune = [c.training_input(g, 5, seed) for seed in (311, 312)]
+                passes = 1 if workload == "trained" else 5
+                _, g, data, expected = c.fixture(d / "fixture", workload, passes)
+                train, tune = [c.training_input(g, passes, seed) for seed in (311, 312)]
                 self.assertEqual(len({data, train, tune}), 3)
-                c.tuned_pair(d, g, 5, "gcc", train, tune)
-                for name in ("gcc-cpp17", "gcc-cpp17-pgo"):
+                c.tuned_pair(d, g, passes, "gcc", train, tune)
+                for name in ("gcc-cpp17", "gcc-cpp17-pgo", "gcc-cpp17-tiled-pgo"):
                     self.assertGreater(c.launch(d / name, data, expected), 0)
                 with self.assertRaises(FileExistsError):
                     c.profile_build(d, "gcc", "gcc-cpp17-pgo", [], None, train)
@@ -79,7 +80,7 @@ class Confirmation(unittest.TestCase):
                       evidence_class="E3", claim_authorized=False, physical_energy_measured=False,
                       physical_status="unavailable")
         c.audit_matrix(report, "r")
-        self.assertEqual(c.render(report).count("| False |"), 8)
+        self.assertEqual(c.render(report).count("| False |"), 9)
         bad = copy.deepcopy(report)
         del bad["cells"]["mlp-50"]["comparisons"]["large/gcc-cpp17-pgo"]
         with self.assertRaises(ValueError):
