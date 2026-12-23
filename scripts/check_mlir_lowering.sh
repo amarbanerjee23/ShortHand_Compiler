@@ -7,9 +7,10 @@ LLVM_CONFIG="${LLVM_CONFIG:-$(command -v llvm-config-18 || command -v llvm-confi
 [[ -x "${LLVM_CONFIG}" && "$("${LLVM_CONFIG}" --version)" == 18.* ]] || { echo "error: LLVM 18 is mandatory" >&2; exit 1; }
 LLVM_BIN="$("${LLVM_CONFIG}" --bindir)"
 LLVM_CMAKE="$("${LLVM_CONFIG}" --cmakedir)"
+export PATH="${LLVM_BIN}:${PATH}"
 export SHORTHAND_LLVM_CLANG="${LLVM_BIN}/clang++"
 export SHORTHAND_LLVM_LLI="${LLVM_BIN}/lli"
-for tool in cmake ninja python3 objcopy readelf "${SHORTHAND_LLVM_CLANG}" "${SHORTHAND_LLVM_LLI}"; do
+for tool in cmake ninja python3 objcopy readelf llc clang "${SHORTHAND_LLVM_CLANG}" "${SHORTHAND_LLVM_LLI}"; do
   command -v "${tool}" >/dev/null || { echo "error: mandatory lowering tool missing: ${tool}" >&2; exit 1; }
 done
 if [[ -z "${ONNXRUNTIME_ROOT:-}" ]]; then

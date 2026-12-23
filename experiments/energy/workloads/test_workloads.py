@@ -53,14 +53,19 @@ class MultiFamilyWorkloadsTest(unittest.TestCase):
                 # Compile and execute ShortHand native binary.
                 sh_src = fdir / f"{family}.short"
                 sh_src.write_text(short_source(family), encoding="utf-8")
-                subprocess.run(
+                sh_compile = subprocess.run(
                     [str(compiler), str(sh_src), "compile-native"],
                     cwd=fdir,
-                    check=True,
                     capture_output=True,
                     text=True,
                     timeout=60,
                 )
+                if sh_compile.returncode != 0:
+                    self.fail(
+                        f"{family} compile-native failed (rc={sh_compile.returncode}):\n"
+                        f"stdout:\n{sh_compile.stdout[-2000:]}\n"
+                        f"stderr:\n{sh_compile.stderr[-2000:]}"
+                    )
                 sh_exe = fdir / family
                 sh_out = subprocess.check_output([str(sh_exe)], input=data, timeout=60)
                 verify_quality(family, sh_out, expected_out, quality)
@@ -69,13 +74,18 @@ class MultiFamilyWorkloadsTest(unittest.TestCase):
                 cpp_file = fdir / f"{family}.cpp"
                 cpp_file.write_text(cpp_source(family), encoding="utf-8")
                 cpp_exe = fdir / f"{family}_cpp17"
-                subprocess.run(
+                cpp_compile = subprocess.run(
                     ["g++", "-std=c++17", "-O3", "-fno-math-errno", "-ffp-contract=off", str(cpp_file), "-o", str(cpp_exe)],
-                    check=True,
                     capture_output=True,
                     text=True,
                     timeout=60,
                 )
+                if cpp_compile.returncode != 0:
+                    self.fail(
+                        f"{family} g++ compile failed (rc={cpp_compile.returncode}):\n"
+                        f"stdout:\n{cpp_compile.stdout[-2000:]}\n"
+                        f"stderr:\n{cpp_compile.stderr[-2000:]}"
+                    )
                 cpp_out = subprocess.check_output([str(cpp_exe)], input=data, timeout=60)
                 verify_quality(family, cpp_out, expected_out, quality)
 
