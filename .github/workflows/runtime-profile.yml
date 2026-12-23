@@ -104,6 +104,15 @@ jobs:
             python3 -m unittest discover -s experiments/energy/pace -p "test_*.py" -v
           VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build-profile/short_hand" \
             python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v
+          python3 tests/mlir_lowering/test_step4_simd_parity.py "$PWD/build-profile/short_hand"
+          SHORTHAND_COMPILER_BIN="$PWD/build-profile/short_hand" \
+            baseline-venv/bin/python experiments/energy/workloads/test_workloads.py -v
+          bash scripts/check_pre_release_readiness.sh "$PWD/build-profile"
+          python3 scripts/build_c3eco_lifecycle_manifest.py \
+            --compiler "$PWD/build-profile/short_hand" \
+            --tsv-out profile-output/e4-provenance.tsv \
+            --json-out profile-output/e4-provenance.json
+          bash scripts/package_independent_lab_kit.sh profile-output/shorthand_independent_lab_kit.tar.gz
           python3 experiments/energy/physics_bench/study.py /tmp/physics-sweep \
             --compiler "$PWD/build-profile/short_hand" \
             --solver /tmp/veda-solver \

@@ -106,3 +106,31 @@ class TestMeterV2(unittest.TestCase):
             self.assertGreater(c.interval([[a,a,b,b]]*20, 10000, 4, 100, orders=["ABBA","BAAB"]*10)["upper95"], 1)
         with self.assertRaises(ValueError):
             c.telemetry([[10, 40, 3000, 0, True], [20, 40, 3000, 0, False]], 11, 19)
+
+    def test_multi_family_capsules_and_joint_bonferroni(self):
+        entries = []
+        for idx_fam, (wl, rows) in enumerate((("signal_cnn1d", 360), ("vector_retrieval", 128), ("quant_conv_patch", 256))):
+            fam_root = self.root / f"fam_{wl}"
+            fam_root.mkdir()
+            m = dict(self.m, workload=wl, rows=rows, passes=1)
+            c.validate_design(m)
+            # Reuse deterministic session generator against this family design.
+            orig_root, orig_m = self.root, self.m
+            try:
+                self.root, self.m = fam_root, m
+                p = self.session(0)
+                lock = c.lock_pilot(m, "frozen", p, c.pin(p), 20, 0.02)
+                for i in range(1, 21):
+                    self.session(i)
+                entries.append(dict(design=m, capsule_pin="frozen", lock=lock, raw=fam_root, expected_raw=c.pin(fam_root)))
+            finally:
+                self.root, self.m = orig_root, orig_m
+        suite = c.replay_suite(entries)
+        self.assertEqual(suite["families"], 3)
+        self.assertFalse(suite["claim_authorized"])
+        self.assertFalse(suite["publication_authorized"])
+        self.assertEqual(suite["joint_decision"], "at_least_10_percent")
+        for rep in suite["reports"]:
+            self.assertEqual(rep["total_families"], 3)
+            self.assertEqual(rep["channels"][c.WALL]["bonferroni_m"], len(c.PRIMARY) * 3)
+

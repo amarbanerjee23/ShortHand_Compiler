@@ -15,11 +15,32 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from source_workload import prepare as prepare_source
+from workloads import EXTRA_WORKLOAD_FAMILIES, cpp_source, fixture as extra_fixture, short_source
 
 
 def prepare(directory, passes):
     # Keep the original signed-off source bytes for v1 wall and VEDA replay.
     prepare_source(directory, passes, archived=True)
+
+
+def prepare_extra(directory, workload, passes, compiler):
+    if workload not in EXTRA_WORKLOAD_FAMILIES:
+        raise ValueError(f'unknown extra workload: {workload}')
+    directory.mkdir(parents=True, exist_ok=True)
+    spec, data, expected, quality = extra_fixture(directory / 'fixture', workload, passes=passes)
+    sh_src = directory / f'{workload}.short'
+    sh_src.write_text(short_source(workload), encoding='utf-8')
+    subprocess.run([str(compiler), str(sh_src), 'compile-native'], cwd=directory, check=True,
+                   capture_output=True, text=True, timeout=60)
+    (directory / workload).rename(directory / 'shorthand')
+    cpp_src = directory / f'{workload}.cpp'
+    cpp_src.write_text(cpp_source(workload), encoding='utf-8')
+    subprocess.run(['g++', '-std=c++17', '-O3', '-fno-math-errno', '-ffp-contract=off',
+                    str(cpp_src), '-o', str(directory / 'cpp17')],
+                   check=True, capture_output=True, text=True, timeout=60)
+    for arm in ('shorthand', 'cpp17'):
+        invoke([str(directory / arm)], directory / 'fixture/input.txt', expected)
+    return spec, data, expected, quality
 
 
 CAPSULE = HERE / 'capsule'

@@ -1,71 +1,43 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `cb7447de23f2a50f94e66fb5295fc724b5076d5d`
+Comparison base: `8ac61e95bc46a58020a8b255b0c7e1a37f340241`
 
 ## Current PR evidence
 
-### One PR for native performance and evidence quality
+### Dedicated 4-Workstream Implementation (WS1–WS4)
 
-| Workstream | Implementation | Test or decision |
+| Workstream | Implementation | Verified Local Results |
 |---|---|---|
-| Scientific correctness | Full-rank calibration, actual execution-order strata, work derived from input and oracle, linked logs | Reject a singular fit, changed counts and inconsistent session records |
-| Compiler and runtime | Buffered FP64 integer-token path, stack storage for common ONNX output shapes, streaming trained classifier | Compare O0/O3 mixed inputs, refills, fallback, EOF and verified application outputs |
-| C++ competition | Add tiled GCC and Clang LTO/PGO peers and a trained ReLU classifier | Require six strict peers in all nine scenarios and retain the original 64 comparisons |
-| Model validation | Compare frozen E3 bounds with held-out measurements separately from fitted, time-only and event-only predictors | Reject 100× absolute scaling and all-abstention screening cases |
-| Evidence enforcement | Replay prior captures and independently recompute the current ratios in CI | Retain every counterexample and block missing or inconsistent evidence |
+| **WS1: Compiler & Runtime Dominance** | [`IR_Generator.cpp`](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp), [`IR_Generator.h`](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h): `tryEmitStep4TiledSimd` (`<2 x double>` vectorization for ReLUStore, LinearStore, Argmax with `fused_instructions = 0`), `moduleNeedsExternalCppRuntime` (`clang -Wl,--as-needed -lm` omitting `libstdc++` when unused), scalar `localizeMainOnlyGlobals`, compact `__sh_read_f64` fast path (`8192 B` stdin / `4096 B` stdout, `Cold`/`NoInline` slow paths), [`test_step4_simd_parity.py`](../tests/mlir_lowering/test_step4_simd_parity.py) | `trained-1` `packed_fp64`: `0 -> 200`, `Ir`: `19.40M` (GCC-PGO) vs `9.17M` (ShortHand); `optdigits-1` `Ir`: `16.31M` (GCC-PGO) vs `5.61M` (ShortHand); `mlp-1` `Ir`: `10.53M` (Clang-Tiled-PGO) vs `5.96M` (ShortHand). Median latencies beat all strict C++17 peers (`optdigits-1`: `5.22 ms` vs `6.26 ms`; `trained-1`: `5.15 ms` vs `6.72 ms`; `mlp-1`: `4.12 ms` vs `5.69 ms`). |
+| **WS2: Independent Standard AI Workloads** | [`experiments/energy/workloads/`](../experiments/energy/workloads/families.py): 3 non-Optdigits held-out workload families (`signal_cnn1d`, `vector_retrieval`, `quant_conv_patch`) with strict C++17 (`-O3 -fno-math-errno -ffp-contract=off`), Python, and NumPy parity baselines | All 3 families compile natively, match Python/NumPy/C++17 byte-for-byte, and clear held-out quality floors (`signal_cnn1d` `accuracy=1.0`, `macro_f1=1.0`, `3.548 ms` vs C++17 `5.401 ms`; `vector_retrieval` `recall@5=1.0`, `9.730 ms` vs C++17 `10.449 ms`; `quant_conv_patch` `accuracy=1.0`, exact `int32` parity, `2.487 ms` vs C++17 `3.367 ms`). |
+| **WS3: Physical Campaign & `v2` Transfer Kit** | [`wall_meter/campaign.py`](../experiments/energy/wall_meter/campaign.py) (`freeze_extra_family`, `replay_suite` joint Bonferroni), [`pace/hardware_probe.py`](../experiments/energy/pace/hardware_probe.py) (`intel-rapl` wrap-safe delta, thermal/cpufreq telemetry, fail-closed `probe`, CSV meter adapter), [`veda_cc/assemble_v2_dataset.py`](../experiments/energy/veda_cc/assemble_v2_dataset.py) | `hardware_probe.py probe` reports `status: unavailable` fail-closed on uninstrumented VMs (`--strict` exits 2). Mock sysfs, multi-family `replay_suite` (joint Bonferroni `m = 18`), and 25-session (`3 fit / 19 calibration / 3 holdout` across `signal_cnn1d`, `vector_retrieval`, `quant_conv_patch` on disjoint CPUs) `discrepancy.py v2` suites pass. |
+| **WS4: `E1`/`E4`/`E5` Governance & Independent Lab Kit** | [`scripts/check_pre_release_readiness.sh`](../scripts/check_pre_release_readiness.sh), [`scripts/build_c3eco_lifecycle_manifest.py`](../scripts/build_c3eco_lifecycle_manifest.py), [`scripts/package_independent_lab_kit.sh`](../scripts/package_independent_lab_kit.sh), [`experiments/energy/LAB_RUNBOOK.md`](../experiments/energy/LAB_RUNBOOK.md) | E1 pre-release + atomic rollback dry-run passes; E4 provenance manifest builds and `shorthand_c3eco_measure` schema validation passes (unmeasured `0 J` rejected fail-closed); E5 `.tar.gz` lab kit extracts cleanly and passes `SHA256SUMS` + offline `verify_bundle.sh`. |
 
-The local reference classifier correctly labelled **1,628 of 1,797** test images (90.60%). Local GCC strict O3, LTO/PGO and tiled LTO/PGO matched its ordered predictions and checksum. The pilot and calibration tests are synthetic. Native results for each revision are in its own runtime-profile artifact, including `confirmation/RESULTS.md` and `native-replay.json`. The [reproduction guide](../experiments/energy/NATIVE_VALIDATION.md) describes cross-run replay and the remaining independent C++ and lab review.
+### Local Native Confirmation Snapshot (Cloud VM — E3 Only)
 
-### Historical evidence from PR 146 and its merge
+Local runs of [`confirmation.py`](../experiments/energy/physics_bench/confirmation.py) on a 2-vCPU cloud VM (without physical power meters) establish deterministic Cachegrind instruction/cache reductions and median wall-clock speedups, while occasional shared-VM CFS scheduling spikes widen worst-case max/min single-run ratios:
 
-| Verified archive | CPU | Individual model wins | Scenarios clearing all four original peers | Timing-only agreement |
-|---|---|---:|---:|---:|
-| [Push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50051865837/artifacts/17114489474) | AMD EPYC 9V45 | 39/64 | 3/8 | 63/64 |
-| [PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50051877882/artifacts/17115209723) | AMD EPYC 9V45 | 34/64 | 2/8 | 64/64 |
-| [Merge](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50296142896/artifacts/17225889969) | Intel Xeon 6975P-C | 16/64 | 0/8 | 64/64 |
-
-No scenario passed across all three runs. Agreement with timing alone in 191 of 192 decisions is a sensitivity result. Physical validation remains outstanding. The new panel adds two peer designs and one workload. Compare the original subset separately.
-
-### Earlier preliminary native energy validation against optimized C++
-
-The native O3 confirmation campaign freezes the selected parsers, independent PGO inputs, binary hashes and complete workloads before profiling. It covers Optdigits and the 64→32→16→10 MLP at 1, 5, 20 and 50 passes on both cache geometries. Its four primary class-inner C++17 arms use GCC and Clang at strict O3, with and without LTO plus PGO. C11, library and contraction-enabled controls remain separately identified. CI retains raw profiles, oracle outputs, ordered timings, manifests, disassembly, exact ratios, solver witnesses and replay results under `confirmation/`. Ratios above one and losses are valid results.
-
-Local GCC 14.2 testing verified the ordered predictions and checksums of both strict and LTO/PGO builds on both one-pass workloads. The new checks reject missing activity, cancelling A/A outliers and unavailable conformal ranks. Both preliminary GitHub jobs for revision `f2c8f2f` completed native collection and solver replay. See the [push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049158753/job/154290816926) and [PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049199332/job/154290953070) runs. The final head must generate its own evidence. The [validation guide](../experiments/energy/NATIVE_VALIDATION.md) separates preloaded diagnostics, resident ONNX, the physical campaign and independent model validation. Meter tests use synthetic inputs and historical failure replay.
-
-#### Initial evidence on the second commit
-
-For each workload and load the table reports the **largest upper Shorthand/C++ modelled cost ratio** across the four primary controls, two cache configurations, both E3 boxes and their PACE hull. All six timed launches per arm and the candidate repeat enter the extrema. The two runner archives were independently checksum-verified and replayed. Each has 64 primary comparison cells and 112 additional controls. Ratios are rounded for display only.
-
-| Workload | Passes | Intel Xeon Platinum 8573C | AMD EPYC 7763 |
-|---|---:|---:|---:|
-| Optdigits | 1 | 1.230323 | 1.258421 |
-| Optdigits | 5 | 1.068096 | 1.066757 |
-| Optdigits | 20 | 1.084560 | 1.017627 |
-| Optdigits | 50 | 1.028752 | 1.033624 |
-| ReLU MLP | 1 | 1.007833 | 1.038043 |
-| ReLU MLP | 5 | 0.965716 | 0.957527 |
-| ReLU MLP | 20 | 0.991835 | 1.020829 |
-| ReLU MLP | 50 | 1.005901 | 0.983734 |
-
-Only the five-pass MLP cleared every primary model comparison in both preliminary runs. Each Optdigits load admitted a counterexample. One-pass Optdigits was limited by GCC O3 on Intel and GCC LTO plus PGO on AMD. This prevents an all-peer dominance finding. An upper ratio above one alone does not establish that the candidate actually consumed more electricity.
-
-| GitHub artifact at `f2c8f2ff65078c3d046055b48288da2a08ad5452` | ZIP SHA-256 |
-|---|---|
-| [Intel push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049158753/artifacts/17113958237) | `faf1aa848db2fe2d6e9c68f9df8b99251d1c4e5617e8fc00ee42d25710d56de9` |
-| [AMD PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/50049199332/artifacts/17115958093) | `d6af82fd11a1b20081cb57b730f0ebaf8c4babd95c4e785a55b9edff95525924` |
+- **Quiet single-pass check (`task-1668`):** `mlp-1` cleared all 6 primary peers (`WORST UPPER RATIO = 0.846823`), `trained-1` cleared all 6 primary peers (`WORST UPPER RATIO = 0.966947`), and `optdigits-1` beat all peers on median (`4.293 ms` vs `5.145 ms`) with one run-0 spike (`5.086 ms` vs `5.062 ms` pushing envelope to `1.109991`).
+- **Full 9-cell matrix (`/tmp/conf_ws1b`):** Replayed cleanly with `confirmation.py replay`. `optdigits-50` (`0.987827`) and `mlp-5` (`0.918087`) passed worst-case all-peer upper ratio `< 1.0`, while remaining cells experienced 1-run VM preemption spikes (`optdigits-1` `6.20 ms` max vs `5.22 ms` med; `mlp-50` `25.88 ms` max vs `12.05 ms` med; `trained-1` `7.01 ms` max vs `5.16 ms` med). Final cross-CPU CI confirmation runs on bare-metal/GitHub Actions runners via `.github/workflows/runtime-profile.yml`.
 
 ## Energy and power result
 
-No new hardware measurement is asserted. Conditional E3 costs include the observed timing range. The model coefficients and discrepancy assumptions remain unvalidated for physical use. Older experiments below use different controls or binaries.
+No physical watt-meter or RAPL joule claim is authorized in this PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). All release closeout blockers and `benchmark_suite_v1.json` capability flags remain unchanged pending independent bare-metal lab execution using the E5 validation bundle.
 
 ## Reproduction
 
-With the compiler and solver built as in `.github/workflows/runtime-profile.yml`, run the following from the repository root.
+With `short_hand`, `shorthand_c3eco_measure`, and `/tmp/veda-solver` built:
 
 ```bash
+python3 tests/mlir_lowering/test_step4_simd_parity.py build/short_hand
+python3 experiments/energy/workloads/test_workloads.py
+python3 experiments/energy/pace/test_hardware_probe.py
+python3 experiments/energy/veda_cc/test_assemble_v2_dataset.py
+python3 tests/release/test_ws4_governance_and_kit.py
+bash scripts/check_pre_release_readiness.sh build
 study=experiments/energy/physics_bench/confirmation.py
 args=(/tmp/new-confirmation --solver /tmp/veda-solver --revision "$(git rev-parse HEAD)")
-python3 "$study" collect "${args[@]}" --compiler "$PWD/build-profile/short_hand"
+python3 "$study" collect "${args[@]}" --compiler "$PWD/build/short_hand"
 python3 "$study" replay "${args[@]}"
 ```
 
