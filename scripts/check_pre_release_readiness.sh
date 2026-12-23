@@ -3,7 +3,8 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${1:-${ROOT_DIR}/build}"
+RAW_BUILD_DIR="${1:-${ROOT_DIR}/build}"
+BUILD_DIR="$(cd "${RAW_BUILD_DIR}" 2>/dev/null && pwd || printf '%s' "${RAW_BUILD_DIR}")"
 WORK_DIR="$(mktemp -d /tmp/shorthand-e1-pre-release.XXXXXX)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
@@ -14,10 +15,23 @@ python3 "${ROOT_DIR}/scripts/validate_ai_benchmark_suite.py" "${ROOT_DIR}/tests/
 
 echo "[E1] 2/4 Verifying release closeout claim and publication blocker status..."
 set +e
-python3 "${ROOT_DIR}/scripts/release_closeout.py" "${ROOT_DIR}" --revision "$(git -C "${ROOT_DIR}" rev-parse HEAD 2>/dev/null || echo HEAD)" >/tmp/e1_closeout.json 2>&1
+python3 "${ROOT_DIR}/scripts/release_closeout.py" \
+  --root "${ROOT_DIR}" \
+  --revision "$(git -C "${ROOT_DIR}" rev-parse HEAD 2>/dev/null || echo HEAD)" \
+  --report "${WORK_DIR}/closeout.json" >/tmp/e1_closeout.out 2>&1
 rc_closeout=$?
 set -e
-[[ "${rc_closeout}" == 0 || "${rc_closeout}" == 2 ]] || { cat /tmp/e1_closeout.json >&2; exit 1; }
+[[ "${rc_closeout}" == 0 || "${rc_closeout}" == 2 ]] || { cat /tmp/e1_closeout.out >&2; exit 1; }
+[[ -s "${WORK_DIR}/closeout.json" ]] || { echo "error: release_closeout.py did not emit report" >&2; exit 1; }
+python3 - <<'PY' "${WORK_DIR}/closeout.json"
+import json, sys
+rep = json.loads(open(sys.argv[1], encoding="utf-8").read())
+assert rep["production_claim"] is False, rep
+assert rep["publication_authorized"] is False, rep
+assert rep["comparative_energy_claim"] is False, rep
+assert rep["official_certification_granted"] is False, rep
+assert len(rep["audit_findings"]) == 25, len(rep["audit_findings"])
+PY
 
 echo "[E1] 3/4 Running atomic symlink activation and rollback dry-run..."
 mkdir -p "${WORK_DIR}/releases/rc-prev" "${WORK_DIR}/releases/rc-next"
