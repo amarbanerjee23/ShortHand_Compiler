@@ -67,6 +67,9 @@ FAMILY_TEST="${WORK_DIR}/test_benchmark_runtime"
   "${FAMILY_DIR}/retrieval.onnx" "${FAMILY_DIR}/detection.onnx" "${FAMILY_DIR}/quantized.onnx"
 python3 "${ROOT_DIR}/scripts/validate_ai_benchmark_suite.py" "${ROOT_DIR}/tests/ai_benchmark/benchmark_suite_v1.json" "${ROOT_DIR}"
 python3 "${ROOT_DIR}/tests/ai_benchmark/test_benchmark_contract.py" "${ROOT_DIR}"
+if [[ -x "$(dirname "${TOOL}")/short_hand" ]]; then
+  SHORTHAND_COMPILER_BIN="$(dirname "${TOOL}")/short_hand" python3 "${ROOT_DIR}/experiments/energy/workloads/test_workloads.py"
+fi
 
 echo 'PASS native CPU energy qualification, training, application comparison and PR98 AI family gate'
 # The SDK must opt out before creating the vendor telemetry uploader.

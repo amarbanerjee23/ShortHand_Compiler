@@ -18,10 +18,19 @@ from physics_bench.confirmation import (
 from wall_meter.analyze import CLOCK_MARGIN_US, DOMAINS, PACKAGE, Trace, WALL
 from wall_meter.workload import invoke
 
+from workloads import EXTRA_WORKLOAD_FAMILIES, cpp_source, fixture as extra_fixture, short_source
+
 ARMS = ("shorthand", *PRIMARY)
 VERSION = "shorthand.meter.native.v2.1"
 ROWS = 1797
-WORKLOAD_ROWS = {"optdigits": ROWS, "mlp": 256, "trained": ROWS}
+WORKLOAD_ROWS = {
+    "optdigits": ROWS,
+    "mlp": 256,
+    "trained": ROWS,
+    "signal_cnn1d": 360,
+    "vector_retrieval": 128,
+    "quant_conv_patch": 256,
+}
 AA = "identical"
 RESAMPLES = 20000
 
@@ -260,7 +269,54 @@ def interval(pairs, ppm, comparisons, count, *, orders):
                 peer_j_per_prediction=[bl*(1-delta)/scale, bh*(1+delta)/scale])
 
 
-def replay(m, capsule_pin, lock, raw, expected_raw):
+def freeze_extra_family(compiler, hardware, certificate, output, revision, workload, passes=1):
+    """Build and freeze a self-contained physical-campaign capsule for a WS2 workload family."""
+    check(workload in EXTRA_WORKLOAD_FAMILIES and integer(passes) and passes in LOADS, "invalid extra workload")
+    check(certificate.stat().st_size > 0, "empty calibration certificate")
+    output.mkdir()
+    m = read(hardware)
+    check(set(m) == {"host", "cpu", "cpu_model", "instrument", "ppm", "launches",
+                     "window_s", "valid_from_us", "valid_to_us"}, "wrong hardware fields")
+    build = output / "_build"
+    build.mkdir()
+    spec_obj, _, expected, _ = extra_fixture(build / "fixture", workload, passes=passes)
+    sh_src = build / f"{workload}.short"
+    sh_src.write_text(short_source(workload), encoding="utf-8")
+    subprocess.run([str(compiler), str(sh_src), "compile-native"], cwd=build, check=True,
+                   capture_output=True, text=True, timeout=60)
+    (build / workload).rename(output / "shorthand")
+    cpp_src = build / f"{workload}.cpp"
+    cpp_src.write_text(cpp_source(workload), encoding="utf-8")
+    strict = ["-O3", "-fno-math-errno", "-ffp-contract=off", "-flto"]
+    for peer in PRIMARY:
+        cc = "g++" if peer.startswith("gcc") else "clang++"
+        subprocess.run([cc, "-std=c++17", *strict, str(cpp_src), "-o", str(output / peer)],
+                       check=True, capture_output=True, text=True, timeout=60)
+    binaries = {}
+    for arm in ARMS:
+        p = output / arm
+        p.chmod(0o555)
+        actual = subprocess.check_output([str(p)], input=(build / "fixture/input.txt").read_bytes(), timeout=60)
+        check(actual == expected, f"{arm} output mismatch for {workload}")
+        binaries[arm] = digest(p)
+    shutil.copyfile(certificate, output / "calibration")
+    shutil.copyfile(build / "fixture/input.txt", output / "input.txt")
+    shutil.copyfile(build / "fixture/spec.json", output / "model.json")
+    shutil.copyfile(build / "fixture/oracle.stdout", output / "oracle.stdout")
+    shutil.rmtree(build)
+    m.update(schema=VERSION, revision=revision, workload=workload, passes=passes,
+             rows=WORKLOAD_ROWS[workload], binaries=binaries,
+             source_manifest=digest(output / "model.json"), calibration=digest(certificate),
+             **{"input.txt": digest(output / "input.txt"),
+                "model.json": digest(output / "model.json"),
+                "oracle.stdout": digest(output / "oracle.stdout")})
+    validate_design(m)
+    write(output / "design.json", m)
+    return pin(output)
+
+
+def replay(m, capsule_pin, lock, raw, expected_raw, total_families=1):
+    check(integer(total_families), "invalid family count")
     check(pin(raw) == expected_raw, "independent lab digest mismatch")
     check(lock == lock_pilot(m, capsule_pin, raw / "pilot", lock["pilot"]["raw_sha256"],
                              lock["sessions"], lock["precision"]), "pilot or lock changed")
@@ -278,21 +334,42 @@ def replay(m, capsule_pin, lock, raw, expected_raw):
         sessions.append(current)
         prior = current
     channels = {}
+    bonferroni_m = len(PRIMARY) * len(m["ppm"]) * total_families
     for sensor, ppm in m["ppm"].items():
         peers = {peer: interval([s["channels"][sensor]["pairs"][peer] for s in sessions],
-                                ppm, len(PRIMARY)*len(m["ppm"]),
+                                ppm, bonferroni_m,
                                 m["rows"]*m["passes"]*m["launches"],
                                 orders=[dict(schedule(i))[peer] for i in range(1, len(sessions)+1)])
                  for peer in PRIMARY}
         worst = max(p["upper95"] for p in peers.values())
-        channels[sensor] = dict(peers=peers, largest_upper95=worst,
+        channels[sensor] = dict(peers=peers, largest_upper95=worst, bonferroni_m=bonferroni_m,
                                 decision=("at_least_10_percent" if worst <= 0.90 else
                                           "lower" if worst < 1 else "inconclusive"))
     return dict(schema=VERSION, capsule=capsule_pin, trace_sha256=expected_raw,
                 workload=m["workload"], passes=m["passes"],
                 verified_predictions_per_launch=m["rows"]*m["passes"],
+                total_families=total_families,
                 status="requires_independent_review", sessions=sessions, channels=channels,
                 method="stratified paired session bootstrap, one-sided Bonferroni, approximate",
+                claim_authorized=False, publication_authorized=False)
+
+
+def replay_suite(entries):
+    """Replay multiple family capsules under joint Bonferroni family-wise error control."""
+    check(bool(entries), "empty family suite")
+    total_families = len({e["design"]["workload"] for e in entries})
+    reports = []
+    worst_upper = 0.0
+    for e in entries:
+        rep = replay(e["design"], e["capsule_pin"], e["lock"], e["raw"], e["expected_raw"],
+                     total_families=total_families)
+        reports.append(rep)
+        for ch in rep["channels"].values():
+            worst_upper = max(worst_upper, ch["largest_upper95"])
+    decision = ("at_least_10_percent" if worst_upper <= 0.90 else
+                "lower" if worst_upper < 1.0 else "inconclusive")
+    return dict(schema=VERSION, families=total_families, reports=reports,
+                largest_upper95=worst_upper, joint_decision=decision,
                 claim_authorized=False, publication_authorized=False)
 
 

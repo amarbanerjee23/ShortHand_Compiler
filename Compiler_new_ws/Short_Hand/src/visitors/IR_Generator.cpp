@@ -5,6 +5,7 @@
 #include "../ai_runtime/AI_Types.h"
 
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/MDBuilder.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/TargetSelect.h>
@@ -349,6 +350,29 @@ void IR_Generator::optimizeModuleForNative() {
     MPM.run(*module, MAM);
 }
 
+static bool moduleNeedsExternalCppRuntime(const Module *mod) {
+    if (!mod) return false;
+    for (const Function &fn : mod->functions()) {
+        if (!fn.isDeclaration() || fn.use_empty()) continue;
+        const StringRef n = fn.getName();
+        if (n.starts_with("shorthand_") || n.starts_with("green_ai_") ||
+            n.starts_with("short_ai_") || n.starts_with("short_greenai_")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static BranchInst *createWeightedCondBr(IRBuilder<> &b,
+                                        Value *cond,
+                                        BasicBlock *true_bb,
+                                        BasicBlock *false_bb,
+                                        uint32_t true_w,
+                                        uint32_t false_w) {
+    MDBuilder mdb(ShortGlobalContext);
+    return b.CreateCondBr(cond, true_bb, false_bb, mdb.createBranchWeights(true_w, false_w));
+}
+
 bool IR_Generator::dumpNativeBinary() {
     optimizeModuleForNative();
     if (!dumpBitcode()) return false;
@@ -367,8 +391,15 @@ bool IR_Generator::dumpNativeBinary() {
         else if (v == "3") llc_opt_flag = "-O3";
     }
     std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc") + " " + llc_opt_flag + " -o " + shellQuote(object_file);
-    std::string runtime_lib = resolveShortHandRuntimeLibrary();
+    const bool needs_cpp_runtime = moduleNeedsExternalCppRuntime(module);
+    const char *env_linker = std::getenv("SHORTHAND_NATIVE_LINKER");
+    const bool use_c_driver = !needs_cpp_runtime && (!env_linker || !*env_linker);
+    std::string runtime_lib = needs_cpp_runtime ? resolveShortHandRuntimeLibrary() : "";
+#if !defined(_WIN32)
+    std::string native_linker = use_c_driver ? std::string("clang") : resolveShortHandNativeLinker();
+#else
     std::string native_linker = resolveShortHandNativeLinker();
+#endif
     if (native_linker.empty()) return false;
     std::string cmd_bin = shellQuote(native_linker);
 #if !defined(_WIN32)
@@ -377,8 +408,14 @@ bool IR_Generator::dumpNativeBinary() {
     cmd_bin += " " + shellQuote(object_file);
     if (!runtime_lib.empty()) {
         cmd_bin += " " + shellQuote(runtime_lib);
-    } else {
+    } else if (needs_cpp_runtime) {
         cerr << "No ShortHand runtime library found. Native linking will fail if AI/GreenAI runtime hooks are referenced.\n";
+    } else if (use_c_driver) {
+#if defined(__linux__)
+        cmd_bin += " -Wl,--as-needed -lm";
+#elif !defined(_WIN32)
+        cmd_bin += " -lm";
+#endif
     }
     cmd_bin += " -o " + shellQuote(binary_file);
 
@@ -403,30 +440,46 @@ void IR_Generator::emitRuntimeFailureIf(Value *condition,
     Function *function = Builder.GetInsertBlock()->getParent();
     BasicBlock *fail = BasicBlock::Create(ShortGlobalContext, "runtime_fail", function);
     BasicBlock *cont = BasicBlock::Create(ShortGlobalContext, "runtime_continue", function);
-    Builder.CreateCondBr(asBool(condition), fail, cont);
+    createWeightedCondBr(Builder, asBool(condition), fail, cont, 1, 10000);
 
     Builder.SetInsertPoint(fail);
-    if (Function *flush_fn = ensureFlushStdout()) {
-        Builder.CreateCall(flush_fn, {});
-    }
     const std::string text = "error: [" + code + "] " + message + "\n";
     Value *textValue = Builder.CreateGlobalStringPtr(text, "runtime_error_text");
+
 #if defined(_WIN32)
-    FunctionType *writeType = FunctionType::get(i32Ty(), {i32Ty(), i8PtrTy(), i32Ty()}, false);
-    FunctionCallee writeFn = module->getOrInsertFunction("_write", writeType);
-    Builder.CreateCall(writeFn, {
-        ConstantInt::get(i32Ty(), 2), textValue,
-        ConstantInt::get(i32Ty(), static_cast<std::uint32_t>(text.size()))});
+    Value *lenVal = ConstantInt::get(i32Ty(), static_cast<std::uint32_t>(text.size()));
+    FunctionType *trapTy = FunctionType::get(voidTy(), {i8PtrTy(), i32Ty()}, false);
 #else
-    FunctionType *writeType = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
-    FunctionCallee writeFn = module->getOrInsertFunction("write", writeType);
-    Builder.CreateCall(writeFn, {
-        ConstantInt::get(i32Ty(), 2), textValue,
-        ConstantInt::get(i64Ty(), static_cast<std::uint64_t>(text.size()))});
+    Value *lenVal = ConstantInt::get(i64Ty(), static_cast<std::uint64_t>(text.size()));
+    FunctionType *trapTy = FunctionType::get(voidTy(), {i8PtrTy(), i64Ty()}, false);
 #endif
-    FunctionType *exitType = FunctionType::get(voidTy(), {i32Ty()}, false);
-    FunctionCallee exitFn = module->getOrInsertFunction("exit", exitType);
-    Builder.CreateCall(exitFn, {ConstantInt::get(i32Ty(), 1)});
+    Function *trapFn = module->getFunction("__sh_trap_fail");
+    if (!trapFn) {
+        trapFn = Function::Create(trapTy, GlobalValue::InternalLinkage, "__sh_trap_fail", module);
+        trapFn->addFnAttr(Attribute::NoInline);
+        trapFn->addFnAttr(Attribute::Cold);
+        trapFn->addFnAttr(Attribute::NoReturn);
+        IRBuilder<> tb(BasicBlock::Create(ShortGlobalContext, "entry", trapFn));
+        Argument *msg_arg = trapFn->getArg(0);
+        Argument *len_arg = trapFn->getArg(1);
+        if (Function *flush_fn = ensureFlushStdout()) {
+            tb.CreateCall(flush_fn, {});
+        }
+#if defined(_WIN32)
+        FunctionType *writeType = FunctionType::get(i32Ty(), {i32Ty(), i8PtrTy(), i32Ty()}, false);
+        FunctionCallee writeFn = module->getOrInsertFunction("_write", writeType);
+#else
+        FunctionType *writeType = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
+        FunctionCallee writeFn = module->getOrInsertFunction("write", writeType);
+#endif
+        tb.CreateCall(writeFn, {ConstantInt::get(i32Ty(), 2), msg_arg, len_arg});
+        FunctionType *exitType = FunctionType::get(voidTy(), {i32Ty()}, false);
+        FunctionCallee exitFn = module->getOrInsertFunction("exit", exitType);
+        tb.CreateCall(exitFn, {ConstantInt::get(i32Ty(), 1)});
+        tb.CreateUnreachable();
+    }
+    CallInst *trapCall = Builder.CreateCall(trapFn, {textValue, lenVal});
+    trapCall->setDoesNotReturn();
     Builder.CreateUnreachable();
 
     Builder.SetInsertPoint(cont);
@@ -902,6 +955,7 @@ void IR_Generator::promoteConstantGlobalArrays() {
         gv.setInitializer(ConstantArray::get(arr_ty, elems));
         gv.setConstant(true);
         gv.setUnnamedAddr(GlobalValue::UnnamedAddr::Local);
+        gv.setAlignment(MaybeAlign(64));
 
         for (StoreInst *st : stores_to_erase) {
             Value *ptr = st->getPointerOperand();
@@ -933,7 +987,8 @@ FunctionCallee IR_Generator::inputByteReader() {
     if (auto *existing = module->getFunction(reader_name)) return existing;
 
     Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
-    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 65536);
+    constexpr std::uint64_t kStdinBufSize = 8192;
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, kStdinBufSize);
     GlobalVariable *buf_gv = new GlobalVariable(
         *module, buf_arr_ty, false, GlobalValue::InternalLinkage,
         ConstantAggregateZero::get(buf_arr_ty), "__sh_stdin_buf");
@@ -952,6 +1007,7 @@ FunctionCallee IR_Generator::inputByteReader() {
     FunctionCallee posix_read = module->getOrInsertFunction("read", read_type);
 
     Function *reader_fn = Function::Create(type, GlobalValue::InternalLinkage, reader_name, module);
+    reader_fn->addFnAttr(Attribute::AlwaysInline);
     IRBuilder<> b(ShortGlobalContext);
     BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
     BasicBlock *hit_bb = BasicBlock::Create(ShortGlobalContext, "hit", reader_fn);
@@ -963,7 +1019,7 @@ FunctionCallee IR_Generator::inputByteReader() {
     Value *pos = b.CreateLoad(i32Ty(), pos_gv, "pos");
     Value *len = b.CreateLoad(i32Ty(), len_gv, "len");
     Value *has_byte = b.CreateICmpSLT(pos, len, "has_byte");
-    b.CreateCondBr(has_byte, hit_bb, refill_bb);
+    createWeightedCondBr(b, has_byte, hit_bb, refill_bb, 10000, 1);
 
     b.SetInsertPoint(hit_bb);
     Value *byte_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), pos}, "byte_ptr");
@@ -976,10 +1032,10 @@ FunctionCallee IR_Generator::inputByteReader() {
     Value *n_read = b.CreateCall(posix_read, {
         ConstantInt::get(i32Ty(), 0, true),
         buf_base,
-        ConstantInt::get(i64Ty(), 65536, false)
+        ConstantInt::get(i64Ty(), kStdinBufSize, false)
     }, "n_read");
     Value *eof_or_err = b.CreateICmpSLE(n_read, ConstantInt::get(i64Ty(), 0, true), "eof_or_err");
-    b.CreateCondBr(eof_or_err, eof_bb, ok_bb);
+    createWeightedCondBr(b, eof_or_err, eof_bb, ok_bb, 1, 10000);
 
     b.SetInsertPoint(eof_bb);
     b.CreateRet(ConstantInt::get(i32Ty(), -1, true));
@@ -1032,7 +1088,7 @@ Function *IR_Generator::ensureFastReadI32() {
     Value *ch_ws = b.CreateCall(getchar_fn, {}, "ch_ws");
     b.CreateStore(ch_ws, c_slot);
     Value *is_eof = b.CreateICmpSLT(ch_ws, ConstantInt::get(i32Ty(), 0, true), "is_eof");
-    b.CreateCondBr(is_eof, eof_bb, ws_check_bb);
+    createWeightedCondBr(b, is_eof, eof_bb, ws_check_bb, 1, 1000);
 
     b.SetInsertPoint(eof_bb);
     b.CreateRet(def_arg);
@@ -1040,7 +1096,7 @@ Function *IR_Generator::ensureFastReadI32() {
     b.SetInsertPoint(ws_check_bb);
     Value *ch_chk = b.CreateLoad(i32Ty(), c_slot, "ch_chk");
     Value *is_ws = b.CreateICmpSLE(ch_chk, ConstantInt::get(i32Ty(), 32, true), "is_ws");
-    b.CreateCondBr(is_ws, ws_loop_bb, sign_check_bb);
+    createWeightedCondBr(b, is_ws, ws_loop_bb, sign_check_bb, 1, 10);
 
     b.SetInsertPoint(sign_check_bb);
     Value *ch_sgn = b.CreateLoad(i32Ty(), c_slot, "ch_sgn");
@@ -1048,7 +1104,7 @@ Function *IR_Generator::ensureFastReadI32() {
     Value *is_plus = b.CreateICmpEQ(ch_sgn, ConstantInt::get(i32Ty(), 43, true), "is_plus");
     b.CreateStore(is_minus, neg_slot);
     Value *has_sign = b.CreateOr(is_minus, is_plus, "has_sign");
-    b.CreateCondBr(has_sign, sign_adv_bb, digit_loop_bb);
+    createWeightedCondBr(b, has_sign, sign_adv_bb, digit_loop_bb, 1, 20);
 
     b.SetInsertPoint(sign_adv_bb);
     Value *ch_after = b.CreateCall(getchar_fn, {}, "ch_after");
@@ -1059,7 +1115,7 @@ Function *IR_Generator::ensureFastReadI32() {
     Value *ch_cur = b.CreateLoad(i32Ty(), c_slot, "ch_cur");
     Value *dig = b.CreateSub(ch_cur, ConstantInt::get(i32Ty(), 48, true), "dig");
     Value *is_dig = b.CreateICmpULT(dig, ConstantInt::get(i32Ty(), 10, false), "is_dig");
-    b.CreateCondBr(is_dig, digit_body_bb, done_bb);
+    createWeightedCondBr(b, is_dig, digit_body_bb, done_bb, 10, 1);
 
     b.SetInsertPoint(digit_body_bb);
     Value *ch_body = b.CreateLoad(i32Ty(), c_slot, "ch_body");
@@ -1113,11 +1169,26 @@ Function *IR_Generator::ensureFastReadF64() {
     }
 
     FunctionType *fn_type = FunctionType::get(f64Ty(), {f64Ty()}, false);
-    Function *reader_fn = Function::Create(fn_type, GlobalValue::InternalLinkage, "__sh_read_f64", module);
-    Argument *def_arg = reader_fn->getArg(0);
+    FunctionCallee getchar_fn = inputByteReader();
+    const bool has_fast_wrapper =
+#if !defined(_WIN32)
+        (!specialize_veda_input && stdin_buffer != nullptr);
+#else
+        false;
+#endif
+
+    Function *slow_fn = Function::Create(
+        fn_type,
+        GlobalValue::InternalLinkage,
+        has_fast_wrapper ? "__sh_read_f64_slow" : "__sh_read_f64",
+        module);
+    if (has_fast_wrapper) {
+        slow_fn->addFnAttr(Attribute::NoInline);
+        slow_fn->addFnAttr(Attribute::Cold);
+    }
+    Argument *def_arg = slow_fn->getArg(0);
     def_arg->setName("default_val");
 
-    FunctionCallee getchar_fn = inputByteReader();
     FunctionType *strtod_type = FunctionType::get(f64Ty(), {i8PtrTy(), i8PtrTy()}, false);
     FunctionCallee strtod_fn = module->getOrInsertFunction("strtod", strtod_type);
 
@@ -1125,25 +1196,25 @@ Function *IR_Generator::ensureFastReadF64() {
     ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 64);
 
     IRBuilder<> b(ShortGlobalContext);
-    BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
-    BasicBlock *ws_loop_bb = BasicBlock::Create(ShortGlobalContext, "ws_loop", reader_fn);
-    BasicBlock *ws_check_bb = BasicBlock::Create(ShortGlobalContext, "ws_check", reader_fn);
-    BasicBlock *eof_bb = BasicBlock::Create(ShortGlobalContext, "eof", reader_fn);
-    BasicBlock *sign_check_bb = BasicBlock::Create(ShortGlobalContext, "sign_check", reader_fn);
-    BasicBlock *sign_adv_bb = BasicBlock::Create(ShortGlobalContext, "sign_adv", reader_fn);
-    BasicBlock *parse_loop_bb = BasicBlock::Create(ShortGlobalContext, "parse_loop", reader_fn);
-    BasicBlock *buf_store_bb = BasicBlock::Create(ShortGlobalContext, "buf_store", reader_fn);
-    BasicBlock *buf_overflow_bb = BasicBlock::Create(ShortGlobalContext, "buf_overflow", reader_fn);
-    BasicBlock *char_dispatch_bb = BasicBlock::Create(ShortGlobalContext, "char_dispatch", reader_fn);
-    BasicBlock *digit_bb = BasicBlock::Create(ShortGlobalContext, "digit_bb", reader_fn);
-    BasicBlock *frac_inc_bb = BasicBlock::Create(ShortGlobalContext, "frac_inc", reader_fn);
-    BasicBlock *non_digit_bb = BasicBlock::Create(ShortGlobalContext, "non_digit", reader_fn);
-    BasicBlock *dot_bb = BasicBlock::Create(ShortGlobalContext, "dot_bb", reader_fn);
-    BasicBlock *other_char_bb = BasicBlock::Create(ShortGlobalContext, "other_char", reader_fn);
-    BasicBlock *next_char_bb = BasicBlock::Create(ShortGlobalContext, "next_char", reader_fn);
-    BasicBlock *finish_check_bb = BasicBlock::Create(ShortGlobalContext, "finish_check", reader_fn);
-    BasicBlock *fast_path_bb = BasicBlock::Create(ShortGlobalContext, "fast_path", reader_fn);
-    BasicBlock *strtod_bb = BasicBlock::Create(ShortGlobalContext, "strtod_fallback", reader_fn);
+    BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", slow_fn);
+    BasicBlock *ws_loop_bb = BasicBlock::Create(ShortGlobalContext, "ws_loop", slow_fn);
+    BasicBlock *ws_check_bb = BasicBlock::Create(ShortGlobalContext, "ws_check", slow_fn);
+    BasicBlock *eof_bb = BasicBlock::Create(ShortGlobalContext, "eof", slow_fn);
+    BasicBlock *sign_check_bb = BasicBlock::Create(ShortGlobalContext, "sign_check", slow_fn);
+    BasicBlock *sign_adv_bb = BasicBlock::Create(ShortGlobalContext, "sign_adv", slow_fn);
+    BasicBlock *parse_loop_bb = BasicBlock::Create(ShortGlobalContext, "parse_loop", slow_fn);
+    BasicBlock *buf_store_bb = BasicBlock::Create(ShortGlobalContext, "buf_store", slow_fn);
+    BasicBlock *buf_overflow_bb = BasicBlock::Create(ShortGlobalContext, "buf_overflow", slow_fn);
+    BasicBlock *char_dispatch_bb = BasicBlock::Create(ShortGlobalContext, "char_dispatch", slow_fn);
+    BasicBlock *digit_bb = BasicBlock::Create(ShortGlobalContext, "digit_bb", slow_fn);
+    BasicBlock *frac_inc_bb = BasicBlock::Create(ShortGlobalContext, "frac_inc", slow_fn);
+    BasicBlock *non_digit_bb = BasicBlock::Create(ShortGlobalContext, "non_digit", slow_fn);
+    BasicBlock *dot_bb = BasicBlock::Create(ShortGlobalContext, "dot_bb", slow_fn);
+    BasicBlock *other_char_bb = BasicBlock::Create(ShortGlobalContext, "other_char", slow_fn);
+    BasicBlock *next_char_bb = BasicBlock::Create(ShortGlobalContext, "next_char", slow_fn);
+    BasicBlock *finish_check_bb = BasicBlock::Create(ShortGlobalContext, "finish_check", slow_fn);
+    BasicBlock *fast_path_bb = BasicBlock::Create(ShortGlobalContext, "fast_path", slow_fn);
+    BasicBlock *strtod_bb = BasicBlock::Create(ShortGlobalContext, "strtod_fallback", slow_fn);
 
     b.SetInsertPoint(entry_bb);
     AllocaInst *c_slot = b.CreateAlloca(i32Ty(), nullptr, "c_slot");
@@ -1156,43 +1227,6 @@ Function *IR_Generator::ensureFastReadF64() {
     AllocaInst *fallback_slot = b.CreateAlloca(i1Ty(), nullptr, "fallback_slot");
     AllocaInst *len_slot = b.CreateAlloca(i32Ty(), nullptr, "len_slot");
     AllocaInst *buf_slot = b.CreateAlloca(buf_arr_ty, nullptr, "buf_slot");
-
-    // Parse short unsigned integer tokens directly out of our input buffer.
-    // Commit the cursor only when the complete token AND delimiter are in
-    // this buffer. Refills, EOF, signs, exponents and fractional inputs keep
-    // the general parser and its exact fallback behavior.
-#if !defined(_WIN32)
-    if (!specialize_veda_input && stdin_buffer) {
-        BasicBlock *probe = BasicBlock::Create(ShortGlobalContext, "integer_probe", reader_fn);
-        BasicBlock *accept = BasicBlock::Create(ShortGlobalContext, "integer_accept", reader_fn);
-        BasicBlock *general = BasicBlock::Create(ShortGlobalContext, "general_number", reader_fn);
-        Value *pos = b.CreateLoad(i32Ty(), stdin_position);
-        Value *end = b.CreateLoad(i32Ty(), stdin_length);
-        b.CreateCondBr(b.CreateICmpUGE(b.CreateSub(end, pos), b.getInt32(3)), probe, general);
-
-        b.SetInsertPoint(probe);
-        auto byte = [&](unsigned offset) {
-            Value *index = b.CreateAdd(pos, b.getInt32(offset));
-            Value *ptr = b.CreateInBoundsGEP(stdin_buffer->getValueType(), stdin_buffer, {b.getInt32(0), index});
-            return b.CreateZExt(b.CreateLoad(i8_ty, ptr), i32Ty());
-        };
-        Value *first = b.CreateSub(byte(0), b.getInt32('0'));
-        Value *next = byte(1);
-        Value *second = b.CreateSub(next, b.getInt32('0'));
-        Value *single = b.CreateICmpULE(next, b.getInt32(32));
-        Value *pair = b.CreateAnd(b.CreateICmpULT(second, b.getInt32(10)),
-                                  b.CreateICmpULE(byte(2), b.getInt32(32)));
-        b.CreateCondBr(b.CreateAnd(b.CreateICmpULT(first, b.getInt32(10)),
-                                    b.CreateOr(single, pair)), accept, general);
-
-        b.SetInsertPoint(accept);
-        Value *digits = b.CreateAdd(b.CreateMul(first, b.getInt32(10)), second);
-        Value *advance = b.CreateSelect(single, b.getInt32(2), b.getInt32(3));
-        b.CreateStore(b.CreateAdd(pos, advance), stdin_position);
-        b.CreateRet(b.CreateUIToFP(b.CreateSelect(single, first, digits), f64Ty()));
-        b.SetInsertPoint(general);
-    }
-#endif
 
     b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), neg_slot);
     b.CreateStore(ConstantInt::get(i64Ty(), 0, false), mant_slot);
@@ -1330,6 +1364,64 @@ Function *IR_Generator::ensureFastReadF64() {
     Value *has_any = b.CreateICmpSGT(len_fin, ConstantInt::get(i32Ty(), 0, true), "has_any");
     b.CreateRet(b.CreateSelect(has_any, strtod_res, def_arg, "fallback_res"));
 
+    if (!has_fast_wrapper) return slow_fn;
+
+    Function *reader_fn = Function::Create(fn_type, GlobalValue::InternalLinkage, "__sh_read_f64", module);
+    reader_fn->addFnAttr(Attribute::AlwaysInline);
+    Argument *fast_def_arg = reader_fn->getArg(0);
+    fast_def_arg->setName("default_val");
+
+    BasicBlock *f_entry = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
+    BasicBlock *f_dig0 = BasicBlock::Create(ShortGlobalContext, "dig0", reader_fn);
+    BasicBlock *f_dig1 = BasicBlock::Create(ShortGlobalContext, "dig1", reader_fn);
+    BasicBlock *f_dig2 = BasicBlock::Create(ShortGlobalContext, "dig2", reader_fn);
+    BasicBlock *f_accept1 = BasicBlock::Create(ShortGlobalContext, "accept1", reader_fn);
+    BasicBlock *f_accept2 = BasicBlock::Create(ShortGlobalContext, "accept2", reader_fn);
+    BasicBlock *f_slow = BasicBlock::Create(ShortGlobalContext, "slow", reader_fn);
+
+    auto loadBufByte = [&](Value *idx_val, const char *nm) -> Value * {
+        Value *ptr = b.CreateInBoundsGEP(stdin_buffer->getValueType(), stdin_buffer, {b.getInt32(0), idx_val});
+        return b.CreateZExt(b.CreateLoad(i8_ty, ptr, nm), i32Ty());
+    };
+
+    b.SetInsertPoint(f_entry);
+    Value *pos0 = b.CreateLoad(i32Ty(), stdin_position, "pos0");
+    Value *end0 = b.CreateLoad(i32Ty(), stdin_length, "end0");
+    Value *avail = b.CreateSub(end0, pos0, "avail");
+    createWeightedCondBr(b, b.CreateICmpSGE(avail, b.getInt32(3), "avail_ok"), f_dig0, f_slow, 10000, 1);
+
+    b.SetInsertPoint(f_dig0);
+    Value *b0 = loadBufByte(pos0, "b0");
+    Value *d0 = b.CreateSub(b0, b.getInt32('0'), "d0");
+    createWeightedCondBr(b, b.CreateICmpULT(d0, b.getInt32(10), "is_d0"), f_dig1, f_slow, 10000, 1);
+
+    b.SetInsertPoint(f_dig1);
+    Value *b1 = loadBufByte(b.CreateAdd(pos0, b.getInt32(1), "p1"), "b1");
+    createWeightedCondBr(b, b.CreateICmpULE(b1, b.getInt32(32), "delim1"), f_accept1, f_dig2, 50, 50);
+
+    b.SetInsertPoint(f_accept1);
+    b.CreateStore(b.CreateAdd(pos0, b.getInt32(2), "np1"), stdin_position);
+    b.CreateRet(b.CreateUIToFP(d0, f64Ty(), "f_acc1"));
+
+    b.SetInsertPoint(f_dig2);
+    Value *d1 = b.CreateSub(b1, b.getInt32('0'), "d1");
+    Value *b2 = loadBufByte(b.CreateAdd(pos0, b.getInt32(2), "p2"), "b2");
+    Value *ok2 = b.CreateAnd(
+        b.CreateICmpULT(d1, b.getInt32(10), "is_d1"),
+        b.CreateICmpULE(b2, b.getInt32(32), "delim2"),
+        "ok2");
+    createWeightedCondBr(b, ok2, f_accept2, f_slow, 10000, 1);
+
+    b.SetInsertPoint(f_accept2);
+    Value *val2 = b.CreateAdd(b.CreateMul(d0, b.getInt32(10)), d1, "val2");
+    b.CreateStore(b.CreateAdd(pos0, b.getInt32(3), "np2"), stdin_position);
+    b.CreateRet(b.CreateUIToFP(val2, f64Ty(), "f_acc2"));
+
+    b.SetInsertPoint(f_slow);
+    CallInst *slow_call = b.CreateCall(slow_fn, {fast_def_arg}, "slow_val");
+    slow_call->setTailCallKind(CallInst::TCK_Tail);
+    b.CreateRet(slow_call);
+
     return reader_fn;
 }
 
@@ -1342,7 +1434,8 @@ Function *IR_Generator::ensureFlushStdout() {
     if (Function *existing = module->getFunction(flush_name)) return existing;
 
     Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
-    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 65536);
+    constexpr std::uint64_t kStdoutBufSize = 4096;
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, kStdoutBufSize);
     GlobalVariable *buf_gv = module->getNamedGlobal("__sh_stdout_buf");
     if (!buf_gv) {
         buf_gv = new GlobalVariable(
@@ -1359,6 +1452,8 @@ Function *IR_Generator::ensureFlushStdout() {
 
     FunctionType *flush_ty = FunctionType::get(voidTy(), {}, false);
     Function *flush_fn = Function::Create(flush_ty, GlobalValue::InternalLinkage, flush_name, module);
+    flush_fn->addFnAttr(Attribute::NoInline);
+    flush_fn->addFnAttr(Attribute::Cold);
 
     FunctionType *fflush_ty = FunctionType::get(i32Ty(), {i8PtrTy()}, false);
     FunctionCallee fflush_fn = module->getOrInsertFunction("fflush", fflush_ty);
@@ -1427,11 +1522,12 @@ Function *IR_Generator::ensureFastPrintI32() {
     GlobalVariable *buf_gv = module->getNamedGlobal("__sh_stdout_buf");
     GlobalVariable *pos_gv = module->getNamedGlobal("__sh_stdout_pos");
     Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
-    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 65536);
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 4096);
     ArrayType *tmp_arr_ty = ArrayType::get(i8_ty, 16);
 
     FunctionType *print_ty = FunctionType::get(voidTy(), {i32Ty(), i32Ty()}, false);
     Function *print_fn = Function::Create(print_ty, GlobalValue::InternalLinkage, print_name, module);
+    print_fn->addFnAttr(Attribute::AlwaysInline);
     Argument *val_arg = print_fn->getArg(0);
     Argument *sep_arg = print_fn->getArg(1);
     val_arg->setName("val");
@@ -1448,8 +1544,8 @@ Function *IR_Generator::ensureFastPrintI32() {
     b.SetInsertPoint(entry_bb);
     AllocaInst *tmp = b.CreateAlloca(tmp_arr_ty, nullptr, "tmp");
     Value *pos0 = b.CreateLoad(i32Ty(), pos_gv, "pos0");
-    Value *need_flush = b.CreateICmpSGT(pos0, ConstantInt::get(i32Ty(), 65500, true), "need_flush");
-    b.CreateCondBr(need_flush, do_flush_bb, after_flush_bb);
+    Value *need_flush = b.CreateICmpSGT(pos0, ConstantInt::get(i32Ty(), 4060, true), "need_flush");
+    createWeightedCondBr(b, need_flush, do_flush_bb, after_flush_bb, 1, 10000);
 
     b.SetInsertPoint(do_flush_bb);
     b.CreateCall(flush_fn, {});
@@ -1748,7 +1844,7 @@ void IR_Generator::localizeMainOnlyGlobals() {
 
     for (GlobalVariable &gv : module->globals()) {
         if (!gv.hasInternalLinkage() || gv.isConstant() || !gv.hasInitializer()) continue;
-        if (!isa<ConstantAggregateZero>(gv.getInitializer())) continue;
+        if (!gv.getInitializer()->isNullValue()) continue;
         const std::string name = gv.getName().str();
         if (name.rfind("__sh", 0) == 0 || name.rfind("shorthand_ai_", 0) == 0 || name.rfind("string_literal", 0) == 0) {
             continue;
@@ -2560,6 +2656,471 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
     return true;
 }
 
+bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
+    if (!for_statement || !for_statement->for_block || blockHasDeclOrNonLocalControl(for_statement->for_block)) return false;
+    auto *outer_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(for_statement->variable);
+    auto *outer_from = dynamic_cast<AST_LITERAL *>(for_statement->from);
+    auto *outer_step = dynamic_cast<AST_LITERAL *>(for_statement->step);
+    auto *outer_to = dynamic_cast<AST_LITERAL *>(for_statement->to);
+    if (!outer_var || !outer_from || !outer_step || !outer_to) return false;
+    const int M0 = outer_from->int_literal;
+    const int M1 = outer_to->int_literal;
+    if (M0 < 0 || outer_step->int_literal != 4 || M1 <= M0 || ((M1 - M0) % 4) != 0) return false;
+    if (variableType(outer_var->variable_name, false) != ShortType::Int) return false;
+
+    const auto &stmts = for_statement->for_block->statements;
+    if (stmts.size() < 9 || stmts.size() > 14) return false;
+
+    std::array<AST_ASSIGNMENT_RULE *, 4> init_assigns{};
+    std::array<AST_SIMPLE_VARIABLE *, 4> acc_vars{};
+    std::set<std::string> acc_names;
+    for (int c = 0; c < 4; ++c) {
+        init_assigns[c] = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmts[static_cast<std::size_t>(c)]);
+        if (!init_assigns[c]) return false;
+        acc_vars[c] = dynamic_cast<AST_SIMPLE_VARIABLE *>(init_assigns[c]->variable);
+        if (!acc_vars[c] || variableType(acc_vars[c]->variable_name, false) != ShortType::Float) return false;
+        if (acc_vars[c]->variable_name == outer_var->variable_name) return false;
+        if (!acc_names.insert(acc_vars[c]->variable_name).second) return false;
+        if (expressionContainsCall(init_assigns[c]->expression)) return false;
+    }
+
+    std::size_t idx_pos = 4;
+    AST_SIMPLE_VARIABLE *pre_inner_var = nullptr;
+    if (dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmts[4]) == nullptr) {
+        auto *pre_assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmts[4]);
+        if (!pre_assign) return false;
+        pre_inner_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(pre_assign->variable);
+        auto *pre_lit = dynamic_cast<AST_LITERAL *>(pre_assign->expression);
+        if (!pre_inner_var || !pre_lit || pre_lit->int_literal != 0) return false;
+        idx_pos = 5;
+    }
+    if (idx_pos + 1 >= stmts.size()) return false;
+
+    auto *inner_loop = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmts[idx_pos]);
+    if (!inner_loop || !inner_loop->for_block || blockHasDeclOrNonLocalControl(inner_loop->for_block)) return false;
+    auto *inner_var = dynamic_cast<AST_SIMPLE_VARIABLE *>(inner_loop->variable);
+    auto *inner_from = dynamic_cast<AST_LITERAL *>(inner_loop->from);
+    auto *inner_step = dynamic_cast<AST_LITERAL *>(inner_loop->step);
+    auto *inner_to = dynamic_cast<AST_LITERAL *>(inner_loop->to);
+    if (!inner_var || !inner_from || !inner_step || !inner_to) return false;
+    if (pre_inner_var && pre_inner_var->variable_name != inner_var->variable_name) return false;
+    if (inner_from->int_literal != 0 || inner_step->int_literal != 1 || inner_to->int_literal < 1) return false;
+    if (variableType(inner_var->variable_name, false) != ShortType::Int) return false;
+    if (inner_var->variable_name == outer_var->variable_name || acc_names.count(inner_var->variable_name) > 0) return false;
+    const int K = inner_to->int_literal;
+
+    const auto &inner_stmts = inner_loop->for_block->statements;
+    if (inner_stmts.size() != 4) return false;
+
+    std::function<bool(AST_EXPRESSION_RULE *, AST_EXPRESSION_RULE *)> sameExpr =
+        [&](AST_EXPRESSION_RULE *a, AST_EXPRESSION_RULE *b) -> bool {
+        if (a == b) return true;
+        if (!a || !b) return false;
+        if (auto *la = dynamic_cast<AST_LITERAL *>(a)) {
+            auto *lb = dynamic_cast<AST_LITERAL *>(b);
+            return lb && la->int_literal == lb->int_literal;
+        }
+        if (auto *fa = dynamic_cast<AST_FLOAT_LITERAL *>(a)) {
+            auto *fb = dynamic_cast<AST_FLOAT_LITERAL *>(b);
+            return fb && fa->value == fb->value && std::signbit(fa->value) == std::signbit(fb->value);
+        }
+        if (auto *sa = dynamic_cast<AST_SIMPLE_VARIABLE *>(a)) {
+            auto *sb = dynamic_cast<AST_SIMPLE_VARIABLE *>(b);
+            return sb && sa->variable_name == sb->variable_name;
+        }
+        if (auto *aa = dynamic_cast<AST_ARRAY_VARIABLE *>(a)) {
+            auto *ab = dynamic_cast<AST_ARRAY_VARIABLE *>(b);
+            return ab && aa->tensor_element == ab->tensor_element &&
+                   aa->array_name == ab->array_name && sameExpr(aa->index, ab->index);
+        }
+        if (auto *ua = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(a)) {
+            auto *ub = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(b);
+            return ub && ua->op == ub->op && sameExpr(ua->expression, ub->expression);
+        }
+        if (auto *ba = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(a)) {
+            auto *bb = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(b);
+            return bb && ba->op == bb->op && sameExpr(ba->left, bb->left) && sameExpr(ba->right, bb->right);
+        }
+        return false;
+    };
+
+    auto extractOffset = [](AST_EXPRESSION_RULE *e, AST_EXPRESSION_RULE *&base, int &off) {
+        if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(e)) {
+            if (bin->op == PLUS) {
+                if (auto *rlit = dynamic_cast<AST_LITERAL *>(bin->right)) {
+                    base = bin->left;
+                    off = rlit->int_literal;
+                    return;
+                }
+            }
+        }
+        base = e;
+        off = 0;
+    };
+
+    AST_EXPRESSION_RULE *inv_expr = nullptr;
+    AST_EXPRESSION_RULE *w_base_expr = nullptr;
+    std::string w_name;
+    bool inv_is_left = true;
+    std::array<AST_ARRAY_VARIABLE *, 4> w_vars{};
+    for (int c = 0; c < 4; ++c) {
+        auto *upd = dynamic_cast<AST_ASSIGNMENT_RULE *>(inner_stmts[static_cast<std::size_t>(c)]);
+        if (!upd) return false;
+        auto *lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(upd->variable);
+        if (!lhs || lhs->variable_name != acc_vars[c]->variable_name) return false;
+        auto *add = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(upd->expression);
+        if (!add || add->op != PLUS) return false;
+        auto *acc_lhs = dynamic_cast<AST_SIMPLE_VARIABLE *>(add->left);
+        if (!acc_lhs || acc_lhs->variable_name != acc_vars[c]->variable_name) return false;
+        auto *mul = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(add->right);
+        if (!mul || mul->op != MULTIPLY) return false;
+
+        AST_ARRAY_VARIABLE *w_cand = dynamic_cast<AST_ARRAY_VARIABLE *>(mul->right);
+        AST_EXPRESSION_RULE *inv_cand = mul->left;
+        bool cand_left = true;
+        if (!w_cand || w_cand->tensor_element) {
+            w_cand = dynamic_cast<AST_ARRAY_VARIABLE *>(mul->left);
+            inv_cand = mul->right;
+            cand_left = false;
+        }
+        if (!w_cand || w_cand->tensor_element || variableType(w_cand->array_name, true) != ShortType::Float) return false;
+        if (expressionContainsCall(inv_cand) || expressionReferencesVar(inv_cand, outer_var->variable_name) ||
+            expressionReferencesAnyVar(inv_cand, acc_names)) {
+            return false;
+        }
+        AST_EXPRESSION_RULE *base = nullptr;
+        int off = -1;
+        extractOffset(w_cand->index, base, off);
+        if (off != c) return false;
+        if (c == 0) {
+            inv_expr = inv_cand;
+            w_base_expr = base;
+            w_name = w_cand->array_name;
+            inv_is_left = cand_left;
+        } else {
+            if (cand_left != inv_is_left || w_cand->array_name != w_name ||
+                !sameExpr(inv_expr, inv_cand) || !sameExpr(w_base_expr, base)) {
+                return false;
+            }
+        }
+        w_vars[c] = w_cand;
+    }
+
+    Value *w_local_ptr = symbol_table_obj.return_locals(w_name);
+    GlobalVariable *w_gv_ptr = module->getNamedGlobal(w_name);
+    Value *w_ptr = w_local_ptr ? w_local_ptr : w_gv_ptr;
+    Type *w_stored_ty = nullptr;
+    if (auto *al = dyn_cast_or_null<AllocaInst>(w_local_ptr)) w_stored_ty = al->getAllocatedType();
+    else if (w_gv_ptr) w_stored_ty = w_gv_ptr->getValueType();
+    auto *w_arr_ty = dyn_cast_or_null<ArrayType>(w_stored_ty);
+    if (!w_ptr || !w_arr_ty) return false;
+
+    enum class Step4Ep { Store, ReluStore, Argmax };
+    Step4Ep ep_kind = Step4Ep::Store;
+    const std::size_t rem = stmts.size() - (idx_pos + 1);
+    std::string out_name;
+    AST_EXPRESSION_RULE *out_base_expr = nullptr;
+    std::array<AST_ARRAY_VARIABLE *, 4> out_vars{};
+    Value *out_ptr = nullptr;
+    ArrayType *out_arr_ty = nullptr;
+    AST_SIMPLE_VARIABLE *max_var = nullptr;
+    AST_SIMPLE_VARIABLE *best_var = nullptr;
+
+    auto matchVarPlusC = [&](AST_EXPRESSION_RULE *e, int c) -> bool {
+        AST_EXPRESSION_RULE *b = nullptr;
+        int off = -1;
+        extractOffset(e, b, off);
+        auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(b);
+        return sv && sv->variable_name == outer_var->variable_name && off == c;
+    };
+
+    if (rem == 4 || rem == 8) {
+        bool maybe_argmax = (rem == 8 && dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 2]) != nullptr);
+        if (maybe_argmax) {
+            for (int c = 0; c < 4; ++c) {
+                auto *if_z = dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 1 + static_cast<std::size_t>(2 * c)]);
+                auto *if_m = dynamic_cast<AST_IF_STATEMENT *>(stmts[idx_pos + 2 + static_cast<std::size_t>(2 * c)]);
+                if (!if_z || !if_m || !if_z->if_block || !if_m->if_block ||
+                    blockHasDeclOrNonLocalControl(if_z->if_block) || blockHasDeclOrNonLocalControl(if_m->if_block)) {
+                    return false;
+                }
+                auto *cz = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(if_z->condition);
+                auto *zl = cz ? dynamic_cast<AST_LITERAL *>(cz->right) : nullptr;
+                if (!cz || cz->op != EQUAL || !zl || zl->int_literal != 0 || !matchVarPlusC(cz->left, c)) return false;
+                if (if_z->if_block->statements.size() != 1) return false;
+                auto *za = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_z->if_block->statements[0]);
+                auto *zm = za ? dynamic_cast<AST_SIMPLE_VARIABLE *>(za->variable) : nullptr;
+                auto *zr = za ? dynamic_cast<AST_SIMPLE_VARIABLE *>(za->expression) : nullptr;
+                if (!zm || !zr || zr->variable_name != acc_vars[c]->variable_name ||
+                    variableType(zm->variable_name, false) != ShortType::Float) {
+                    return false;
+                }
+                if (c == 0) max_var = zm;
+                else if (zm->variable_name != max_var->variable_name) return false;
+
+                auto *cm = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(if_m->condition);
+                auto *cml = cm ? dynamic_cast<AST_SIMPLE_VARIABLE *>(cm->left) : nullptr;
+                auto *cmr = cm ? dynamic_cast<AST_SIMPLE_VARIABLE *>(cm->right) : nullptr;
+                if (!cm || cm->op != GREATER || !cml || !cmr ||
+                    cml->variable_name != acc_vars[c]->variable_name ||
+                    cmr->variable_name != max_var->variable_name) {
+                    return false;
+                }
+                if (if_m->if_block->statements.size() != 2) return false;
+                auto *ma = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_m->if_block->statements[0]);
+                auto *ba = dynamic_cast<AST_ASSIGNMENT_RULE *>(if_m->if_block->statements[1]);
+                auto *ml = ma ? dynamic_cast<AST_SIMPLE_VARIABLE *>(ma->variable) : nullptr;
+                auto *mr = ma ? dynamic_cast<AST_SIMPLE_VARIABLE *>(ma->expression) : nullptr;
+                auto *bv = ba ? dynamic_cast<AST_SIMPLE_VARIABLE *>(ba->variable) : nullptr;
+                if (!ml || !mr || !bv || ml->variable_name != max_var->variable_name ||
+                    mr->variable_name != acc_vars[c]->variable_name ||
+                    !matchVarPlusC(ba->expression, c) ||
+                    variableType(bv->variable_name, false) != ShortType::Int) {
+                    return false;
+                }
+                if (c == 0) best_var = bv;
+                else if (bv->variable_name != best_var->variable_name) return false;
+            }
+            if (!max_var || !best_var || max_var->variable_name == best_var->variable_name ||
+                max_var->variable_name == outer_var->variable_name || best_var->variable_name == outer_var->variable_name ||
+                max_var->variable_name == inner_var->variable_name || best_var->variable_name == inner_var->variable_name ||
+                acc_names.count(max_var->variable_name) > 0 || acc_names.count(best_var->variable_name) > 0) {
+                return false;
+            }
+            ep_kind = Step4Ep::Argmax;
+        } else {
+            const std::size_t stride = (rem == 8) ? 2 : 1;
+            ep_kind = (rem == 8) ? Step4Ep::ReluStore : Step4Ep::Store;
+            for (int c = 0; c < 4; ++c) {
+                const std::size_t base_s = idx_pos + 1 + static_cast<std::size_t>(c) * stride;
+                if (rem == 8) {
+                    auto *rif = dynamic_cast<AST_IF_STATEMENT *>(stmts[base_s]);
+                    if (!rif || !rif->if_block || blockHasDeclOrNonLocalControl(rif->if_block)) return false;
+                    auto *rcmp = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(rif->condition);
+                    auto *rlhs = rcmp ? dynamic_cast<AST_SIMPLE_VARIABLE *>(rcmp->left) : nullptr;
+                    auto *rrhs = rcmp ? dynamic_cast<AST_FLOAT_LITERAL *>(rcmp->right) : nullptr;
+                    if (!rcmp || rcmp->op != LESS || !rlhs || rlhs->variable_name != acc_vars[c]->variable_name ||
+                        !rrhs || rrhs->value != 0.0 || rif->if_block->statements.size() != 1) {
+                        return false;
+                    }
+                    auto *ra = dynamic_cast<AST_ASSIGNMENT_RULE *>(rif->if_block->statements[0]);
+                    auto *ral = ra ? dynamic_cast<AST_SIMPLE_VARIABLE *>(ra->variable) : nullptr;
+                    auto *rar = ra ? dynamic_cast<AST_FLOAT_LITERAL *>(ra->expression) : nullptr;
+                    if (!ral || ral->variable_name != acc_vars[c]->variable_name ||
+                        !rar || rar->value != 0.0 || std::signbit(rar->value)) {
+                        return false;
+                    }
+                }
+                auto *st = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmts[base_s + stride - 1]);
+                auto *av = st ? dynamic_cast<AST_ARRAY_VARIABLE *>(st->variable) : nullptr;
+                auto *rhs = st ? dynamic_cast<AST_SIMPLE_VARIABLE *>(st->expression) : nullptr;
+                if (!av || av->tensor_element || !rhs || rhs->variable_name != acc_vars[c]->variable_name ||
+                    variableType(av->array_name, true) != ShortType::Float) {
+                    return false;
+                }
+                AST_EXPRESSION_RULE *ob = nullptr;
+                int off = -1;
+                extractOffset(av->index, ob, off);
+                if (off != c) return false;
+                if (c == 0) {
+                    out_name = av->array_name;
+                    out_base_expr = ob;
+                } else if (av->array_name != out_name || !sameExpr(out_base_expr, ob)) {
+                    return false;
+                }
+                out_vars[c] = av;
+            }
+            if (out_name == w_name || expressionReferencesVar(inv_expr, out_name)) return false;
+            Value *olp = symbol_table_obj.return_locals(out_name);
+            GlobalVariable *ogp = module->getNamedGlobal(out_name);
+            out_ptr = olp ? olp : ogp;
+            Type *osty = nullptr;
+            if (auto *al = dyn_cast_or_null<AllocaInst>(olp)) osty = al->getAllocatedType();
+            else if (ogp) osty = ogp->getValueType();
+            out_arr_ty = dyn_cast_or_null<ArrayType>(osty);
+            if (!out_ptr || !out_arr_ty) return false;
+        }
+    } else {
+        return false;
+    }
+
+    // Verify bounds statically across outer tiles and inner loop.
+    std::map<std::string, StaticIntInterval> chk = static_int_intervals;
+    chk[outer_var->variable_name] = {true, M0, M1 - 4};
+    chk.erase(inner_var->variable_name);
+    for (int c = 0; c < 4; ++c) {
+        if (!expressionArraysStaticallyInBounds(init_assigns[c]->expression, chk)) return false;
+        if (ep_kind != Step4Ep::Argmax && !expressionArraysStaticallyInBounds(out_vars[c], chk)) return false;
+    }
+    chk[inner_var->variable_name] = {true, 0, K - 1};
+    if (!expressionArraysStaticallyInBounds(inv_expr, chk)) return false;
+    for (int c = 0; c < 4; ++c) {
+        if (!expressionArraysStaticallyInBounds(w_vars[c], chk)) return false;
+    }
+
+    auto lookupScalarPtr = [&](const std::string &nm) -> Value * {
+        if (Value *lp = symbol_table_obj.return_locals(nm)) return lp;
+        return module->getNamedGlobal(nm);
+    };
+    Value *outer_var_ptr = lookupScalarPtr(outer_var->variable_name);
+    Value *inner_var_ptr = lookupScalarPtr(inner_var->variable_name);
+    std::array<Value *, 4> acc_ptrs{};
+    for (int c = 0; c < 4; ++c) acc_ptrs[c] = lookupScalarPtr(acc_vars[c]->variable_name);
+    Value *max_var_ptr = (ep_kind == Step4Ep::Argmax) ? lookupScalarPtr(max_var->variable_name) : nullptr;
+    Value *best_var_ptr = (ep_kind == Step4Ep::Argmax) ? lookupScalarPtr(best_var->variable_name) : nullptr;
+    if (!outer_var_ptr || !inner_var_ptr) return false;
+    for (int c = 0; c < 4; ++c) if (!acc_ptrs[c]) return false;
+    if (ep_kind == Step4Ep::Argmax && (!max_var_ptr || !best_var_ptr)) return false;
+
+    Function *funct = Builder.GetInsertBlock()->getParent();
+    const auto saved_intervals = static_int_intervals;
+    Type *v2_ty = FixedVectorType::get(f64Ty(), 2);
+    Value *zero_v2 = ConstantAggregateZero::get(v2_ty);
+
+    BasicBlock *outer_pre_BB = Builder.GetInsertBlock();
+    BasicBlock *outer_cond_BB = BasicBlock::Create(ShortGlobalContext, "s4_cond", funct);
+    BasicBlock *outer_body_BB = BasicBlock::Create(ShortGlobalContext, "s4_body", funct);
+    BasicBlock *outer_after_BB = BasicBlock::Create(ShortGlobalContext, "s4_after", funct);
+    Builder.CreateBr(outer_cond_BB);
+
+    Builder.SetInsertPoint(outer_cond_BB);
+    PHINode *col_phi = Builder.CreatePHI(i32Ty(), 2, "s4_col");
+    col_phi->addIncoming(ConstantInt::get(i32Ty(), M0, true), outer_pre_BB);
+    Value *outer_cond = Builder.CreateICmpSLT(col_phi, ConstantInt::get(i32Ty(), M1, true), "s4_outer_cond");
+    Builder.CreateCondBr(outer_cond, outer_body_BB, outer_after_BB);
+
+    Builder.SetInsertPoint(outer_body_BB);
+    Builder.CreateStore(col_phi, outer_var_ptr);
+    static_int_intervals[outer_var->variable_name] = {true, M0, M1 - 4};
+
+    std::array<Value *, 4> init_v{};
+    for (int c = 0; c < 4; ++c) {
+        init_assigns[c]->expression->accept(*this);
+        init_v[c] = asExactLoweredType(get_expression(), ShortType::Float);
+    }
+    Value *v01_init = Builder.CreateInsertElement(
+        Builder.CreateInsertElement(PoisonValue::get(v2_ty), init_v[0], Builder.getInt32(0)),
+        init_v[1], Builder.getInt32(1), "s4_v01_init");
+    Value *v23_init = Builder.CreateInsertElement(
+        Builder.CreateInsertElement(PoisonValue::get(v2_ty), init_v[2], Builder.getInt32(0)),
+        init_v[3], Builder.getInt32(1), "s4_v23_init");
+
+    BasicBlock *inner_pre_BB = Builder.GetInsertBlock();
+    BasicBlock *inner_cond_BB = BasicBlock::Create(ShortGlobalContext, "s4_k_cond", funct);
+    BasicBlock *inner_body_BB = BasicBlock::Create(ShortGlobalContext, "s4_k_body", funct);
+    BasicBlock *inner_after_BB = BasicBlock::Create(ShortGlobalContext, "s4_k_after", funct);
+    Builder.CreateBr(inner_cond_BB);
+
+    Builder.SetInsertPoint(inner_cond_BB);
+    PHINode *k_phi = Builder.CreatePHI(i32Ty(), 2, "s4_k");
+    PHINode *v01_phi = Builder.CreatePHI(v2_ty, 2, "s4_v01");
+    PHINode *v23_phi = Builder.CreatePHI(v2_ty, 2, "s4_v23");
+    k_phi->addIncoming(Builder.getInt32(0), inner_pre_BB);
+    v01_phi->addIncoming(v01_init, inner_pre_BB);
+    v23_phi->addIncoming(v23_init, inner_pre_BB);
+    Value *k_cond = Builder.CreateICmpSLT(k_phi, ConstantInt::get(i32Ty(), K, true), "s4_inner_cond");
+    Builder.CreateCondBr(k_cond, inner_body_BB, inner_after_BB);
+
+    Builder.SetInsertPoint(inner_body_BB);
+    Builder.CreateStore(k_phi, inner_var_ptr);
+    static_int_intervals[inner_var->variable_name] = {true, 0, K - 1};
+    inv_expr->accept(*this);
+    Value *inv_scalar = asExactLoweredType(get_expression(), ShortType::Float);
+    Value *inv_vec = splatF64Vector(inv_scalar, 2);
+    w_base_expr->accept(*this);
+    Value *base_idx = asI32(get_expression());
+
+    Value *p01 = Builder.CreateInBoundsGEP(w_arr_ty, w_ptr, {Builder.getInt32(0), base_idx}, "s4_w01_ptr");
+    Value *base2 = Builder.CreateAdd(base_idx, Builder.getInt32(2), "s4_base2");
+    Value *p23 = Builder.CreateInBoundsGEP(w_arr_ty, w_ptr, {Builder.getInt32(0), base2}, "s4_w23_ptr");
+#if LLVM_VERSION_MAJOR < 15
+    p01 = Builder.CreateBitCast(p01, PointerType::get(v2_ty, 0), "s4_w01_bc");
+    p23 = Builder.CreateBitCast(p23, PointerType::get(v2_ty, 0), "s4_w23_bc");
+#endif
+    LoadInst *w01 = Builder.CreateLoad(v2_ty, p01, "s4_w01");
+    w01->setAlignment(Align(8));
+    LoadInst *w23 = Builder.CreateLoad(v2_ty, p23, "s4_w23");
+    w23->setAlignment(Align(8));
+
+    Value *prod01 = inv_is_left ? Builder.CreateFMul(inv_vec, w01, "s4_mul01")
+                                : Builder.CreateFMul(w01, inv_vec, "s4_mul01");
+    Value *prod23 = inv_is_left ? Builder.CreateFMul(inv_vec, w23, "s4_mul23")
+                                : Builder.CreateFMul(w23, inv_vec, "s4_mul23");
+    Value *v01_next = Builder.CreateFAdd(v01_phi, prod01, "s4_add01");
+    Value *v23_next = Builder.CreateFAdd(v23_phi, prod23, "s4_add23");
+    Value *k_next = Builder.CreateAdd(k_phi, Builder.getInt32(1), "s4_k_next");
+    v01_phi->addIncoming(v01_next, inner_body_BB);
+    v23_phi->addIncoming(v23_next, inner_body_BB);
+    k_phi->addIncoming(k_next, inner_body_BB);
+    Builder.CreateBr(inner_cond_BB);
+
+    Builder.SetInsertPoint(inner_after_BB);
+    Value *fin01 = v01_phi;
+    Value *fin23 = v23_phi;
+    if (ep_kind == Step4Ep::Argmax) {
+        Value *a0 = Builder.CreateExtractElement(fin01, Builder.getInt32(0), "s4_a0");
+        Value *a1 = Builder.CreateExtractElement(fin01, Builder.getInt32(1), "s4_a1");
+        Value *a2 = Builder.CreateExtractElement(fin23, Builder.getInt32(0), "s4_a2");
+        Value *a3 = Builder.CreateExtractElement(fin23, Builder.getInt32(1), "s4_a3");
+        std::array<Value *, 4> avs = {a0, a1, a2, a3};
+        Value *cur_max = typedLoad(max_var_ptr, f64Ty(), "s4_cur_max");
+        Value *cur_best = typedLoad(best_var_ptr, i32Ty(), "s4_cur_best");
+        for (int c = 0; c < 4; ++c) {
+            Builder.CreateStore(avs[c], acc_ptrs[c]);
+            Value *col_c = (c == 0) ? static_cast<Value *>(col_phi)
+                                    : Builder.CreateAdd(col_phi, Builder.getInt32(c), "s4_col_c");
+            Value *is_z = Builder.CreateICmpEQ(col_c, Builder.getInt32(0), "s4_is_z");
+            cur_max = Builder.CreateSelect(is_z, avs[c], cur_max, "s4_init_max");
+            Value *gt = Builder.CreateFCmpOGT(avs[c], cur_max, "s4_gt");
+            cur_max = Builder.CreateSelect(gt, avs[c], cur_max, "s4_sel_max");
+            cur_best = Builder.CreateSelect(gt, col_c, cur_best, "s4_sel_best");
+        }
+        Builder.CreateStore(cur_max, max_var_ptr);
+        Builder.CreateStore(cur_best, best_var_ptr);
+    } else {
+        if (ep_kind == Step4Ep::ReluStore) {
+            fin01 = Builder.CreateSelect(
+                Builder.CreateFCmpOLT(fin01, zero_v2, "s4_lt01"), zero_v2, fin01, "s4_relu01");
+            fin23 = Builder.CreateSelect(
+                Builder.CreateFCmpOLT(fin23, zero_v2, "s4_lt23"), zero_v2, fin23, "s4_relu23");
+        }
+        for (int c = 0; c < 4; ++c) {
+            Value *vec = (c < 2) ? fin01 : fin23;
+            Value *lane_val = Builder.CreateExtractElement(vec, Builder.getInt32(c & 1), "s4_fin");
+            Builder.CreateStore(lane_val, acc_ptrs[c]);
+        }
+        out_base_expr->accept(*this);
+        Value *ob_val = asI32(get_expression());
+        Value *op01 = Builder.CreateInBoundsGEP(out_arr_ty, out_ptr, {Builder.getInt32(0), ob_val}, "s4_out01");
+        Value *op23 = Builder.CreateInBoundsGEP(
+            out_arr_ty, out_ptr, {Builder.getInt32(0), Builder.CreateAdd(ob_val, Builder.getInt32(2))}, "s4_out23");
+#if LLVM_VERSION_MAJOR < 15
+        op01 = Builder.CreateBitCast(op01, PointerType::get(v2_ty, 0), "s4_out01_bc");
+        op23 = Builder.CreateBitCast(op23, PointerType::get(v2_ty, 0), "s4_out23_bc");
+#endif
+        StoreInst *st01 = Builder.CreateStore(fin01, op01);
+        st01->setAlignment(Align(8));
+        StoreInst *st23 = Builder.CreateStore(fin23, op23);
+        st23->setAlignment(Align(8));
+    }
+    Value *col_next = Builder.CreateAdd(col_phi, Builder.getInt32(4), "s4_col_next");
+    col_phi->addIncoming(col_next, Builder.GetInsertBlock());
+    Builder.CreateBr(outer_cond_BB);
+
+    Builder.SetInsertPoint(outer_after_BB);
+    Builder.CreateStore(ConstantInt::get(i32Ty(), M1, true), outer_var_ptr);
+    Builder.CreateStore(ConstantInt::get(i32Ty(), K, true), inner_var_ptr);
+
+    static_int_intervals = saved_intervals;
+    static_int_intervals[outer_var->variable_name] = {true, M1, M1};
+    static_int_intervals[inner_var->variable_name] = {true, K, K};
+    if (ep_kind == Step4Ep::Argmax) {
+        static_int_intervals[best_var->variable_name] = {false, 0, 0};
+    }
+    load_variable = 0;
+    return true;
+}
+
 int IR_Generator::visit(AST_PROGRAM *program) {
     static_int_intervals.clear();
     preAnalyzeImmutableFloatArrays(program);
@@ -3261,6 +3822,9 @@ bool IR_Generator::tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *fo
 
 int IR_Generator::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
     if (tryEmitUnrollAndJamReductionLoop(for_statement)) {
+        return 0;
+    }
+    if (tryEmitStep4TiledSimd(for_statement)) {
         return 0;
     }
     if (tryEmitVersionedAffineForLoop(for_statement)) {

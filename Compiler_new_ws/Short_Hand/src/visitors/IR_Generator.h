@@ -94,6 +94,7 @@ private:
     bool expressionReferencesVar(AST_EXPRESSION_RULE *expr, const std::string &var_name) const;
     void refineIntervalFromCondition(AST_EXPRESSION_RULE *cond, bool branch_taken);
     bool tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
+    bool tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
     bool tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
     static bool blockHasDeclOrNonLocalControl(AST_STATEMENTS_BLOCK *blk);
     static bool expressionHasDivOrMod(AST_EXPRESSION_RULE *expr);
