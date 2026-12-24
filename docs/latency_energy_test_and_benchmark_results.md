@@ -1,8 +1,20 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `8ac61e95bc46a58020a8b255b0c7e1a37f340241`
+Comparison base: `8654e9ad57146e40e18dfca69983e27f2645e5d4`
 
 ## Current PR evidence
+
+### Automatic recovery from hosted runner assignment failures
+
+This change affects CI orchestration only. The compiler, runtime, required CI jobs and release conditions remain unchanged. No new latency, energy or power measurements are available. No performance or production claim changes.
+
+- `bash scripts/check_ci_status_hygiene.sh` passed, including 17 offline tests for retry decisions, API requests and workflow permissions. `bash scripts/check_action_pinning.sh` verified 65 pinned references.
+- Replayed 147 job records from seven attempts of the [PR](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51361298692), [branch push](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51361285023) and [merge](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51536554985). The replay simulated current heads and used the hosted runner assignment message from [the failed macOS job](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51361298692/job/159179837142) as a fixture.
+- With that diagnostic, each of the four failed attempts requested exactly one simulated rerun. Removing the diagnostic blocked all four. All three successful attempts remained untouched in both cases. Live automatic recovery requires the workflow on the default branch and a qualifying incident.
+
+## Prior evidence from PR #148
+
+Comparison base: `8ac61e95bc46a58020a8b255b0c7e1a37f340241`
 
 ### Dedicated 4-Workstream Implementation (WS1–WS4)
 
