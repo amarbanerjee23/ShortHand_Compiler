@@ -51,4 +51,5 @@ if grep -Fq -- 'if: always()' <<<"${publish_block}"; then
   exit 1
 fi
 
+python3 "${ROOT_DIR}/scripts/test_retry_ci.py"
 echo "PASS CI status hygiene guard"

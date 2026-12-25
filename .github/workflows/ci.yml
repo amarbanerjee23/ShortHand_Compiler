@@ -336,6 +336,11 @@ jobs:
 
   macos-arm64:
     runs-on: macos-15
+    # Share the queue with cpu-packages and both CI events for this commit.
+    # Keep every pending job, including the separate PR merge build.
+    concurrency:
+      group: macos-arm64-${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
+      queue: max
     timeout-minutes: 60
 
     steps:
