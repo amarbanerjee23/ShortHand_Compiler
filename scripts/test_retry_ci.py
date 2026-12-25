@@ -1,5 +1,6 @@
 """Exercise CI retry decisions without a token, a real delay or network access."""
 
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -176,6 +177,24 @@ class RetryTest(unittest.TestCase):
             self.assertEqual(request.get_method(), "POST")
             self.assertEqual(request.full_url, f"https://api.github.com/repos/{REPO}/{RUN}/rerun-failed-jobs")
             self.assertEqual(request.get_header("Authorization"), "Bearer test")
+
+    def test_macos_jobs_share_a_non_cancelling_queue_per_source_commit(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        for filename in ("ci.yml", "cpu-packages.yml"):
+            with self.subTest(workflow=filename):
+                text = (workflows / filename).read_text()
+                job = text.split("\n  macos-arm64:\n", 1)[1]
+                job = re.split(r"\n  \S", job, maxsplit=1)[0]
+                self.assertIn("    runs-on: macos-15\n", job)
+                self.assertIn(
+                    "    concurrency:\n"
+                    "      group: macos-arm64-${{ github.workflow }}-"
+                    "${{ github.event.pull_request.head.sha || github.sha }}\n"
+                    "      queue: max\n",
+                    job,
+                )
+                self.assertNotIn("cancel-in-progress: true", job)
+                self.assertNotIn("continue-on-error: true", job)
 
     def test_workflow_uses_only_trusted_checkout_and_has_no_status_write(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"

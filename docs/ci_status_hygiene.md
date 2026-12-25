@@ -13,6 +13,12 @@ The `scripts/check_ci_status_hygiene.sh` regression guard verifies the concurren
 
 This policy must remain in place before feature work such as PR70 is resumed so branch creation or rapid follow-up pushes cannot contaminate the default-branch status for a shared commit SHA.
 
+## Scheduling macOS jobs
+
+A source commit can trigger both push and pull-request CI. Each run builds the compiler and the CPU packages on macOS 15 arm64. The four jobs share a [concurrency group](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency) keyed by the caller workflow and source commit. The PR uses its head SHA for scheduling, while checkout still tests the PR merge revision.
+
+Only one of those jobs requests a macOS runner at a time. `queue: max` keeps the other jobs waiting without replacing earlier pending jobs. Each job still runs independently and must pass. Unrelated commits and release workflows have separate groups. This limits simultaneous demand but cannot guarantee that GitHub will assign a runner.
+
 ## Retrying a hosted runner assignment failure
 
 In PR #148 and its merge, GitHub could not assign macOS runners. Those jobs ended as cancelled before any step ran. The final `ubuntu` job correctly reported the missing results as a failure.

@@ -8,7 +8,8 @@ It fails if any of the following regress:
 2. superseded runs stop using `cancel-in-progress: true`;
 3. the custom status publisher becomes unconditional after workflow cancellation;
 4. pull-request statuses stop targeting the pull-request head SHA;
-5. the stable `ci / ubuntu (...)` context naming changes unexpectedly.
+5. the stable `ci / ubuntu (...)` context naming changes unexpectedly,
+6. either macOS 15 job loses the shared per-commit queue, cancels a pending job or permits failed tests to pass.
 
 This is a CI-policy regression test, not a replacement for compiler, sanitizer, conformance, CMake, CTest, or enterprise-hardening checks.
 
