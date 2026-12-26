@@ -1,8 +1,29 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `8654e9ad57146e40e18dfca69983e27f2645e5d4`
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ## Current PR evidence
+
+### Ubuntu package index recovery
+
+The [first MLIR sanitizer job](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51814544668/job/160187062408) on the PR #149 merge ran out of time during the Ubuntu index refresh. Two macOS jobs also went unassigned. The retry workflow declined this mixed failure. On a manual rerun, the [same MLIR job](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51814544668/job/160227753098) installed its dependencies in 19 seconds and passed. Only macOS packaging still lacked a runner. The [retry workflow](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51829553722/job/160234952233) requested [attempt three](https://github.com/amarbanerjee23/ShortHand_Compiler/actions/runs/51814544668/attempts/3), which passed all 21 jobs. These runs establish the baseline before this change.
+
+The new installer bounds each index refresh and allows a single fallback. A local comparison of the four workflow files against the base confirmed identical package arguments at all 11 call sites and no changes to existing test steps. A separate GNU timeout check with a shortened one-second deadline interrupted a simulated 15-second stall, completed the fallback refresh and requested one installation. This CI change adds no latency, energy or power measurements and changes no compiler behavior or performance claim.
+
+The following offline checks passed, including 11 package setup cases, 18 retry and scheduling tests, 65 pinned action references and six benchmark report tests.
+
+```bash
+bash tests/ci/test_install_ci_ubuntu_packages.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash scripts/check_action_pinning.sh
+python3 scripts/test_pr_benchmark_report.py
+```
+
+## Prior evidence from PR #149
+
+Comparison base: `8654e9ad57146e40e18dfca69983e27f2645e5d4`
 
 ### Automatic recovery from hosted runner assignment failures
 

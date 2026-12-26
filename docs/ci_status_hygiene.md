@@ -23,10 +23,16 @@ Only one of those jobs requests a macOS runner at a time. `queue: max` keeps the
 
 In PR #148 and its merge, GitHub could not assign macOS runners. Those jobs ended as cancelled before any step ran. The final `ubuntu` job correctly reported the missing results as a failure.
 
-After [the retry workflow](../.github/workflows/retry-ci.yml) lands on the default branch, it listens for completed `ci` runs on same-repository pushes and pull requests. [The retry script](../scripts/retry_ci.py) checks the entire failed attempt. A job qualifies only when it has no runner, no steps and GitHub's check annotation says a hosted runner could not acquire the job. Capacity notices and generic server errors alone are insufficient.
+[The retry workflow](../.github/workflows/retry-ci.yml) on the default branch listens for completed `ci` runs on same-repository pushes and pull requests. [The retry script](../scripts/retry_ci.py) checks the entire failed attempt. A job qualifies only when it has no runner, no steps and GitHub's check annotation says a hosted runner could not acquire the job. Capacity notices and generic server errors alone are insufficient.
 
 The only other allowed failures are the final dependency check with successful status publication and the expected skips for candidate bundles and build release. A failed test, timeout, unexpected skip, started job cancellation or cancelled workflow stops recovery. Forks are excluded. The retry workflow reads its code from the default branch and never loads PR artifacts.
 
 The first retry waits 60 seconds and the second waits 120 seconds. Manual attempts count toward the three-attempt limit. After the delay, the script checks the run, attempt and current branch or open PR head again. It asks GitHub to rerun failed jobs and their dependents on the same run. The original CI workflow still owns both status contexts and the release gate.
 
 If no retry is requested, inspect the retry step log, the original job annotations and the attempt number. A missing diagnostic, incomplete response, API error or exhausted retry budget leaves the original failure visible. Resolve any real failure before manually rerunning CI.
+
+## Ubuntu dependency setup
+
+The [Ubuntu package installer](../scripts/install_ci_ubuntu_packages.sh) handles stalled package indexes inside the running job. It reads only the runner's Ubuntu sources. Each index refresh has a 180-second limit with 15 seconds for termination. APT uses 15-second HTTP and HTTPS timeouts and one transport retry. Partial index updates count as failures.
+
+After an APT error or timeout, the installer tries the index refresh once more. On amd64 it substitutes Ubuntu's HTTPS archive for the hosted mirror list or Azure archive in a temporary source file, preserving suites, components and signing keys. ARM64 keeps Ubuntu Ports. If both attempts fail, the job fails before installation. Installation runs once using the successful source. The helper never replays builds or tests. Run `bash tests/ci/test_install_ci_ubuntu_packages.sh` to exercise the failure cases offline.

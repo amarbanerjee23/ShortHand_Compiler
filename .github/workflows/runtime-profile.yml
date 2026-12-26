@@ -48,9 +48,7 @@ jobs:
       - name: Install build dependencies
         run: |
           set -euo pipefail
-          APT_SOURCES=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${APT_SOURCES[@]}" update
-          sudo apt-get "${APT_SOURCES[@]}" install -y build-essential clang-18 lld-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv time flex bison libfl-dev libssl-dev curl binutils strace libgmp-dev valgrind libopenblas-dev pkg-config libclang-rt-18-dev
+          bash scripts/install_ci_ubuntu_packages.sh build-essential clang-18 lld-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv time flex bison libfl-dev libssl-dev curl binutils strace libgmp-dev valgrind libopenblas-dev pkg-config libclang-rt-18-dev
       - name: Verify VEDA certificates and independent profiler controls
         run: |
           set -euo pipefail
