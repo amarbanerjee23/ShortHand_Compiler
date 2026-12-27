@@ -14,6 +14,7 @@ on:
       - '.github/workflows/runtime-profile.yml'
       - 'experiments/energy/**'
       - 'scripts/install_ci_onnxruntime_cpu.sh'
+      - 'scripts/install_ci_ubuntu_packages.sh'
       - 'tests/ai_application/**'
   pull_request:
     paths:
@@ -24,6 +25,7 @@ on:
       - '.github/workflows/runtime-profile.yml'
       - 'experiments/energy/**'
       - 'scripts/install_ci_onnxruntime_cpu.sh'
+      - 'scripts/install_ci_ubuntu_packages.sh'
       - 'tests/ai_application/**'
 
 permissions:
@@ -50,9 +52,7 @@ jobs:
       - name: Install LLVM 18 build dependencies
         run: |
           set -euo pipefail
-          APT_SOURCES=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${APT_SOURCES[@]}" update
-          sudo apt-get "${APT_SOURCES[@]}" install -y build-essential clang-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv flex bison libfl-dev libssl-dev curl
+          bash scripts/install_ci_ubuntu_packages.sh build-essential clang-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv flex bison libfl-dev libssl-dev curl
       - name: Build the real compiler and ONNX runtime host
         run: |
           set -euo pipefail
