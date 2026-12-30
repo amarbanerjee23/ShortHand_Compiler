@@ -1,8 +1,41 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Native codegen portability on macOS and Windows
+
+Fixed native code generation portability across Linux, macOS (including Apple Silicon), and Windows in [`IR_Generator.cpp`](../Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp), [`apply_external_runtime_to_ir_source.sh`](../scripts/apply_external_runtime_to_ir_source.sh), [`test_ai_metadata_ir.sh`](../tests/codegen/test_ai_metadata_ir.sh), and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml):
+
+- Emitted target-aware AI metadata sections (`__DATA,__sh_ai_meta` on Darwin/Mach-O, `.sh_ai` on Windows/COFF, and `shorthand_ai_metadata` on ELF) matching `mlir/lib/LoweringSupport.h`.
+- Gated the `-no-pie` linker flag to Linux (`#if defined(__linux__)`) so macOS `ld64` uses default PIE linking.
+- Replaced `shellQuote` and `std::system` in `dumpNativeBinary` with direct `argv` process execution (`posix_spawnp`/`waitpid` on POSIX and `CreateProcessW` with Windows command-line argument escaping on `_WIN32`), removing the Windows whitespace restriction in `resolveShortHandNativeLinker` and forbidding `std::system(` in the build-time source guard.
+- Extended `tests/codegen/test_ai_metadata_ir.sh` to verify target-specific metadata section emission and native compilation/execution from paths containing spaces, quotes, and `%` characters, and wired it into the `linux-arm64`, `macos-arm64`, and `windows-x64` CI jobs.
+
+This portability change adds no new latency, energy, or power measurements and changes no performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local checks passed on Linux x86_64:
+
+```bash
+make -C Compiler_new_ws/Short_Hand/src short_hand runtime_lib
+bash scripts/apply_external_runtime_to_ir_source.sh Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp
+bash tests/codegen/test_external_runtime_source_guard_negative.sh
+bash tests/codegen/test_ai_metadata_ir.sh
+bash tests/codegen/test_external_runtime_native.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash scripts/check_ci_status_hygiene.sh
+bash tests/run_language_tests.sh llvm
+bash scripts/check_semantic_differential.sh
+bash tests/language_comprehensive/run_comprehensive_suite.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
