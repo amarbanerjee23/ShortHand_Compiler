@@ -26,21 +26,20 @@ The context is intentionally shared by all threads in the process. It is not a t
 
 ## Synchronization contract
 
-The packaged `libshorthand_runtime.a` and CMake `shorthand_runtime` target expose the original 25 ABI v1 symbols through `RuntimeThreadSafeFacade.cpp`.
+The packaged `libshorthand_runtime.a` and CMake `shorthand_runtime` target expose the original 25 ABI v1 symbols through `RuntimeThreadSafeFacade.cpp` and `ShorthandRuntime.cpp`.
 
-Every public ABI call:
+The runtime uses dedicated lock domains rather than one process-wide recursive mutex:
 
-1. acquires one process-wide recursive mutex,
-2. executes the complete underlying operation while holding that mutex,
-3. releases the mutex only after state and evidence updates are complete.
+1. **Atomic counters**: model, tensor, contract, measurement, and inference counters use `std::atomic<int>` so counter getters read without blocking on inference.
+2. **Registry metadata (`std::shared_mutex`)**: registrations and `short_runtime_reset()` acquire an exclusive lock, while `short_ai_infer` and `short_ai_infer_f32` acquire a brief shared lock to snapshot metadata before releasing it.
+3. **Prepared session cache and immutable slot (`std::mutex` + `std::shared_ptr`)**: session handles are snapshotted under short-lived mutexes so ONNX Runtime CPU inference and `immutable_v1::bind` preparation run outside locks with per-thread scratch buffers bounded to 65536 floats.
+4. **Telemetry metadata (`std::mutex`)**: `last_infer_*` and bridge request state are guarded by a dedicated short-lived telemetry mutex, while JSON/Prometheus/OTLP formatting runs outside locks into thread-local snapshot storage.
 
-This makes public operations serialized and linearizable. Registration, reset, queries, inference attempts, counters and evidence snapshots cannot concurrently mutate the underlying containers or strings.
-
-Backend execution invoked through the public runtime ABI is also serialized in ABI v1. Parallel backend execution is not claimed by this contract.
+A strict lock hierarchy (`registry_mutex` before `cache_mutex` or `telemetry_mutex`) prevents lock-order inversions and deadlocks.
 
 ## String-returning functions
 
-The underlying runtime stores mutable process-wide strings. The public façade copies each returned string into thread-local snapshot storage before releasing the lock.
+Each string-returning function snapshots the relevant metadata under the short-lived telemetry mutex and formats the returned string into per-function thread-local snapshot storage outside locks.
 
 For each string-returning function, the returned pointer:
 

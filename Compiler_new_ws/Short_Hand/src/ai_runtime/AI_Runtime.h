@@ -12,21 +12,42 @@
 struct TensorData { std::vector<int64_t> shape; std::vector<float> data; };
 
 namespace shorthand::ai {
-// Caller-owned, single-entry cache. Access must be serialized by the caller.
+// Thread-safe single-entry prepared session cache.
 // Only self-contained ONNX FP32 models <=16 MiB are cached. Each call rereads
 // and compares the complete model bytes, including in-place file replacements.
 class PreparedInferenceCache {
 public:
-    void clear() { session_.reset(); snapshot_.clear(); candidate_snapshot_.clear(); model_=ModelSpec{}; }
-    std::uint64_t preparations() const { return preparations_; }
+    void clear() {
+        std::shared_ptr<PreparedInference> stale;
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            stale = std::move(session_);
+            snapshot_.clear();
+            model_ = ModelSpec{};
+        }
+        stale.reset();
+    }
+    void reset() {
+        std::shared_ptr<PreparedInference> stale;
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            stale = std::move(session_);
+            snapshot_.clear();
+            model_ = ModelSpec{};
+            preparations_ = 0;
+        }
+        stale.reset();
+    }
+    std::uint64_t preparations() const {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return preparations_;
+    }
 private:
     friend class AIRuntime;
+    mutable std::mutex mutex_;
     ModelSpec model_;
     std::vector<unsigned char> snapshot_;
-    // Reuse comparison storage, but reread all bytes on every request. Together
-    // with snapshot_ this retains at most two 16 MiB model buffers.
-    std::vector<unsigned char> candidate_snapshot_;
-    std::unique_ptr<PreparedInference> session_;
+    std::shared_ptr<PreparedInference> session_;
     std::uint64_t preparations_=0;
 };
 class AIRuntime {

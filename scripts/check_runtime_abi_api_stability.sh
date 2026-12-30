@@ -8,6 +8,7 @@ DOC="docs/runtime_abi_api_stability.md"
 STATE_DOC="docs/runtime_state_and_thread_safety.md"
 HEADER="Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.h"
 FACADE="Compiler_new_ws/Short_Hand/src/runtime/RuntimeThreadSafeFacade.cpp"
+RUNTIME_IMPL="Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.cpp"
 SNAPSHOT="abi/shorthand_runtime_abi_v1.h"
 MANIFEST="abi/runtime_public_symbols_v1.txt"
 TEST="tests/abi/test_runtime_abi_api_stability.sh"
@@ -45,7 +46,7 @@ require_contains "${DOC}" 'retain the deprecated external symbol throughout the 
 require_contains "${DOC}" 'The packaged ABI v1 library serializes all public calls'
 require_contains "${DOC}" 'Independent tenants require separate processes.'
 require_contains "${STATE_DOC}" 'runtime_thread_safety_status: serialized_public_abi'
-require_contains "${FACADE}" 'thread_local std::string snapshot'
+require_contains "${RUNTIME_IMPL}" 'thread_local std::string'
 
 require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_MAJOR 1'
 require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_MINOR 0'
