@@ -546,6 +546,12 @@ IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntInterval(AST_EXPR
     return evaluateStaticIntIntervalWith(expr, static_int_intervals);
 }
 
+void IR_Generator::invalidateGlobalIntIntervals() {
+    for (const auto &g : global_scalar_types) {
+        static_int_intervals.erase(g.first);
+    }
+}
+
 IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntIntervalWith(
     AST_EXPRESSION_RULE *expr,
     const std::map<std::string, StaticIntInterval> &intervals) const {
@@ -3308,7 +3314,7 @@ int IR_Generator::visit(AST_FUNCTION_CALL_RULE *function_called) {
     ret = Builder.CreateCall(func, args);
     const auto return_type = function_return_types.find(function_called->function_name);
     ret_type = return_type == function_return_types.end() ? ShortType::Int : return_type->second;
-    for (const auto &g : global_scalar_types) static_int_intervals.erase(g.first);
+    invalidateGlobalIntIntervals();
     load_variable = 0;
     is_expression = !func->getReturnType()->isVoidTy();
     return 0;
@@ -3321,9 +3327,12 @@ int IR_Generator::visit(AST_EXPRESSION_STATEMENT_RULE *expression_statement) {
 }
 
 int IR_Generator::visit(AST_ASSIGNMENT_RULE *assignment_statement) {
-    const StaticIntInterval rhs_interval = evaluateStaticIntInterval(assignment_statement->expression);
     assignment_statement->expression->accept(*this);
     Value *expr_value = get_expression();
+    const StaticIntInterval rhs_interval =
+        expressionContainsCall(assignment_statement->expression)
+            ? StaticIntInterval{}
+            : evaluateStaticIntInterval(assignment_statement->expression);
     assignment_statement->variable->accept(*this);
     Value *variable_value = ret;
     const ShortType target_type = ret_type;
@@ -3832,12 +3841,20 @@ int IR_Generator::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
     }
 
     Function *funct = Builder.GetInsertBlock()->getParent();
-    const StaticIntInterval from_interval = evaluateStaticIntInterval(for_statement->from);
-    const StaticIntInterval step_interval = evaluateStaticIntInterval(for_statement->step);
-    const StaticIntInterval to_interval = evaluateStaticIntInterval(for_statement->to);
-
     for_statement->from->accept(*this);
     Value *start = get_expression();
+    const StaticIntInterval from_interval =
+        expressionContainsCall(for_statement->from)
+            ? StaticIntInterval{}
+            : evaluateStaticIntInterval(for_statement->from);
+    const StaticIntInterval step_interval =
+        expressionContainsCall(for_statement->step)
+            ? StaticIntInterval{}
+            : evaluateStaticIntInterval(for_statement->step);
+    const StaticIntInterval to_interval =
+        expressionContainsCall(for_statement->to)
+            ? StaticIntInterval{}
+            : evaluateStaticIntInterval(for_statement->to);
     for_statement->variable->accept(*this);
     Value *variable = ret;
     Builder.CreateStore(start, variable);
@@ -4299,9 +4316,11 @@ int IR_Generator::visit(AST_SIMPLE_VARIABLE *variable_single_int) {
 
 int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
     string &array_name = variable_array_int->array_name;
-    const StaticIntInterval idx_interval = evaluateStaticIntInterval(variable_array_int->index);
     variable_array_int->index->accept(*this);
     Value *index = get_expression();
+    const bool index_has_call = expressionContainsCall(variable_array_int->index);
+    const StaticIntInterval idx_interval =
+        index_has_call ? StaticIntInterval{} : evaluateStaticIntInterval(variable_array_int->index);
     load_tensor=false;
     if(variable_array_int->tensor_element) {
         auto *tensor=module->getNamedGlobal("__sh.tensor."+array_name);
@@ -4310,7 +4329,7 @@ int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
         auto *array_type=cast<ArrayType>(tensor->getValueType());
         emitRuntimeFailureIf(Builder.CreateNot(typedLoad(ready,i1Ty())),diag::RuntimeInvalidState,"tensor declaration has not executed");
         const auto num_elems = static_cast<std::int64_t>(array_type->getNumElements());
-        if (!(idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems)) {
+        if (index_has_call || !(idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems)) {
             emitRuntimeFailureIf(Builder.CreateICmpUGE(index,ConstantInt::get(i32Ty(),array_type->getNumElements())),
                 diag::RuntimeArrayBounds,"tensor index is outside bounds");
         }
@@ -4334,8 +4353,10 @@ int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
         return 0;
     }
     const auto num_elems = static_cast<std::int64_t>(array_type->getNumElements());
-    const bool proven_in_bounds = (loop_versioned_safe_arrays.count(variable_array_int) > 0) ||
-                                  (idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems);
+    const bool proven_in_bounds =
+        !index_has_call &&
+        ((loop_versioned_safe_arrays.count(variable_array_int) > 0) ||
+         (idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems));
     if (!proven_in_bounds) {
         Value *oob = nullptr;
         if (num_elems <= static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())) {
@@ -4557,6 +4578,7 @@ int IR_Generator::visit(AST_FUNCTION_CALL_EXPRESSION *call){
     ret = func->getReturnType()->isVoidTy()
         ? Builder.CreateCall(func, args)
         : Builder.CreateCall(func, args, "calltmp");
+    invalidateGlobalIntIntervals();
     const auto return_type = function_return_types.find(call->function_name);
     ret_type = return_type == function_return_types.end() ? ShortType::Int : return_type->second;
     load_variable = 0;
