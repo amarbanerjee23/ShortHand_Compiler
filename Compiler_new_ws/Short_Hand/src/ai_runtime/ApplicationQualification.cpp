@@ -23,12 +23,7 @@ namespace {
 using namespace shorthand::c3eco;
 using J=Json;
 using Clock=std::chrono::steady_clock;
-J str(const std::string &v) { J j; j.kind=J::Kind::String; j.string=v; return j; }
-J num(double v) { require(std::isfinite(v),"nonfinite_application_report"); J j; j.kind=J::Kind::Number; j.number=v; return j; }
-J flag(bool v) { J j; j.kind=J::Kind::Boolean; j.boolean=v; return j; }
-J arr() { J j; j.kind=J::Kind::Array; return j; }
-J obj(std::initializer_list<std::pair<const std::string,J>> v={}) { J j; j.kind=J::Kind::Object; j.object=v; return j; }
-template<class T> J numbers(const std::vector<T> &v) { J j=arr(); for (auto n:v) j.array.push_back(num(n)); return j; }
+template<class T> J numbers(const std::vector<T> &v) { J j=makeJsonArray(); for (auto n:v) j.array.push_back(makeJsonNumber(n, "nonfinite_application_report")); return j; }
 unsigned integer(const J &j,const char *key,unsigned low,unsigned high) {
     double n=jsonNumber(j,key); require(n>=low && n<=high && std::floor(n)==n,"invalid_application_integer:"+std::string(key)); return static_cast<unsigned>(n);
 }
@@ -52,8 +47,8 @@ std::uint64_t memoryBytes() {
 double milliseconds(Clock::time_point start) { return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); }
 J statistics(std::vector<double> v) {
     require(!v.empty(),"missing_application_timings"); auto d=summarize(v); std::sort(v.begin(),v.end());
-    return obj({{"mean",num(d.mean)},{"median",num(d.median)},{"sample_standard_deviation",num(d.standard_deviation)},
-        {"p95",num(v[static_cast<std::size_t>(std::ceil(.95*v.size()))-1])},{"raw",numbers(v)}});
+    return makeJsonObject({{"mean",makeJsonNumber(d.mean, "nonfinite_application_report")},{"median",makeJsonNumber(d.median, "nonfinite_application_report")},{"sample_standard_deviation",makeJsonNumber(d.standard_deviation, "nonfinite_application_report")},
+        {"p95",makeJsonNumber(v[static_cast<std::size_t>(std::ceil(.95*v.size()))-1], "nonfinite_application_report")},{"raw",numbers(v)}});
 }
 }
 ApplicationConfiguration readApplicationConfiguration(const std::string &path) {
@@ -288,19 +283,19 @@ serving::HandlerResult ClassificationApplication::handle(const serving::Request 
         std::vector<float> values; values.reserve(a.array.size());
         for (const auto &v:a.array) { require(v.kind==J::Kind::Number && std::isfinite(v.number) && v.number>=configuration_.input_min && v.number<=configuration_.input_max,"invalid_application_request_value"); values.push_back(static_cast<float>(v.number)); }
         const auto out=classify(values); require(!token.stopRequested(),"application_cancelled");
-        return serving::HandlerResult::succeeded(qualificationJson(obj({{"scores",numbers(out.scores)},{"predictions",numbers(out.predictions)},{"top_k",numbers(out.top_k)}})));
+        return serving::HandlerResult::succeeded(qualificationJson(makeJsonObject({{"scores",numbers(out.scores)},{"predictions",numbers(out.predictions)},{"top_k",numbers(out.top_k)}})));
     } catch (const std::exception &e) { return serving::HandlerResult::failed(e.what()); }
 }
 J describeApplication(const ApplicationConfiguration &c) {
     const auto &q=c.qualification;
-    return obj({{"schema",str("shorthand.ai.application.report.v1")},{"configuration_sha256",str(c.configuration_sha256)},
-        {"qualification_sha256",str(q.configuration_sha256)},{"model_sha256",str(q.model_sha256)},{"dataset_sha256",str(c.dataset_sha256)},
-        {"dataset_id",str(c.dataset_id)},{"dataset_source",str(c.dataset_source)},{"dataset_license",str(c.dataset_license)},{"dataset_split",str(c.dataset_split)},
-        {"hardware_fingerprint",str(hardwareFingerprint())},{"compiler_revision",str(SHORTHAND_QUALIFICATION_REVISION)},
-        {"precision",str("float32")},{"backend",str("onnxruntime_cpu")},{"threads",num(c.threads)},{"batch_size",num(q.protocol.batch_size)},
-        {"functional_unit",str("completed_classification")},{"minimum_accuracy",num(c.minimum_accuracy)},
-        {"boundary",str("resident raw FP32 rows through range validation, normalization, inference, finite checks and top-k; disk loading, session preparation, warmup and report I/O separate")},
-        {"production_claim",flag(false)},{"comparative_energy_claim",flag(false)},{"official_certification_granted",flag(false)}});
+    return makeJsonObject({{"schema",makeJsonString("shorthand.ai.application.report.v1")},{"configuration_sha256",makeJsonString(c.configuration_sha256)},
+        {"qualification_sha256",makeJsonString(q.configuration_sha256)},{"model_sha256",makeJsonString(q.model_sha256)},{"dataset_sha256",makeJsonString(c.dataset_sha256)},
+        {"dataset_id",makeJsonString(c.dataset_id)},{"dataset_source",makeJsonString(c.dataset_source)},{"dataset_license",makeJsonString(c.dataset_license)},{"dataset_split",makeJsonString(c.dataset_split)},
+        {"hardware_fingerprint",makeJsonString(hardwareFingerprint())},{"compiler_revision",makeJsonString(SHORTHAND_QUALIFICATION_REVISION)},
+        {"precision",makeJsonString("float32")},{"backend",makeJsonString("onnxruntime_cpu")},{"threads",makeJsonNumber(c.threads, "nonfinite_application_report")},{"batch_size",makeJsonNumber(q.protocol.batch_size, "nonfinite_application_report")},
+        {"functional_unit",makeJsonString("completed_classification")},{"minimum_accuracy",makeJsonNumber(c.minimum_accuracy, "nonfinite_application_report")},
+        {"boundary",makeJsonString("resident raw FP32 rows through range validation, normalization, inference, finite checks and top-k; disk loading, session preparation, warmup and report I/O separate")},
+        {"production_claim",makeJsonBoolean(false)},{"comparative_energy_claim",makeJsonBoolean(false)},{"official_certification_granted",makeJsonBoolean(false)}});
 }
 
 J profileApplication(const ApplicationConfiguration &c) {
@@ -324,7 +319,7 @@ J profileApplication(const ApplicationConfiguration &c) {
     const double accuracy=double(correct)/data.labels.size();
     require(accuracy>=c.minimum_accuracy,"profile_accuracy_below_threshold");
     ClassificationWorkspace workspace;
-    J trials=arr();
+    J trials=makeJsonArray();
     for (unsigned trial=0;trial<p.trials;++trial) {
         ClassificationProfile sum; std::uint64_t batches=0;
         const auto observer_start=Clock::now();
@@ -357,27 +352,27 @@ J profileApplication(const ApplicationConfiguration &c) {
         require(sum.completed==data.labels.size()*std::uint64_t(p.repetitions),"incomplete_profile_dataset");
         require(sum.total_ns==sum.preprocessing_ns+sum.prepared_call_ns+sum.output_validation_ns+
                 sum.postprocessing_ns,"profile_timing_partition_mismatch");
-        trials.array.push_back(obj({{"completed",num(sum.completed)},{"batches",num(batches)},
-            {"preprocessing_ns",num(sum.preprocessing_ns)},{"prepared_call_ns",num(sum.prepared_call_ns)},
-            {"output_validation_ns",num(sum.output_validation_ns)},{"postprocessing_ns",num(sum.postprocessing_ns)},
-            {"backend",obj({{"setup_ns",num(sum.backend.setup_ns)},
-                {"input_validation_ns",num(sum.backend.input_validation_ns)},
-                {"tensor_setup_ns",num(sum.backend.tensor_setup_ns)},{"session_run_ns",num(sum.backend.session_run_ns)},
-                {"output_copy_ns",num(sum.backend.output_copy_ns)},{"telemetry_ns",num(sum.backend.telemetry_ns)},
-                {"total_ns",num(sum.backend.total_ns)}})},
-            {"prepared_call_unattributed_ns",num(sum.prepared_call_ns-sum.backend.total_ns)},
-            {"total_ns",num(sum.total_ns)},{"observer_elapsed_ms",num(observer_ms)}}));
+        trials.array.push_back(makeJsonObject({{"completed",makeJsonNumber(sum.completed, "nonfinite_application_report")},{"batches",makeJsonNumber(batches, "nonfinite_application_report")},
+            {"preprocessing_ns",makeJsonNumber(sum.preprocessing_ns, "nonfinite_application_report")},{"prepared_call_ns",makeJsonNumber(sum.prepared_call_ns, "nonfinite_application_report")},
+            {"output_validation_ns",makeJsonNumber(sum.output_validation_ns, "nonfinite_application_report")},{"postprocessing_ns",makeJsonNumber(sum.postprocessing_ns, "nonfinite_application_report")},
+            {"backend",makeJsonObject({{"setup_ns",makeJsonNumber(sum.backend.setup_ns, "nonfinite_application_report")},
+                {"input_validation_ns",makeJsonNumber(sum.backend.input_validation_ns, "nonfinite_application_report")},
+                {"tensor_setup_ns",makeJsonNumber(sum.backend.tensor_setup_ns, "nonfinite_application_report")},{"session_run_ns",makeJsonNumber(sum.backend.session_run_ns, "nonfinite_application_report")},
+                {"output_copy_ns",makeJsonNumber(sum.backend.output_copy_ns, "nonfinite_application_report")},{"telemetry_ns",makeJsonNumber(sum.backend.telemetry_ns, "nonfinite_application_report")},
+                {"total_ns",makeJsonNumber(sum.backend.total_ns, "nonfinite_application_report")}})},
+            {"prepared_call_unattributed_ns",makeJsonNumber(sum.prepared_call_ns-sum.backend.total_ns, "nonfinite_application_report")},
+            {"total_ns",makeJsonNumber(sum.total_ns, "nonfinite_application_report")},{"observer_elapsed_ms",makeJsonNumber(observer_ms, "nonfinite_application_report")}}));
     }
     J report=describeApplication(c);
-    report.object["schema"]=str("shorthand.ai.application.profile.v2");
-    report.object["boundary"]=str("instrumented classify calls only; dataset slicing, reference comparisons and accumulation excluded; clock overhead included");
-    report.object["prepared_call_boundary"]=str("includes backend input validation, ONNX invocation, output copy and telemetry; not pure model-kernel time");
-    report.object["backend_boundary"]=str("opt-in nested wall clocks; session_run is the entire ORT Run API including its allocation/scheduling; tensor_setup wraps resident input without copying; output_copy stage includes output binding/materialization and metadata validation; the preallocated application path performs no output copy; telemetry includes finish and serialization; residual includes dispatch, return/destruction and observer overhead");
-    report.object["success"]=flag(true); report.object["diagnostic_only"]=flag(true);
-    report.object["measured_energy_available"]=flag(false); report.object["latency_claim_eligible"]=flag(false);
-    report.object["rows"]=num(data.labels.size()); report.object["repetitions"]=num(p.repetitions);
-    report.object["warmups"]=num(p.warmups); report.object["accuracy"]=num(accuracy);
-    report.object["backend_version"]=str(app.runtimeVersion()); report.object["trials"]=trials;
+    report.object["schema"]=makeJsonString("shorthand.ai.application.profile.v2");
+    report.object["boundary"]=makeJsonString("instrumented classify calls only; dataset slicing, reference comparisons and accumulation excluded; clock overhead included");
+    report.object["prepared_call_boundary"]=makeJsonString("includes backend input validation, ONNX invocation, output copy and telemetry; not pure model-kernel time");
+    report.object["backend_boundary"]=makeJsonString("opt-in nested wall clocks; session_run is the entire ORT Run API including its allocation/scheduling; tensor_setup wraps resident input without copying; output_copy stage includes output binding/materialization and metadata validation; the preallocated application path performs no output copy; telemetry includes finish and serialization; residual includes dispatch, return/destruction and observer overhead");
+    report.object["success"]=makeJsonBoolean(true); report.object["diagnostic_only"]=makeJsonBoolean(true);
+    report.object["measured_energy_available"]=makeJsonBoolean(false); report.object["latency_claim_eligible"]=makeJsonBoolean(false);
+    report.object["rows"]=makeJsonNumber(data.labels.size(), "nonfinite_application_report"); report.object["repetitions"]=makeJsonNumber(p.repetitions, "nonfinite_application_report");
+    report.object["warmups"]=makeJsonNumber(p.warmups, "nonfinite_application_report"); report.object["accuracy"]=makeJsonNumber(accuracy, "nonfinite_application_report");
+    report.object["backend_version"]=makeJsonString(app.runtimeVersion()); report.object["trials"]=trials;
     return report;
 }
 
@@ -396,7 +391,7 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
     auto rows=[&](std::size_t start) { const auto end=std::min(data.labels.size(),start+p.batch_size); return std::vector<float>(data.values.begin()+start*c.features,data.values.begin()+end*c.features); };
     auto w=meter->begin(); auto wt=Clock::now(); for (unsigned n=0;n<p.warmups;++n) app.classify(rows(0));
     const auto warmup_ms=milliseconds(wt); const auto warmup_energy=meter->end(w,p.warmups);
-    J report=describeApplication(c), trials=arr(); std::vector<double> timings; std::vector<float> reference;
+    J report=describeApplication(c), trials=makeJsonArray(); std::vector<double> timings; std::vector<float> reference;
     std::vector<unsigned> predictions, topk; bool all_valid=true; std::string failure; unsigned long long sequence=0;
     const bool sample_batch_latency=serve || p.maximum_latency_ms>0;
     const auto batches_per_repeat=(data.labels.size()+p.batch_size-1)/p.batch_size;
@@ -421,7 +416,7 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
                         const auto batch_clock=sample_batch_latency?Clock::now():Clock::time_point{};
                         if (serve) {
                             const std::vector<float> raw(raw_values,raw_values+row_count*c.features);
-                            const std::string id="batch-"+std::to_string(sequence++); const auto payload=qualificationJson(obj({{"values",numbers(raw)}}));
+                            const std::string id="batch-"+std::to_string(sequence++); const auto payload=qualificationJson(makeJsonObject({{"values",numbers(raw)}}));
                             auto admission=service->submit({id,"qualification",payload,std::chrono::milliseconds(c.request_timeout_ms)});
                             require(admission.accepted(),"application_admission_failed:"+admission.reason); pending.emplace_back(id,batch_clock);
                         } else {
@@ -461,8 +456,8 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
             if (sorted[static_cast<std::size_t>(std::ceil(.95*sorted.size()))-1]>p.maximum_latency_ms) { ok=false; reason="application_p95_latency_limit"; }
         }
         all_valid=all_valid && ok; if (!ok) failure=reason; timings.push_back(elapsed);
-        trials.array.push_back(obj({{"success",flag(ok)},{"reason",str(reason)},{"completed",num(completed)},{"accuracy",num(accuracy)},
-            {"elapsed_ms",num(elapsed)},{"start_unix_seconds",num(unix_start)},{"end_unix_seconds",num(unix_end)},
+        trials.array.push_back(makeJsonObject({{"success",makeJsonBoolean(ok)},{"reason",makeJsonString(reason)},{"completed",makeJsonNumber(completed, "nonfinite_application_report")},{"accuracy",makeJsonNumber(accuracy, "nonfinite_application_report")},
+            {"elapsed_ms",makeJsonNumber(elapsed, "nonfinite_application_report")},{"start_unix_seconds",makeJsonNumber(unix_start, "nonfinite_application_report")},{"end_unix_seconds",makeJsonNumber(unix_end, "nonfinite_application_report")},
             {"latency_ms_per_fu",batch_latency.empty()?J{}:statistics(batch_latency)},{"energy",measurementJson(measurement)}}));
         if (!ok) break;
     }
@@ -472,16 +467,16 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
         ++confusion[data.labels[i]*c.classes+predictions[i]]; correct+=predictions[i]==data.labels[i];
         top_correct+=std::find(topk.begin()+i*c.top_k,topk.begin()+(i+1)*c.top_k,data.labels[i])!=topk.begin()+(i+1)*c.top_k;
     }
-    report.object["success"]=flag(all_valid); report.object["reason"]=str(all_valid?"qualified_execution":failure);
-    report.object["runner"]=str(serve?"shorthand_bounded_serving":"shorthand_native_application"); report.object["backend_version"]=str(app.runtimeVersion());
-    report.object["rows"]=num(data.labels.size()); report.object["accuracy"]=num(double(correct)/data.labels.size()); report.object["top_k_accuracy"]=num(double(top_correct)/data.labels.size());
+    report.object["success"]=makeJsonBoolean(all_valid); report.object["reason"]=makeJsonString(all_valid?"qualified_execution":failure);
+    report.object["runner"]=makeJsonString(serve?"shorthand_bounded_serving":"shorthand_native_application"); report.object["backend_version"]=makeJsonString(app.runtimeVersion());
+    report.object["rows"]=makeJsonNumber(data.labels.size(), "nonfinite_application_report"); report.object["accuracy"]=makeJsonNumber(double(correct)/data.labels.size(), "nonfinite_application_report"); report.object["top_k_accuracy"]=makeJsonNumber(double(top_correct)/data.labels.size(), "nonfinite_application_report");
     report.object["confusion_matrix_row_major"]=numbers(confusion); report.object["scores"]=numbers(reference); report.object["predictions"]=numbers(predictions);
     report.object["top_k"]=numbers(topk);
-    report.object["preparation_ms"]=num(preparation_ms); report.object["preparation_energy"]=measurementJson(prep_energy);
-    report.object["warmup_ms"]=num(warmup_ms); report.object["warmup_energy"]=measurementJson(warmup_energy);
+    report.object["preparation_ms"]=makeJsonNumber(preparation_ms, "nonfinite_application_report"); report.object["preparation_energy"]=measurementJson(prep_energy);
+    report.object["warmup_ms"]=makeJsonNumber(warmup_ms, "nonfinite_application_report"); report.object["warmup_energy"]=measurementJson(warmup_energy);
     report.object["trial_elapsed_ms"]=statistics(timings); report.object["trials"]=trials;
-    report.object["peak_process_memory_bytes"]=memoryBytes()?num(memoryBytes()):J{};
-    report.object["padding_policy"]=str("zero-normalized tail slots; excluded from functional units and quality metrics");
+    report.object["peak_process_memory_bytes"]=memoryBytes()?makeJsonNumber(memoryBytes(), "nonfinite_application_report"):J{};
+    report.object["padding_policy"]=makeJsonString("zero-normalized tail slots; excluded from functional units and quality metrics");
     return report;
 }
 
@@ -509,24 +504,24 @@ void serveApplicationStream(const ApplicationConfiguration &c,std::istream &inpu
                 requireExactKeys(j,{"id","tenant","values","timeout_ms"},"application request envelope");
                 const auto id=jsonString(j,"id"),tenant=jsonString(j,"tenant");
                 const auto timeout=integer(j,"timeout_ms",1,c.request_timeout_ms);
-                validated.push_back({id,tenant,qualificationJson(obj({{"values",jsonMember(j,"values")}})),std::chrono::milliseconds(timeout)});
+                validated.push_back({id,tenant,qualificationJson(makeJsonObject({{"values",jsonMember(j,"values")}})),std::chrono::milliseconds(timeout)});
             }
-            J results=arr(); std::vector<bool> accepted;
+            J results=makeJsonArray(); std::vector<bool> accepted;
             for (const auto &r:validated) {
                 const auto admission=service.submit(r); accepted.push_back(admission.accepted());
-                results.array.push_back(obj({{"id",str(r.request_id)},{"admission",str(serving::admissionStatusName(admission.status))},
-                    {"detail",str(admission.reason)},{"success",flag(false)}}));
+                results.array.push_back(makeJsonObject({{"id",makeJsonString(r.request_id)},{"admission",makeJsonString(serving::admissionStatusName(admission.status))},
+                    {"detail",makeJsonString(admission.reason)},{"success",makeJsonBoolean(false)}}));
             }
             for (std::size_t n=0;n<validated.size();++n) if (accepted[n]) {
                 const auto &r=validated[n]; const auto found=service.wait(r.tenant_id,r.request_id,std::chrono::milliseconds(c.request_timeout_ms+1000));
                 require(found.status==serving::LookupStatus::Ready,"application_stream_result_timeout");
-                auto &result=results.array[n]; result.object["terminal"]=str(serving::terminalStatusName(found.result.status));
-                result.object["detail"]=str(found.result.detail); result.object["success"]=flag(found.result.status==serving::TerminalStatus::Succeeded);
+                auto &result=results.array[n]; result.object["terminal"]=makeJsonString(serving::terminalStatusName(found.result.status));
+                result.object["detail"]=makeJsonString(found.result.detail); result.object["success"]=makeJsonBoolean(found.result.status==serving::TerminalStatus::Succeeded);
                 if (found.result.status==serving::TerminalStatus::Succeeded) result.object["classification"]=parseJson(found.result.output);
             }
-            response=obj({{"schema",str("shorthand.ai.application.responses.v1")},{"results",results},
-                {"health",parseJson(service.healthJson())},{"production_claim",flag(false)},{"comparative_energy_claim",flag(false)}});
-        } catch (const std::exception &e) { response=obj({{"schema",str("shorthand.ai.application.responses.v1")},{"error",str(e.what())}}); }
+            response=makeJsonObject({{"schema",makeJsonString("shorthand.ai.application.responses.v1")},{"results",results},
+                {"health",parseJson(service.healthJson())},{"production_claim",makeJsonBoolean(false)},{"comparative_energy_claim",makeJsonBoolean(false)}});
+        } catch (const std::exception &e) { response=makeJsonObject({{"schema",makeJsonString("shorthand.ai.application.responses.v1")},{"error",makeJsonString(e.what())}}); }
         output<<qualificationJson(response)<<'\n'; output.flush(); require(bool(output),"application_stream_write_error");
     }
     service.beginDrain(); require(service.shutdown(std::chrono::milliseconds(c.request_timeout_ms+1000)),"application_stream_shutdown_failed");
