@@ -22,12 +22,14 @@ A full ShortHand compiler build requires:
 * `llc`
 * Clang
 * CMake and Ninja for the CMake path
+* OpenSSL 3.0 Crypto headers and CLI (`libssl-dev`, `openssl`)
+* Python 3 (`python3`) and `jq`
 
 ## Ubuntu/Debian example
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential make g++ flex bison libfl-dev llvm llvm-dev clang clang-format cmake ninja-build
+sudo apt-get install -y build-essential make g++ flex bison libfl-dev llvm llvm-dev clang clang-format cmake ninja-build libssl-dev openssl python3 jq
 ```
 
 ## CI recommendation
