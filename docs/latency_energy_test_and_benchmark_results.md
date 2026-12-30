@@ -1,8 +1,37 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Typed multi-IO inference across grammar, runtime, and ONNX CPU backend
+
+This change adds typed multi-input / multi-output inference across ShortHand's grammar, AST, shared AI runtime, SemanticIR, compiler visitors (`SemanticAnalyzer`, `Interpreter`, `IR_Generator`), C runtime bridge (`shorthand_ai_infer_typed`), and the `linux-x64-cpu-v1` ONNX Runtime CPU backend for `float32`, `int8`, `uint8`, `int32`, `int64`, and `bool` tensors, including quantized `QuantizeLinear`/`DequantizeLinear` graphs and ONNX models with omitted explicit shapes.
+
+- The 25 frozen public `short_*` v1 C ABI symbols (`tests/abi/test_runtime_abi_api_stability.sh`) and the single-IO `float32` fast paths (`short_ai_infer_f32`, borrowed `external_f32`, and preallocated `runInto`) remain unchanged.
+- No new physical watt-meter, RAPL, or benchmark latency/energy claims are added (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`; hardware joules remain null).
+- Local verification passed across grammar/conformance, diagnostics, sanitizers (ASan/UBSan/TSan), MLIR dialect/lowering, ONNX CPU runtime profiling, and typed multi-IO end-to-end suites:
+
+```bash
+python3 tests/ai_application/test_typed_multi_io.py --build /tmp/build-ort --sdk /tmp/onnxruntime-cpu
+bash tests/abi/test_runtime_abi_api_stability.sh
+bash scripts/check_grammar_conformance_matrix.sh
+bash scripts/check_parser_robustness.sh
+bash scripts/check_ast_source_ranges.sh
+bash scripts/check_diagnostics_coverage_matrix.sh
+SHORTHAND_MEMORY_SANITIZER_CXX=g++ bash scripts/check_runtime_memory_sanitizer.sh
+SHORTHAND_TSAN_CXX=g++ bash scripts/check_thread_sanitizer.sh
+bash scripts/check_mlir_dialect.sh
+CXX=clang++-18 SHORTHAND_AI_ENERGY_REQUIRE_ONNX=1 ONNXRUNTIME_ROOT=/tmp/onnxruntime-cpu bash scripts/check_ai_energy_qualification.sh
+CXX=clang++-18 python3 tests/ai_application/test_runtime_phase_profile.py /tmp/build-profile /tmp/onnxruntime-cpu
+CXX=g++ bash scripts/check_prepared_cache_sanitizers.sh /tmp/onnxruntime-cpu /tmp/build-profile-sanitized-gcc
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
