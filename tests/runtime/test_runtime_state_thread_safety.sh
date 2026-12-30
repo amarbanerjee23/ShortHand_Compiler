@@ -283,8 +283,19 @@ int shimpl_ai_infer_f32(const char *, const char *, const float *, int,
                         const char *, float *, int, int *) {
     throw std::bad_alloc();
 }
+int shimpl_ai_prepare_handle(const char *, const char *, const char *, void **) {
+    throw std::runtime_error("prepare_handle_boom");
+}
+int shimpl_ai_infer_f32_handle(void *, const float *, int, float *, int, int *) {
+    throw std::bad_alloc();
+}
 int shimpl_ai_infer_legacy(const char *, const char *, const char *) {
     throw 7;
+}
+int shimpl_ai_infer_typed(const char *, int, const char *const *, const void *const *,
+                          const int *, int, const char *const *, void *const *, const int *,
+                          int *) {
+    throw std::runtime_error("infer_typed_boom");
 }
 }
 
@@ -308,7 +319,17 @@ int main() {
     float v = 1.0f;
     int out_count = 0;
     require(short_ai_infer_f32("m", "i", &v, 1, "o", &v, 1, &out_count) == SHORTHAND_RUNTIME_RUNTIME_ERROR, 8, "ai_infer_f32 did not contain exception");
+    void *handle = nullptr;
+    require(short_ai_prepare_handle("m", "i", "o", &handle) == SHORTHAND_RUNTIME_RUNTIME_ERROR, 20, "ai_prepare_handle did not contain exception");
+    require(short_ai_infer_f32_handle(handle, &v, 1, &v, 1, &out_count) == SHORTHAND_RUNTIME_RUNTIME_ERROR, 21, "ai_infer_f32_handle did not contain exception");
     require(short_ai_infer_legacy("m", "1", "1.0") == SHORTHAND_RUNTIME_RUNTIME_ERROR, 9, "ai_infer_legacy did not contain exception");
+    const char *in_name = "i";
+    const void *in_ptr = &v;
+    int in_cnt = 1;
+    const char *out_name = "o";
+    void *out_ptr = &v;
+    int out_cap = 1;
+    require(shorthand_ai_infer_typed("m", 1, &in_name, &in_ptr, &in_cnt, 1, &out_name, &out_ptr, &out_cap, &out_count) == SHORTHAND_RUNTIME_RUNTIME_ERROR, 22, "ai_infer_typed did not contain exception");
 
     require(short_runtime_model_count() == 0, 10, "model_count did not return 0");
     require(short_runtime_tensor_count() == 0, 11, "tensor_count did not return 0");

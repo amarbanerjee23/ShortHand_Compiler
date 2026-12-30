@@ -141,7 +141,7 @@ struct PreparedHandleSlot {
 #endif
 };
 
-std::vector<PreparedHandleSlot> prepared_handles;
+std::vector<std::unique_ptr<PreparedHandleSlot>> prepared_handles;
 std::uint32_t handle_generation_counter = 1;
 
 void *encode_handle(std::size_t index, std::uint32_t generation) {
@@ -176,9 +176,9 @@ PreparedHandleSlot *resolve_handle(void *handle, std::size_t &out_index) {
             return nullptr;
         index = static_cast<std::size_t>(slot_id - 1);
     }
-    if (index >= prepared_handles.size())
+    if (index >= prepared_handles.size() || !prepared_handles[index])
         return nullptr;
-    auto &slot = prepared_handles[index];
+    auto &slot = *prepared_handles[index];
     if (!slot.active || slot.generation != generation)
         return nullptr;
     out_index = index;
@@ -241,14 +241,6 @@ void invalidate_bridge_registration() {
     invalidate_prepared_handles();
 }
 #endif
-
-const char *current_last_infer_backend() {
-    return last_infer_backend_cstr ? last_infer_backend_cstr : last_infer_backend.c_str();
-}
-
-const char *current_last_infer_reason() {
-    return last_infer_reason_cstr ? last_infer_reason_cstr : last_infer_reason.c_str();
-}
 
 const char *safe(const char *value) { return value ? value : ""; }
 std::string s(const char *value) { return std::string(safe(value)); }
@@ -496,10 +488,10 @@ std::string format_infer_bridge_request_json(const LazyBridgeRequestState &req) 
     }
     if (req.kind == LazyBridgeRequestKind::HandleRef) {
         std::lock_guard<std::mutex> hguard(handle_mutex);
-        if (req.handle_index < prepared_handles.size() &&
-            prepared_handles[req.handle_index].active &&
-            prepared_handles[req.handle_index].generation == req.handle_generation) {
-            const auto &slot = prepared_handles[req.handle_index];
+        if (req.handle_index < prepared_handles.size() && prepared_handles[req.handle_index] &&
+            prepared_handles[req.handle_index]->active &&
+            prepared_handles[req.handle_index]->generation == req.handle_generation) {
+            const auto &slot = *prepared_handles[req.handle_index];
             return build_typed_buffer_bridge_request(
                 slot.model, slot.input, slot.output, req.backend.empty() ? "none" : req.backend,
                 req.status, req.reason.empty() ? "unspecified" : req.reason, req.input_count,
@@ -570,6 +562,33 @@ void record_lazy_handle_bridge_request(std::size_t handle_index, std::uint32_t h
     lazy_bridge_request.output_capacity = output_capacity;
     lazy_bridge_request.output_count = output_count;
 }
+
+#if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
+void record_handle_infer_telemetry(int status, const char *backend, const char *reason,
+                                   std::string ai_telemetry_fragment, std::size_t handle_index,
+                                   std::uint32_t handle_generation, int input_count,
+                                   int output_capacity, int output_count) {
+    const char *safe_backend = (backend && *backend) ? backend : "none";
+    const char *safe_reason = (reason && *reason) ? reason : "unspecified";
+    {
+        std::lock_guard<std::mutex> guard(telemetry_mutex);
+        set_last_infer_locked(status, safe_backend, safe_reason);
+        if (!ai_telemetry_fragment.empty()) {
+            last_infer_ai_telemetry_fragment = std::move(ai_telemetry_fragment);
+        }
+        lazy_bridge_request.kind = LazyBridgeRequestKind::HandleRef;
+        lazy_bridge_request.handle_index = handle_index;
+        lazy_bridge_request.handle_generation = handle_generation;
+        lazy_bridge_request.backend = safe_backend;
+        lazy_bridge_request.status = status;
+        lazy_bridge_request.reason = safe_reason;
+        lazy_bridge_request.input_count = input_count;
+        lazy_bridge_request.output_capacity = output_capacity;
+        lazy_bridge_request.output_count = output_count;
+    }
+    update_stats(status);
+}
+#endif
 
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
 shorthand::runtime_bridge::RuntimeBridgeModelInput bridge_model_input(const ModelRecord &model) {
@@ -817,14 +836,21 @@ int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
     }
 
     SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
-    set_last_infer(status, backend, reason);
-    attach_ai_runtime_telemetry_if_available(result);
     if (!input_records.empty() && !output_records.empty()) {
-        record_lazy_typed_buffer_bridge_request(model, *input_records[0], *output_records[0],
-                                                backend, status, reason, input_element_counts[0],
-                                                output_capacities[0],
-                                                declared_element_count(*input_records[0]),
-                                                expected_outputs[0], output_element_counts[0]);
+        record_typed_buffer_infer_telemetry(
+            status, backend, reason, std::move(result.telemetry_json_fragment), model,
+            *input_records[0], *output_records[0], input_element_counts[0], output_capacities[0],
+            declared_element_count(*input_records[0]), expected_outputs[0],
+            output_element_counts[0]);
+    } else {
+        {
+            std::lock_guard<std::mutex> guard(telemetry_mutex);
+            set_last_infer_locked(status, backend, reason);
+            if (!result.telemetry_json_fragment.empty()) {
+                last_infer_ai_telemetry_fragment = std::move(result.telemetry_json_fragment);
+            }
+        }
+        update_stats(status);
     }
     if (infer_logging_enabled())
         std::fprintf(stderr,
@@ -1451,7 +1477,9 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
 
     // Reuse an existing active handle for the exact same (model, input, output) binding.
     for (std::size_t i = 0; i < prepared_handles.size(); ++i) {
-        const auto &existing = prepared_handles[i];
+        if (!prepared_handles[i])
+            continue;
+        const auto &existing = *prepared_handles[i];
         if (existing.active && existing.model.name == model_key &&
             existing.input.name == input_key && existing.output.name == output_key) {
             *out_handle = encode_handle(i, existing.generation);
@@ -1459,22 +1487,22 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
         }
     }
 
-    PreparedHandleSlot slot;
-    slot.generation = handle_generation_counter;
-    slot.active = true;
-    slot.model = model_it->second;
-    slot.input = input_it->second;
-    slot.output = output_it->second;
-    slot.expected_input = expected_input;
-    slot.expected_output = expected_output;
-    slot.requested_backend =
-        slot.model.backend_preference.empty() ? "fallback" : slot.model.backend_preference;
-    slot.infer_log_enabled = infer_logging_enabled();
+    auto slot = std::make_unique<PreparedHandleSlot>();
+    slot->generation = handle_generation_counter;
+    slot->active = true;
+    slot->model = model_it->second;
+    slot->input = input_it->second;
+    slot->output = output_it->second;
+    slot->expected_input = expected_input;
+    slot->expected_output = expected_output;
+    slot->requested_backend =
+        slot->model.backend_preference.empty() ? "fallback" : slot->model.backend_preference;
+    slot->infer_log_enabled = infer_logging_enabled();
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
-    slot.model_spec = shorthand::runtime_bridge::buildModelSpec(bridge_model_input(slot.model),
-                                                                bridge_tensor_input(slot.input),
-                                                                bridge_tensor_input(slot.output));
-    slot.input_buffer.spec = slot.model_spec.input;
+    slot->model_spec = shorthand::runtime_bridge::buildModelSpec(bridge_model_input(slot->model),
+                                                                 bridge_tensor_input(slot->input),
+                                                                 bridge_tensor_input(slot->output));
+    slot->input_buffer.spec = slot->model_spec.input;
     std::shared_ptr<shorthand::ai::AIRuntime> runtime;
     {
         std::lock_guard<std::mutex> guard(cache_mutex);
@@ -1483,8 +1511,8 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
         runtime = bridge_runtime;
     }
     runtime->refreshPolicyFromEnvironment();
-    slot.cached_backend.reserve(32);
-    slot.cached_reason.reserve(64);
+    slot->cached_backend.reserve(32);
+    slot->cached_reason.reserve(64);
 #endif
     const std::size_t index = prepared_handles.size();
     prepared_handles.push_back(std::move(slot));
@@ -1641,10 +1669,9 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
     }
 
     SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
-    set_last_infer_fast(status, backend_cstr, reason_cstr);
-    attach_ai_runtime_telemetry_if_available(result);
-    record_lazy_handle_bridge_request(handle_index, slot->generation, backend_cstr, status,
-                                      reason_cstr, input_count, output_capacity, *output_count);
+    record_handle_infer_telemetry(status, backend_cstr, reason_cstr,
+                                  std::move(result.telemetry_json_fragment), handle_index,
+                                  slot->generation, input_count, output_capacity, *output_count);
     if (slot->infer_log_enabled)
         std::fprintf(stderr,
                      "[shorthand-runtime] infer_f32_handle model=%s input=%s output=%s status=%s "

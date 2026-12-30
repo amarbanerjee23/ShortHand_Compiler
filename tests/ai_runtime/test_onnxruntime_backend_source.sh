@@ -17,7 +17,7 @@ for needle in \
   "CreateTensor<float>" \
   "InferenceStatus::Success" \
   "onnxruntime_exception" \
-  "onnxruntime_cpu_currently_requires_float32_input"; do
+  "onnxruntime_cpu_requires_onnx_model"; do
   if ! grep -Fq "${needle}" "${BACKEND}"; then
     echo "expected ONNX Runtime backend implementation to contain: ${needle}" >&2
     exit 1
