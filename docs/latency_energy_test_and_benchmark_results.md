@@ -1,8 +1,39 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Split runtime lock domains for concurrent inference and telemetry
+
+Replaced the single process-wide `std::recursive_mutex` (`runtimeMutex`) in `RuntimeThreadSafeFacade.cpp` with scoped lock domains (`registry_mutex`, `cache_mutex`, `PreparedInferenceCache::mutex_`, `telemetry_mutex`, and `immutableSlotMutex()`), lock-free `std::atomic<int>` counters, `std::shared_ptr<PreparedInference>` session handles, off-lock `immutable_v1::bind` preparation, and bounded `thread_local` scratch buffers (`<= 65536` floats) while preserving all 25 frozen C ABI 1.0.0 symbols.
+
+Observed 4-core CPU benchmark (`g++` 13.3.0, ONNX Runtime 1.30.0 CPU SDK, `1x256` 4-layer MatMul ONNX model) comparing against the serialized baseline (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`):
+
+| Path | Baseline 1T (inf/s) | Baseline 4T (inf/s) | Baseline Scaling | Split-Lock 1T (inf/s) | Split-Lock 4T (inf/s) | Split-Lock Scaling | 4T Speedup vs Baseline |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `short_ai_infer_f32` | 5,614.81 | 4,440.99 | 0.79x | 5,132.21 | 15,170.94 | **2.96x** | **3.42x** |
+| `immutable_v1::infer` | 9,776.61 | 7,372.99 | 0.75x | 9,908.84 | 18,913.15 | **1.91x** | **2.57x** |
+
+- **Non-blocking telemetry & 16 MiB `immutable_v1::bind`**: `bind_16m_ms=204.10`, `scrapes=2496`, `median_us=8.15`, `p95_us=11.04`, `telemetry_during_bind=1815`, `infer_during_bind=1814`.
+- **Regression & sanitizer verification**:
+  - `tests/runtime/test_concurrent_lock_domains.py --mode full --expect-scaling 1`: fails on serialized baseline (`0.78x` scaling), passes on split-lock Release build.
+  - ThreadSanitizer (`scripts/check_thread_sanitizer.sh` + ONNX-enabled `test_concurrent_lock_domains.py --mode stress --sanitizer tsan`) and ASan/UBSan (`scripts/check_runtime_memory_sanitizer.sh` + ONNX-enabled `test_concurrent_lock_domains.py --mode stress --sanitizer asan`, `test_compiled_cache.py --sanitizers`, `test_immutable_model.py --sanitizers`): pass with zero data races, lock-order inversions, or memory errors.
+  - `clang++-18` runtime-profile verification (`test_compiled_cache.py`, `test_immutable_model.py`, `test_runtime_phase_profile.py`, `scripts/check_ai_energy_qualification.sh`, `experiments/energy/immutable_model_evidence.py`, shared-library symbol isolation) and governance guards (`scripts/check_runtime_abi_api_stability.sh`, `scripts/check_runtime_state_thread_safety.sh`, `scripts/check_pr_task_stability.sh`, `scripts/check_pr_benchmark_report.py`): all pass.
+- **Energy and power status**: Hardware energy/power telemetry (RAPL / physical watt-meter) is unavailable in this container environment (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`). No physical energy or power savings are claimed.
+
+```bash
+python3 tests/runtime/test_concurrent_lock_domains.py --build /tmp/build-split --sdk /tmp/shorthand-onnxruntime-1.30.0 --mode full --expect-scaling 1
+SHORTHAND_TSAN_CXX=g++ bash scripts/check_thread_sanitizer.sh
+SHORTHAND_MEMORY_SANITIZER_CXX=g++ bash scripts/check_runtime_memory_sanitizer.sh
+bash scripts/check_runtime_state_thread_safety.sh
+bash scripts/check_pr_task_stability.sh
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
