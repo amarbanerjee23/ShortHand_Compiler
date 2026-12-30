@@ -32,6 +32,12 @@
 #  define SHORTHAND_RUNTIME_DEPRECATED(message)
 #endif
 
+#if defined(__cplusplus) && !defined(SHORTHAND_RUNTIME_PRIVATE_IMPLEMENTATION) && !defined(short_runtime_reset)
+#  define SHORTHAND_RUNTIME_NOEXCEPT noexcept
+#else
+#  define SHORTHAND_RUNTIME_NOEXCEPT
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -69,26 +75,30 @@ static inline int short_runtime_is_api_compatible(int requested_major, int reque
            requested_minor <= SHORTHAND_RUNTIME_API_VERSION_MINOR;
 }
 
+#if defined(__cplusplus) && !defined(SHORTHAND_RUNTIME_PRIVATE_IMPLEMENTATION) && !defined(short_runtime_reset)
+SHORTHAND_RUNTIME_API int short_runtime_reset(void) noexcept;
+#else
 SHORTHAND_RUNTIME_API int short_runtime_reset(void);
-SHORTHAND_RUNTIME_API int short_runtime_model_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_tensor_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_contract_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_measurement_count(void);
+#endif
+SHORTHAND_RUNTIME_API int short_runtime_model_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_tensor_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_contract_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_measurement_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
 
-SHORTHAND_RUNTIME_API int short_runtime_infer_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_infer_success_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_infer_not_executed_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_infer_backend_unavailable_count(void);
-SHORTHAND_RUNTIME_API int short_runtime_infer_invalid_input_count(void);
+SHORTHAND_RUNTIME_API int short_runtime_infer_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_infer_success_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_infer_not_executed_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_infer_backend_unavailable_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API int short_runtime_infer_invalid_input_count(void) SHORTHAND_RUNTIME_NOEXCEPT;
 
-SHORTHAND_RUNTIME_API int short_runtime_last_infer_status(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_last_infer_backend(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_last_infer_reason(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_last_infer_telemetry_json(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_infer_bridge_request_json(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_observability_json(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_prometheus_metrics(void);
-SHORTHAND_RUNTIME_API const char *short_runtime_otlp_spans_json(void);
+SHORTHAND_RUNTIME_API int short_runtime_last_infer_status(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_last_infer_backend(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_last_infer_reason(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_last_infer_telemetry_json(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_infer_bridge_request_json(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_observability_json(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_prometheus_metrics(void) SHORTHAND_RUNTIME_NOEXCEPT;
+SHORTHAND_RUNTIME_API const char *short_runtime_otlp_spans_json(void) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_register_model(const char *name,
                                                    const char *format,
@@ -97,13 +107,13 @@ SHORTHAND_RUNTIME_API int short_ai_register_model(const char *name,
                                                    const char *precision,
                                                    const char *input_shape,
                                                    const char *output_shape,
-                                                   const char *backend_preference);
+                                                   const char *backend_preference) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_register_tensor(const char *name,
                                                     const char *element_type,
                                                     const char *shape,
                                                     const char *rank,
-                                                    const char *total_elements);
+                                                    const char *total_elements) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_greenai_register_contract(const char *name,
                                                            const char *functional_unit,
@@ -112,17 +122,17 @@ SHORTHAND_RUNTIME_API int short_greenai_register_contract(const char *name,
                                                            const char *measurement_quality,
                                                            const char *data_quality,
                                                            const char *carbon_factor,
-                                                           const char *claims_mode);
+                                                           const char *claims_mode) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_greenai_record_measurement(const char *workload,
                                                             const char *backend,
                                                             const char *inferences,
                                                             const char *watts,
-                                                            const char *seconds);
+                                                            const char *seconds) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_infer(const char *model_name,
                                          const char *input_name,
-                                         const char *output_name);
+                                         const char *output_name) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_infer_f32(const char *model_name,
                                               const char *input_name,
@@ -131,7 +141,7 @@ SHORTHAND_RUNTIME_API int short_ai_infer_f32(const char *model_name,
                                               const char *output_name,
                                               float *output_values,
                                               int output_capacity,
-                                              int *output_count);
+                                              int *output_count) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_prepare_handle(const char *model_name,
                                                    const char *input_name,
@@ -147,7 +157,7 @@ SHORTHAND_RUNTIME_API int short_ai_infer_f32_handle(void *handle,
 
 SHORTHAND_RUNTIME_API int short_ai_infer_legacy(const char *model_path,
                                                  const char *shape_csv,
-                                                 const char *input_csv);
+                                                 const char *input_csv) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int shorthand_ai_infer_typed(const char *model_name,
                                                    int input_count,
