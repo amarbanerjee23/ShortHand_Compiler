@@ -1,8 +1,34 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Unified bounded composites and alias-qualified module resolution across all backends
+
+This PR unifies Phase 1 bounded composite types (`record`, `enum`, `option`, `result`, and numeric `slice`) and alias-qualified module member access/calls (`alias.symbol`, `alias.fn(...)`, `alias.arr[i]`) across the main ShortHand compiler frontend (`scanner.ll`, `parser.yy`, `AST`, `SemanticAnalyzer`) and all three execution backends (`run` / `Interpreter`, `compile` / `compile-bc` / `compile-native` / `IR_Generator`, and `emit-mlir` / `compile-mlir` / `SemanticIRBuilder` + MLIR lowering), while preserving zero Bison shift/reduce or reduce/reduce conflicts (`-Werror=conflicts-sr -Werror=conflicts-rr`), frozen runtime ABI 1.0.0 (`short_*` symbols), core FFI ABI 1.0.0, and package/lock schemas (`shorthand.package.v1/v2`, `shorthand.lock.v1/v2`).
+
+This change affects the language frontend, module symbol resolution, and composite lowering only. It adds no latency, energy, or power measurements and changes no performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local verification gates passed:
+
+- **3-way composite & qualified-module parity (`scripts/check_unified_composites_and_modules.sh`)**: byte-for-byte identical stdout across Interpreter (`run`), LLVM IR native (`compile-native`), and MLIR native (`compile-mlir`) for unified core composites and alias-qualified multi-module packages with colliding symbols, plus compile-time negative diagnostics, 3-way runtime trap parity (`SHD7031`, `SHD7002`), and `[SHD9001]` deprecation notice checks.
+- **Sanitizers**: built `short_hand` with `-fsanitize=address,undefined` and ran `scripts/check_unified_composites_and_modules.sh` under `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` and `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` with zero findings.
+- **Existing compiler, MLIR, and policy regression suites**: `tests/language_comprehensive/run_comprehensive_suite.sh` (92/92), `tests/mlir_lowering/test_source_lowering.py` (213 commands), `scripts/check_parser_robustness.sh` (31/31 + 100k lifetime stress test), `scripts/check_ast_source_ranges.sh`, `scripts/check_grammar_conformance_matrix.sh`, `scripts/check_module_ast_scaffold.sh`, `scripts/check_module_resolution.sh`, `scripts/check_production_type_memory_model.sh`, `scripts/check_functions_control_error_semantics.sh`, `scripts/check_enterprise_packages_stdlib_ffi.sh`, `scripts/check_semantic_differential.sh`, `scripts/check_diagnostics_coverage_matrix.sh`, `scripts/check_compiler_test_strategy.sh`, `scripts/check_production_truth.sh`, and `python3 scripts/test_pr_benchmark_report.py` (6/6).
+
+```bash
+bash scripts/check_unified_composites_and_modules.sh
+bash tests/language_comprehensive/run_comprehensive_suite.sh
+python3 tests/mlir_lowering/test_source_lowering.py
+bash scripts/check_diagnostics_coverage_matrix.sh
+bash scripts/check_compiler_test_strategy.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
