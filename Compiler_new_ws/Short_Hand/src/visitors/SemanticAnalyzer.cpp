@@ -1449,7 +1449,7 @@ int SemanticAnalyzer::visit(AST_INFER_STATEMENT *n) {
             if (i < expected_in_shapes.size() && !shapeCompatible(expected_in_shapes[i], tensor.shape_csv)) {
                 diagnostics.errorAtNode(
                     n, diag::AIInferInputShapeMismatch,
-                    "infer input tensor " + in_name + " shape " + tensor.shape_csv + " does not match model " +
+                    "infer input tensor shape " + tensor.shape_csv + " (" + in_name + ") does not match model " +
                     model.name + " input_shape " + expected_in_shapes[i]);
             }
         }
@@ -1467,7 +1467,7 @@ int SemanticAnalyzer::visit(AST_INFER_STATEMENT *n) {
                 if (i < expected_out_shapes.size() && !shapeCompatible(expected_out_shapes[i], outTensor.shape_csv)) {
                     diagnostics.errorAtNode(
                         n, diag::AIInferOutputShapeMismatch,
-                        "infer output tensor " + out_name + " shape " + outTensor.shape_csv + " does not match model " +
+                        "infer output tensor shape " + outTensor.shape_csv + " (" + out_name + ") does not match model " +
                         model.name + " output_shape " + expected_out_shapes[i]);
                 }
             } else {
