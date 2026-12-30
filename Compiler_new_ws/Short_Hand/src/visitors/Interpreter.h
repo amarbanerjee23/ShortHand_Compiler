@@ -1,6 +1,7 @@
 #ifndef _astInterpretVisitor_H
 #define _astInterpretVisitor_H
 
+#include "../ai_runtime/AI_Types.h"
 #include "../ast/AST.h"
 
 #include <cstddef>
@@ -41,7 +42,7 @@ private:
     std::map<AST_FUNCTION_RULE *, std::string> function_sources;
     std::map<std::string, ModelDeclarationData> aiModels;
     std::map<std::string, TensorDeclarationData> aiTensors;
-    std::map<std::string, std::vector<float>> tensorValues;
+    std::map<std::string, shorthand::ai::TensorBuffer> tensorValues;
 
     std::string entry_source;
     std::string active_source;

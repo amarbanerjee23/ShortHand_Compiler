@@ -212,6 +212,7 @@ static std::string shorthand_decimal_text(double value) {
 %type <c3eco_decl> C3ECO_DECLARATION
 %type <infer_statement> INFER_STATEMENT
 %type <load_tensor_statement> LOAD_TENSOR_STATEMENT
+%type <identifier_list> INFER_TENSOR_LIST INFER_MULTI_TENSOR_LIST INFER_OUTPUT_LIST
 %type <return_statement> RETURN_STATEMENT
 %type <string_val> BACKEND_NAME FORMAT_NAME PRECISION_NAME MQ_NAME DQ_NAME BOUNDARY_NAME C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE
 %type <expression> EXPRESSION_RULE
@@ -246,7 +247,7 @@ static std::string shorthand_decimal_text(double value) {
 %token MODEL "'model'" FORMAT "'format'" PATH "'path'" TASK "'task'" PRECISION "'precision'" INPUT_SHAPE "'input_shape'" OUTPUT_SHAPE "'output_shape'" BACKEND_PREFERENCE "'backend_preference'" COMPACT "'compact'" QUALITY_GUARDRAIL "'quality_guardrail'"
 %token GREENAI_CONTRACT_T "'greenai_contract'" FUNCTIONAL_UNIT "'functional_unit'" SUCCESS_CRITERIA "'success_criteria'" BOUNDARY "'boundary'" MEASUREMENT_QUALITY "'measurement_quality'" DATA_QUALITY "'data_quality'" CARBON_FACTOR "'carbon_factor'" ENERGY_BUDGET_J "'energy_budget_j'" CARBON_BUDGET_GCO2E "'carbon_budget_gco2e'" EVIDENCE_RETENTION "'evidence_retention'" CLAIMS_MODE "'claims_mode'" EVIDENCE_ONLY "'evidence_only'" GREENAI_MEASURE "'greenai_measure'" INFER "'infer'" TENSOR "'tensor'"
 %token CERTIFICATION_PROFILE "'certification_profile'" CERTIFICATION "'certification'" WORKLOAD "'workload'" MEASUREMENT_PLAN "'measurement_plan'" AI_LIFECYCLE "'ai_lifecycle'" RAG_PIPELINE "'rag_pipeline'" TOKEN_BUDGET "'token_budget'" MODEL_ROUTING "'model_routing'" GUARDRAILS "'guardrails'"
-%token INT8 "'int8'" FP16 "'fp16'" FP32 "'fp32'" BF16 "'bf16'" INT4 "'int4'" FP64 "'fp64'" ONNX "'onnx'" ENGINE "'engine'" TORCHSCRIPT "'torchscript'" OPENVINO_IR "'openvino_ir'" GGUF "'gguf'" TENSORRT "'tensorrt'" ONNXRUNTIME_TENSORRT "'onnxruntime_tensorrt'" ONNXRUNTIME_CUDA "'onnxruntime_cuda'" ONNXRUNTIME_CPU "'onnxruntime_cpu'" OPENVINO "'openvino'" LIBTORCH "'libtorch'" LLAMACPP "'llamacpp'" FALLBACK "'fallback'"
+%token INT8 "'int8'" UINT8 "'uint8'" INT32 "'int32'" INT64 "'int64'" FP16 "'fp16'" FP32 "'fp32'" BF16 "'bf16'" INT4 "'int4'" FP64 "'fp64'" ONNX "'onnx'" ENGINE "'engine'" TORCHSCRIPT "'torchscript'" OPENVINO_IR "'openvino_ir'" GGUF "'gguf'" TENSORRT "'tensorrt'" ONNXRUNTIME_TENSORRT "'onnxruntime_tensorrt'" ONNXRUNTIME_CUDA "'onnxruntime_cuda'" ONNXRUNTIME_CPU "'onnxruntime_cpu'" OPENVINO "'openvino'" LIBTORCH "'libtorch'" LLAMACPP "'llamacpp'" FALLBACK "'fallback'"
 %token MQ1 "'MQ1'" MQ2 "'MQ2'" MQ3 "'MQ3'" MQ4 "'MQ4'" DQ1 "'DQ1'" DQ2 "'DQ2'" DQ3 "'DQ3'" DQ4 "'DQ4'" LOCATION "'location'" CI_CD "'ci_cd'" THIRDPARTY "'thirdparty'" ACCELERATOR "'accelerator'" COMPUTE "'compute'" STORAGE "'storage'" NETWORK "'network'"
 
 %%
@@ -412,7 +413,20 @@ RETURN_STATEMENT:
 
 INFER_STATEMENT:
       INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); }
-    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); };
+    | INFER IDENTIFIER '(' IDENTIFIER ')' ARROW '(' INFER_TENSOR_LIST ')' ';' { $$=located(new AST_INFER_STATEMENT(string($2),std::vector<std::string>{string($4)},*$8), @$); }
+    | INFER IDENTIFIER '(' INFER_MULTI_TENSOR_LIST ')' ARROW INFER_OUTPUT_LIST ';' { $$=located(new AST_INFER_STATEMENT(string($2),*$4,*$7), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER '(' INFER_TENSOR_LIST ')' ';' { $$=located(new AST_INFER_STATEMENT(string($2),std::vector<std::string>{string($4)},*$8), @$); }
+    | INFER IDENTIFIER '(' INFER_MULTI_TENSOR_LIST ')' GREATER INFER_OUTPUT_LIST ';' { $$=located(new AST_INFER_STATEMENT(string($2),*$4,*$7), @$); };
+INFER_TENSOR_LIST:
+      IDENTIFIER { $$=shorthand_parser_allocation_registry().track(new std::vector<std::string>{string($1)}); }
+    | INFER_TENSOR_LIST ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); };
+INFER_MULTI_TENSOR_LIST:
+      IDENTIFIER ',' IDENTIFIER { $$=shorthand_parser_allocation_registry().track(new std::vector<std::string>{string($1),string($3)}); }
+    | INFER_MULTI_TENSOR_LIST ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); };
+INFER_OUTPUT_LIST:
+      IDENTIFIER { $$=shorthand_parser_allocation_registry().track(new std::vector<std::string>{string($1)}); }
+    | '(' INFER_TENSOR_LIST ')' { $$=$2; };
 
 LOAD_TENSOR_STATEMENT:
       LOAD_TENSOR '(' IDENTIFIER ',' EXPRESSION_RULE ')' ';' { $$=located(new AST_LOAD_TENSOR_STATEMENT(string($3),$5,nullptr), @$); }
@@ -451,11 +465,13 @@ TENSOR_VALUES: TENSOR_NUMBER { $$=shorthand_parser_allocation_registry().track(n
 TENSOR_NUMBER: INT_LITERAL { $$=$1.tensor; }
     | FLOAT_LITERAL { $$=$1; }
     | '-' INT_LITERAL %prec UMINUS { $$=-$2.tensor; }
-    | '-' FLOAT_LITERAL %prec UMINUS { $$=-$2; };
+    | '-' FLOAT_LITERAL %prec UMINUS { $$=-$2; }
+    | TRUE { $$=1.0; }
+    | FALSE { $$=0.0; };
 
 MODEL_DECLARATION: MODEL IDENTIFIER '{' { current_model=ModelDeclarationData(); current_model.name=$2; } MODEL_FIELD_LIST '}' ';' { $$=located(new AST_MODEL_DECLARATION(current_model), @$); };
 MODEL_FIELD_LIST: MODEL_FIELD_LIST MODEL_FIELD | %empty;
-MODEL_FIELD: FORMAT FORMAT_NAME ';' { current_model.format=$2; } | PATH STRING_LITERAL ';' { current_model.path=string($2).substr(1,string($2).size()-2); } | TASK STRING_LITERAL ';' { current_model.task=string($2).substr(1,string($2).size()-2); } | PRECISION PRECISION_NAME ';' { current_model.precision=$2; } | INPUT_SHAPE STRING_LITERAL ';' { current_model.input_shape=string($2).substr(1,string($2).size()-2); } | OUTPUT_SHAPE STRING_LITERAL ';' { current_model.output_shape=string($2).substr(1,string($2).size()-2); } | BACKEND_PREFERENCE BACKEND_LIST ';' | COMPACT TRUE ';' { current_model.compact=true; } | COMPACT FALSE ';' { current_model.compact=false; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string($2),">=",(double)$4}; };
+MODEL_FIELD: FORMAT FORMAT_NAME ';' { current_model.format=$2; } | PATH STRING_LITERAL ';' { current_model.path=string($2).substr(1,string($2).size()-2); } | TASK STRING_LITERAL ';' { current_model.task=string($2).substr(1,string($2).size()-2); } | PRECISION PRECISION_NAME ';' { current_model.precision=$2; } | INPUT_SHAPE STRING_LITERAL ';' { string shape_val=string($2).substr(1,string($2).size()-2); if(current_model.input_shape.empty()) current_model.input_shape=shape_val; current_model.input_shapes.push_back(shape_val); } | OUTPUT_SHAPE STRING_LITERAL ';' { string shape_val=string($2).substr(1,string($2).size()-2); if(current_model.output_shape.empty()) current_model.output_shape=shape_val; current_model.output_shapes.push_back(shape_val); } | BACKEND_PREFERENCE BACKEND_LIST ';' | COMPACT TRUE ';' { current_model.compact=true; } | COMPACT FALSE ';' { current_model.compact=false; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string($2),">=",(double)$4}; };
 BACKEND_LIST: BACKEND_LIST ',' BACKEND_NAME { current_model.backend_preference.push_back($3); } | BACKEND_NAME { current_model.backend_preference.push_back($1); };
 
 GREENAI_CONTRACT: GREENAI_CONTRACT_T IDENTIFIER '{' { current_contract=GreenAIContractData(); current_contract.name=$2; } CONTRACT_FIELD_LIST '}' ';' { $$=located(new AST_GREENAI_CONTRACT(current_contract), @$); };
@@ -505,7 +521,7 @@ C3ECO_IDENTIFIER_VALUE:
     | FALLBACK { $$=(char*)"fallback"; };
 
 FORMAT_NAME: ONNX {$$=(char*)"onnx";} | ENGINE {$$=(char*)"engine";} | TORCHSCRIPT {$$=(char*)"torchscript";} | OPENVINO_IR {$$=(char*)"openvino_ir";} | GGUF {$$=(char*)"gguf";};
-PRECISION_NAME: INT8 {$$=(char*)"int8";} | INT4 {$$=(char*)"int4";} | FP16 {$$=(char*)"fp16";} | FP32 {$$=(char*)"fp32";} | BF16 {$$=(char*)"bf16";} | FP64 {$$=(char*)"fp64";} | FLOAT {$$=(char*)"float";};
+PRECISION_NAME: INT8 {$$=(char*)"int8";} | UINT8 {$$=(char*)"uint8";} | INT4 {$$=(char*)"int4";} | INT32 {$$=(char*)"int32";} | INT64 {$$=(char*)"int64";} | BOOL {$$=(char*)"bool";} | FP16 {$$=(char*)"fp16";} | FP32 {$$=(char*)"fp32";} | BF16 {$$=(char*)"bf16";} | FP64 {$$=(char*)"fp64";} | FLOAT {$$=(char*)"float";};
 BACKEND_NAME: TENSORRT {$$=(char*)"tensorrt";} | ONNXRUNTIME_TENSORRT {$$=(char*)"onnxruntime_tensorrt";} | ONNXRUNTIME_CUDA {$$=(char*)"onnxruntime_cuda";} | ONNXRUNTIME_CPU {$$=(char*)"onnxruntime_cpu";} | OPENVINO {$$=(char*)"openvino";} | LIBTORCH {$$=(char*)"libtorch";} | LLAMACPP {$$=(char*)"llamacpp";} | FALLBACK {$$=(char*)"fallback";};
 MQ_NAME: MQ1 {$$=(char*)"MQ1";} | MQ2 {$$=(char*)"MQ2";} | MQ3 {$$=(char*)"MQ3";} | MQ4 {$$=(char*)"MQ4";};
 DQ_NAME: DQ1 {$$=(char*)"DQ1";} | DQ2 {$$=(char*)"DQ2";} | DQ3 {$$=(char*)"DQ3";} | DQ4 {$$=(char*)"DQ4";};

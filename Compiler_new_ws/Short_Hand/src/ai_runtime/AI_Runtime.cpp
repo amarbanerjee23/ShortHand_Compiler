@@ -20,9 +20,15 @@ bool sameTensor(const TensorSpec &a,const TensorSpec &b) {
     return a.name==b.name && a.element_type==b.element_type && a.shape==b.shape &&
            a.dynamic==b.dynamic && a.element_count==b.element_count;
 }
+bool sameTensors(const std::vector<TensorSpec> &a,const std::vector<TensorSpec> &b) {
+    if (a.size()!=b.size()) return false;
+    for (std::size_t i=0;i<a.size();++i) if (!sameTensor(a[i],b[i])) return false;
+    return true;
+}
 bool sameModel(const ModelSpec &a,const ModelSpec &b) {
     return a.name==b.name && a.path==b.path && a.format==b.format && a.task==b.task &&
            a.precision==b.precision && sameTensor(a.input,b.input) && sameTensor(a.output,b.output) &&
+           sameTensors(a.inputs,b.inputs) && sameTensors(a.outputs,b.outputs) &&
            a.backend_preference==b.backend_preference && a.compact==b.compact &&
            a.allow_fallback==b.allow_fallback && a.quality_metric==b.quality_metric &&
            a.quality_op==b.quality_op && a.quality_threshold==b.quality_threshold;
@@ -65,7 +71,8 @@ bool statCacheableModel(const ModelSpec &model,PreparedInferenceCache::FileFinge
 }
 
 bool readCacheableSnapshot(const ModelSpec &model,std::vector<unsigned char> &bytes) {
-    if (model.format!=ModelFormat::Onnx || model.precision!="float32") return false;
+    if (model.format!=ModelFormat::Onnx) return false;
+    if (!model.precision.empty() && !isSupportedCpuElementType(parseElementType(model.precision))) return false;
     std::ifstream file(model.path,std::ios::binary|std::ios::ate);
     if (!file) return false;
     const auto size=file.tellg();
@@ -165,6 +172,150 @@ std::unique_ptr<PreparedInference> AIRuntime::prepare(const ModelSpec &model,
 
 InferenceResult AIRuntime::infer(const ModelSpec &model, const TensorBuffer &input) {
     return inferImpl(model,input,nullptr,nullptr,0);
+}
+
+InferenceResult AIRuntime::inferMulti(const ModelSpec &model, const std::vector<TensorBuffer> &inputs) {
+    if (inputs.size() == 1 && inputs.front().spec.element_type == ElementType::Float32 &&
+        model.inputs.size() <= 1 && model.outputs.size() <= 1) {
+        return inferImpl(model, inputs.front(), nullptr, nullptr, 0);
+    }
+    const auto resolved = routeForModel(model);
+    const auto &route = *resolved.route;
+    if (inputs.empty()) {
+        InferenceResult result;
+        result.status = InferenceStatus::InvalidInput;
+        result.backend = BackendKind::Fallback;
+        result.backend_name = "none";
+        result.provider_name = "none";
+        result.reason = "missing_inputs";
+        return attachHardwareEvidence(std::move(result), route);
+    }
+    for (const auto &in : inputs) {
+        if (!validateInputMatchesShape(in)) {
+            InferenceResult result;
+            result.status = InferenceStatus::InvalidInput;
+            result.backend = BackendKind::Fallback;
+            result.backend_name = "none";
+            result.provider_name = "none";
+            result.reason = "input_shape_mismatch";
+            return attachHardwareEvidence(std::move(result), route);
+        }
+    }
+    if (route.selected) {
+        ModelSpec routed_model = model;
+        routed_model.backend_preference = {route.backend};
+        routed_model.allow_fallback = false;
+        auto *backend = registry.select(routed_model);
+        if (backend) {
+            auto result = backend->inferMulti(routed_model, inputs);
+            return attachHardwareEvidence(std::move(result), route);
+        }
+    }
+    if (model.allow_fallback) {
+        InferenceResult result;
+        result.status = InferenceStatus::NotExecuted;
+        result.backend = BackendKind::Fallback;
+        result.backend_name = "fallback";
+        result.provider_name = "none";
+        result.reason = route.reason == "backend_device_not_production_qualified"
+                            ? route.reason
+                            : "backend_not_available";
+        return attachHardwareEvidence(std::move(result), route);
+    }
+    return attachHardwareEvidence(
+        unavailableResult(route.reason == "backend_device_not_production_qualified"
+                              ? route.reason
+                              : "no_execution_ready_hardware_backend"),
+        route);
+}
+
+InferenceResult AIRuntime::inferMultiCached(const ModelSpec &model, const std::vector<TensorBuffer> &inputs,
+                                            PreparedInferenceCache &cache) {
+    if (inputs.size() == 1 && inputs.front().spec.element_type == ElementType::Float32 &&
+        model.inputs.size() <= 1 && model.outputs.size() <= 1) {
+        return inferImpl(model, inputs.front(), &cache, nullptr, 0);
+    }
+    const auto resolved = routeForModel(model);
+    const auto &route = *resolved.route;
+    if (inputs.empty()) {
+        InferenceResult result;
+        result.status = InferenceStatus::InvalidInput;
+        result.backend = BackendKind::Fallback;
+        result.backend_name = "none";
+        result.provider_name = "none";
+        result.reason = "missing_inputs";
+        return attachHardwareEvidence(std::move(result), route);
+    }
+    for (const auto &in : inputs) {
+        if (!validateInputMatchesShape(in)) {
+            InferenceResult result;
+            result.status = InferenceStatus::InvalidInput;
+            result.backend = BackendKind::Fallback;
+            result.backend_name = "none";
+            result.provider_name = "none";
+            result.reason = "input_shape_mismatch";
+            return attachHardwareEvidence(std::move(result), route);
+        }
+    }
+    if (route.selected) {
+        ModelSpec routed_model = model;
+        routed_model.backend_preference = {route.backend};
+        routed_model.allow_fallback = false;
+        auto *backend = registry.select(routed_model);
+        if (backend) {
+            if (route.backend == BackendKind::OnnxRuntimeCPU) {
+                if (readCacheableSnapshot(routed_model, cache.candidate_snapshot_)) {
+                    const bool hit = cache.session_ && sameModel(cache.model_, routed_model) &&
+                                     cache.snapshot_ == cache.candidate_snapshot_;
+                    if (!hit) {
+                        InferenceConfiguration configuration;
+                        configuration.model_bytes.swap(cache.candidate_snapshot_);
+                        cache.clear();
+                        std::string error;
+                        cache.session_ = backend->prepare(routed_model, configuration, error);
+                        if (cache.session_) {
+                            cache.model_ = routed_model;
+                            cache.snapshot_ = std::move(configuration.model_bytes);
+                            ++cache.preparations_;
+                        }
+                    }
+                    if (cache.session_) {
+                        auto result = cache.session_->runMulti(inputs);
+                        result.evidence_json_fragment = std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":") +
+                            (hit ? "true" : "false") + ",\"preparations\":" + std::to_string(cache.preparations_) +
+                            ",\"route_cache_hit\":" + (resolved.cache_hit ? "true" : "false") +
+                            ",\"hardware_probes\":" + std::to_string(resolved.hardware_probes) +
+                            ",\"preallocated_output\":false}";
+                        if (result.status != InferenceStatus::Success) cache.clear();
+                        return attachHardwareEvidence(std::move(result), route);
+                    }
+                } else {
+                    cache.clear();
+                }
+            } else {
+                cache.clear();
+            }
+            auto result = backend->inferMulti(routed_model, inputs);
+            return attachHardwareEvidence(std::move(result), route);
+        }
+    }
+    cache.clear();
+    if (model.allow_fallback) {
+        InferenceResult result;
+        result.status = InferenceStatus::NotExecuted;
+        result.backend = BackendKind::Fallback;
+        result.backend_name = "fallback";
+        result.provider_name = "none";
+        result.reason = route.reason == "backend_device_not_production_qualified"
+                            ? route.reason
+                            : "backend_not_available";
+        return attachHardwareEvidence(std::move(result), route);
+    }
+    return attachHardwareEvidence(
+        unavailableResult(route.reason == "backend_device_not_production_qualified"
+                              ? route.reason
+                              : "no_execution_ready_hardware_backend"),
+        route);
 }
 
 InferenceResult AIRuntime::inferPreparedCPUInto(const ModelSpec &model,const TensorBuffer &input,

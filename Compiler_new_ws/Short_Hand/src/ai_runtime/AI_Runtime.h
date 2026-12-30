@@ -73,10 +73,12 @@ public:
     AIRuntime();
     AIRuntime(std::shared_ptr<HardwareProbe> hardware_probe, HardwareRoutingPolicy hardware_policy);
     InferenceResult infer(const ModelSpec &model, const TensorBuffer &input);
+    InferenceResult inferMulti(const ModelSpec &model, const std::vector<TensorBuffer> &inputs);
     // Preserves request-time routing qualification while reusing an unchanged
     // inventory/route generation. Unsupported models use the existing uncached
     // backend, with its original failure semantics.
     InferenceResult inferCached(const ModelSpec &,const TensorBuffer &,PreparedInferenceCache &);
+    InferenceResult inferMultiCached(const ModelSpec &,const std::vector<TensorBuffer> &,PreparedInferenceCache &);
     // Same public validation and model-content checks as inferCached, but can
     // bind backend output into caller-supplied scratch. Transactional callers
     // must use private/runtime-owned scratch and commit only after success.

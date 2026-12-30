@@ -23,6 +23,92 @@ static bool shapeCompatible(const std::string &modelShape, const std::string &te
     return shorthand::ai::parseShapeCsv(modelShape) == shorthand::ai::parseShapeCsv(tensorShape);
 }
 
+static ShortType tensorElementShortType(shorthand::ai::ElementType type) {
+    using shorthand::ai::ElementType;
+    switch (type) {
+        case ElementType::Float32: return ShortType::Float;
+        case ElementType::Int8:
+        case ElementType::UInt8:
+        case ElementType::Int32:
+        case ElementType::Int64: return ShortType::Int;
+        case ElementType::Bool: return ShortType::Boolean;
+        default: return ShortType::Void;
+    }
+}
+
+static bool isBoundedStaticCpuTensor(const TensorDeclarationData *d) {
+    return d != nullptr &&
+           shorthand::ai::isSupportedCpuElementType(shorthand::ai::parseElementType(d->element_type)) &&
+           !d->dynamic && d->total_elements > 0 && d->total_elements <= 16777216;
+}
+
+static bool validateTensorInitializerValues(shorthand::ai::ElementType et,
+                                            const std::vector<double> &values,
+                                            std::string &error) {
+    using shorthand::ai::ElementType;
+    for (double v : values) {
+        if (!std::isfinite(v)) {
+            error = "tensor initializer contains non-finite value";
+            return false;
+        }
+        switch (et) {
+            case ElementType::Float32:
+                if (std::abs(v) > std::numeric_limits<float>::max()) {
+                    error = "tensor initializer is outside the finite FP32 range";
+                    return false;
+                }
+                break;
+            case ElementType::Int8:
+                if (std::trunc(v) != v || v < -128.0 || v > 127.0) {
+                    error = "tensor initializer is outside the int8 range [-128, 127]";
+                    return false;
+                }
+                break;
+            case ElementType::UInt8:
+                if (std::trunc(v) != v || v < 0.0 || v > 255.0) {
+                    error = "tensor initializer is outside the uint8 range [0, 255]";
+                    return false;
+                }
+                break;
+            case ElementType::Int32:
+                if (std::trunc(v) != v || v < -2147483648.0 || v > 2147483647.0) {
+                    error = "tensor initializer is outside the int32 range";
+                    return false;
+                }
+                break;
+            case ElementType::Int64:
+                if (std::trunc(v) != v || v < -9223372036854775808.0 || v >= 9223372036854775808.0) {
+                    error = "tensor initializer is outside the int64 range";
+                    return false;
+                }
+                break;
+            case ElementType::Bool:
+                if (v != 0.0 && v != 1.0) {
+                    error = "bool tensor initializer must be true/false or 1/0";
+                    return false;
+                }
+                break;
+            default:
+                error = "unsupported tensor element type for initializer";
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool singleIoElementTypeCompatible(shorthand::ai::ElementType model_precision,
+                                          shorthand::ai::ElementType tensor_type) {
+    using shorthand::ai::ElementType;
+    if (model_precision == tensor_type) return true;
+    // QDQ quantized ONNX models commonly declare precision int8/uint8 while
+    // exposing float32 graph inputs/outputs (QuantizeLinear/DequantizeLinear).
+    if ((model_precision == ElementType::Int8 || model_precision == ElementType::UInt8) &&
+        tensor_type == ElementType::Float32) {
+        return true;
+    }
+    return false;
+}
+
 static bool backendCompatibleWithFormat(shorthand::ai::ModelFormat format, shorthand::ai::BackendKind backend) {
     using shorthand::ai::BackendKind;
     using shorthand::ai::ModelFormat;
@@ -340,17 +426,16 @@ ShortType SemanticAnalyzer::expressionType(AST_EXPRESSION_RULE *expression) {
             auto tensor=tensors.find(array->array_name);
             if(tensor!=tensors.end()) {
                 const auto &d=tensor->second;
-                if(shorthand::ai::parseElementType(d.element_type)!=shorthand::ai::ElementType::Float32 ||
-                   d.dynamic || d.total_elements<=0 || d.total_elements>16777216) {
+                if(!isBoundedStaticCpuTensor(&d)) {
                     diagnostics.errorAtNode(array,diag::SemanticUnsupportedExecutableType,
-                        "tensor indexing requires static FP32 storage with at most 16777216 elements");
+                        "tensor indexing requires static CPU tensor storage (float32/int8/uint8/int32/int64/bool) with at most 16777216 elements");
                     return ShortType::Void;
                 }
                 array->tensor_element=true;
                 tensor_nodes.at(array->array_name)->data.accessed=true;
                 if(expressionType(array->index)!=ShortType::Int)
                     diagnostics.errorAtNode(array->index,diag::SemanticTypeMismatch,"tensor index must have type int");
-                return ShortType::Float;
+                return tensorElementShortType(shorthand::ai::parseElementType(d.element_type));
             }
             diagnostics.errorAtNode(array, diag::SemanticUndeclaredVariable,
                                     "undeclared array: " + array->array_name);
@@ -561,23 +646,51 @@ int SemanticAnalyzer::visit(AST_PROGRAM *p) {
     if (p->functions) p->functions->accept(*this);
     if (p->code_block) p->code_block->accept(*this);
     for(auto *infer:tensor_inferences) {
-        const auto *in=infer->input_declaration,*out=infer->output_declaration;
-        if((in && (in->initialized || in->accessed)) || (out && (out->initialized || out->accessed))) {
-            auto bounded=[](const TensorDeclarationData *d) {
-                return d && shorthand::ai::parseElementType(d->element_type)==shorthand::ai::ElementType::Float32 &&
-                    !d->dynamic && d->total_elements>0 && d->total_elements<=16777216;
-            };
-            if(!bounded(in) || !bounded(out))
-                diagnostics.errorAtNode(infer,diag::SemanticUnsupportedExecutableType,
-                    "value inference requires declared static FP32 input and output tensors with at most 16777216 elements");
-            else if(models.count(infer->model_name)) {
-                const auto &model=models.at(infer->model_name);
-                if(shorthand::ai::parseElementType(model.precision)!=shorthand::ai::ElementType::Float32 ||
-                   shorthand::ai::parseShapeCsv(model.input_shape)!=shorthand::ai::parseShapeCsv(in->shape_csv) ||
-                   shorthand::ai::parseShapeCsv(model.output_shape)!=shorthand::ai::parseShapeCsv(out->shape_csv))
-                    diagnostics.errorAtNode(infer,diag::SemanticUnsupportedExecutableType,
-                        "value inference requires matching static FP32 model and tensor signatures");
-                else model_nodes.at(infer->model_name)->data.source_tensor_values=true;
+        const auto &in_decls = infer->input_declarations;
+        const auto &out_decls = infer->output_declarations;
+        bool any_used = infer->input_names.size() > 1 || infer->output_names.size() > 1;
+        for (const auto *d : in_decls) if (d && (d->initialized || d->accessed)) any_used = true;
+        for (const auto *d : out_decls) if (d && (d->initialized || d->accessed)) any_used = true;
+        if (any_used) {
+            bool all_bounded = !in_decls.empty() && !out_decls.empty() &&
+                               in_decls.size() == infer->input_names.size() &&
+                               out_decls.size() == infer->output_names.size();
+            for (const auto *d : in_decls) if (!isBoundedStaticCpuTensor(d)) all_bounded = false;
+            for (const auto *d : out_decls) if (!isBoundedStaticCpuTensor(d)) all_bounded = false;
+            if (!all_bounded) {
+                diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
+                    "value inference requires declared static CPU input and output tensors (float32/int8/uint8/int32/int64/bool) with at most 16777216 elements");
+            } else if (models.count(infer->model_name)) {
+                const auto &model = models.at(infer->model_name);
+                const auto model_prec = shorthand::ai::parseElementType(model.precision);
+                bool ok = shorthand::ai::isSupportedCpuElementType(model_prec);
+                const bool is_multi_io = in_decls.size() > 1 || out_decls.size() > 1;
+                if (ok && !is_multi_io) {
+                    const auto in_et = shorthand::ai::parseElementType(in_decls[0]->element_type);
+                    const auto out_et = shorthand::ai::parseElementType(out_decls[0]->element_type);
+                    if (!singleIoElementTypeCompatible(model_prec, in_et) ||
+                        !singleIoElementTypeCompatible(model_prec, out_et)) {
+                        ok = false;
+                    }
+                }
+                if (ok && !model.input_shapes.empty()) {
+                    if (model.input_shapes.size() != in_decls.size()) ok = false;
+                    for (std::size_t i = 0; ok && i < in_decls.size(); ++i) {
+                        if (!shapeCompatible(model.input_shapes[i], in_decls[i]->shape_csv)) ok = false;
+                    }
+                }
+                if (ok && !model.output_shapes.empty()) {
+                    if (model.output_shapes.size() != out_decls.size()) ok = false;
+                    for (std::size_t i = 0; ok && i < out_decls.size(); ++i) {
+                        if (!shapeCompatible(model.output_shapes[i], out_decls[i]->shape_csv)) ok = false;
+                    }
+                }
+                if (!ok) {
+                    diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
+                        "value inference requires compatible model precision, element types, and static tensor shapes");
+                } else {
+                    model_nodes.at(infer->model_name)->data.source_tensor_values = true;
+                }
             }
         }
     }
@@ -798,10 +911,27 @@ int SemanticAnalyzer::visit(AST_MODEL_DECLARATION *n) {
         diagnostics.errorAtNode(n, diag::AIModelInvalidFormat, "model " + d.name + " missing or invalid format");
     if (shorthand::ai::parseElementType(d.precision) == shorthand::ai::ElementType::Unknown)
         diagnostics.errorAtNode(n, diag::AIModelInvalidPrecision, "model " + d.name + " has invalid precision");
-    if (d.input_shape.empty() || !validShape(d.input_shape))
+    const bool has_input_shapes = !d.input_shapes.empty() || !d.input_shape.empty();
+    if (!has_input_shapes) {
+        if (format != shorthand::ai::ModelFormat::Onnx) {
+            diagnostics.errorAtNode(n, diag::AIModelInvalidInputShape, "model " + d.name + " has invalid input_shape");
+        }
+    } else if (!d.input_shapes.empty()) {
+        for (const auto &s : d.input_shapes) {
+            if (s.empty() || !validShape(s))
+                diagnostics.errorAtNode(n, diag::AIModelInvalidInputShape, "model " + d.name + " has invalid input_shape: " + s);
+        }
+    } else if (!validShape(d.input_shape)) {
         diagnostics.errorAtNode(n, diag::AIModelInvalidInputShape, "model " + d.name + " has invalid input_shape");
-    if (!d.output_shape.empty() && !validShape(d.output_shape))
+    }
+    if (!d.output_shapes.empty()) {
+        for (const auto &s : d.output_shapes) {
+            if (s.empty() || !validShape(s))
+                diagnostics.errorAtNode(n, diag::AIModelInvalidOutputShape, "model " + d.name + " has invalid output_shape: " + s);
+        }
+    } else if (!d.output_shape.empty() && !validShape(d.output_shape)) {
         diagnostics.errorAtNode(n, diag::AIModelInvalidOutputShape, "model " + d.name + " has invalid output_shape");
+    }
     if (!d.has_quality_guardrail)
         diagnostics.errorAtNode(n, diag::AIModelMissingQualityGuardrail, "model " + d.name + " requires quality_guardrail");
 
@@ -838,13 +968,16 @@ int SemanticAnalyzer::visit(AST_TENSOR_DECLARATION *n) {
     tensor_nodes[n->data.name] = n;
     if(n->data.initialized) {
         const auto &d=n->data;
-        if(shorthand::ai::parseElementType(d.element_type)!=shorthand::ai::ElementType::Float32 ||
-           d.dynamic || d.total_elements<=0 || d.total_elements>65536 ||
+        const auto et = shorthand::ai::parseElementType(d.element_type);
+        if(!isBoundedStaticCpuTensor(&d) ||
            d.values.size()!=static_cast<std::size_t>(d.total_elements))
             diagnostics.errorAtNode(n,diag::AITensorInvalidShape,
-                "tensor initializer requires matching static FP32 shape with at most 65536 elements");
-        for(double v:d.values) if(!std::isfinite(v) || std::abs(v)>std::numeric_limits<float>::max()) {
-            diagnostics.errorAtNode(n,diag::SemanticTypeMismatch,"tensor initializer is outside the finite FP32 range"); break;
+                "tensor initializer requires matching static CPU tensor shape with at most 65536 elements");
+        else {
+            std::string init_error;
+            if (!validateTensorInitializerValues(et, d.values, init_error)) {
+                diagnostics.errorAtNode(n, diag::SemanticTypeMismatch, init_error);
+            }
         }
     }
     if (!validShape(n->data.shape_csv))
@@ -1273,32 +1406,104 @@ void SemanticAnalyzer::validateC3EcoProfiles() {
 
 int SemanticAnalyzer::visit(AST_INFER_STATEMENT *n) {
     tensor_inferences.push_back(n);
-    if(tensor_nodes.count(n->input_name)) n->input_declaration=&tensor_nodes.at(n->input_name)->data;
-    if(tensor_nodes.count(n->output_name)) n->output_declaration=&tensor_nodes.at(n->output_name)->data;
+    if (n->input_names.empty() && !n->input_name.empty()) n->input_names.push_back(n->input_name);
+    if (n->output_names.empty() && !n->output_name.empty()) n->output_names.push_back(n->output_name);
+    n->input_declarations.clear();
+    n->output_declarations.clear();
+    for (const auto &in_name : n->input_names) {
+        auto it = tensor_nodes.find(in_name);
+        n->input_declarations.push_back(it != tensor_nodes.end() ? &it->second->data : nullptr);
+    }
+    for (const auto &out_name : n->output_names) {
+        auto it = tensor_nodes.find(out_name);
+        n->output_declarations.push_back(it != tensor_nodes.end() ? &it->second->data : nullptr);
+    }
+    n->input_declaration = n->input_declarations.empty() ? nullptr : n->input_declarations.front();
+    n->output_declaration = n->output_declarations.empty() ? nullptr : n->output_declarations.front();
+
     if (!models.count(n->model_name))
         diagnostics.errorAtNode(n, diag::AIInferUnknownModel, "infer references unknown model: " + n->model_name);
-    if (!tensors.empty() && !tensors.count(n->input_name))
-        diagnostics.errorAtNode(n, diag::AIInferUnknownInputTensor, "infer references unknown input tensor: " + n->input_name);
-    if (models.count(n->model_name) && tensors.count(n->input_name)) {
+    for (const auto &in_name : n->input_names) {
+        if (!tensors.empty() && !tensors.count(in_name))
+            diagnostics.errorAtNode(n, diag::AIInferUnknownInputTensor, "infer references unknown input tensor: " + in_name);
+    }
+    if (models.count(n->model_name)) {
         const auto &model = models[n->model_name];
-        const auto &tensor = tensors[n->input_name];
-        if (!shapeCompatible(model.input_shape, tensor.shape_csv))
+        const std::vector<std::string> expected_in_shapes =
+            !model.input_shapes.empty() ? model.input_shapes
+            : (!model.input_shape.empty() ? std::vector<std::string>{model.input_shape} : std::vector<std::string>{});
+        const std::vector<std::string> expected_out_shapes =
+            !model.output_shapes.empty() ? model.output_shapes
+            : (!model.output_shape.empty() ? std::vector<std::string>{model.output_shape} : std::vector<std::string>{});
+
+        if (!expected_in_shapes.empty() && expected_in_shapes.size() != n->input_names.size()) {
             diagnostics.errorAtNode(
                 n, diag::AIInferInputShapeMismatch,
-                "infer input tensor shape " + tensor.shape_csv + " does not match model " +
-                model.name + " input_shape " + model.input_shape);
-        if (tensors.count(n->output_name)) {
-            const auto &outTensor = tensors[n->output_name];
-            if (!model.output_shape.empty() && !shapeCompatible(model.output_shape, outTensor.shape_csv))
+                "infer provides " + std::to_string(n->input_names.size()) + " input tensor(s) but model " +
+                model.name + " declares " + std::to_string(expected_in_shapes.size()) + " input_shape(s)");
+        }
+        for (std::size_t i = 0; i < n->input_names.size(); ++i) {
+            const auto &in_name = n->input_names[i];
+            if (!tensors.count(in_name)) continue;
+            const auto &tensor = tensors[in_name];
+            if (i < expected_in_shapes.size() && !shapeCompatible(expected_in_shapes[i], tensor.shape_csv)) {
                 diagnostics.errorAtNode(
-                    n, diag::AIInferOutputShapeMismatch,
-                    "infer output tensor shape " + outTensor.shape_csv + " does not match model " +
-                    model.name + " output_shape " + model.output_shape);
-        } else {
-            diagnostics.warningAtNode(
-                n, diag::AIInferImplicitOutput,
-                "infer output " + n->output_name +
-                " is implicit; declare a tensor to enable output_shape validation");
+                    n, diag::AIInferInputShapeMismatch,
+                    "infer input tensor " + in_name + " shape " + tensor.shape_csv + " does not match model " +
+                    model.name + " input_shape " + expected_in_shapes[i]);
+            }
+        }
+
+        if (!expected_out_shapes.empty() && expected_out_shapes.size() != n->output_names.size()) {
+            diagnostics.errorAtNode(
+                n, diag::AIInferOutputShapeMismatch,
+                "infer provides " + std::to_string(n->output_names.size()) + " output tensor(s) but model " +
+                model.name + " declares " + std::to_string(expected_out_shapes.size()) + " output_shape(s)");
+        }
+        for (std::size_t i = 0; i < n->output_names.size(); ++i) {
+            const auto &out_name = n->output_names[i];
+            if (tensors.count(out_name)) {
+                const auto &outTensor = tensors[out_name];
+                if (i < expected_out_shapes.size() && !shapeCompatible(expected_out_shapes[i], outTensor.shape_csv)) {
+                    diagnostics.errorAtNode(
+                        n, diag::AIInferOutputShapeMismatch,
+                        "infer output tensor " + out_name + " shape " + outTensor.shape_csv + " does not match model " +
+                        model.name + " output_shape " + expected_out_shapes[i]);
+                }
+            } else {
+                diagnostics.warningAtNode(
+                    n, diag::AIInferImplicitOutput,
+                    "infer output " + out_name +
+                    " is implicit; declare a tensor to enable output_shape validation");
+            }
+        }
+
+        // Single-IO element-type compatibility check when model precision and tensor types are CPU-supported
+        const bool is_multi_io = n->input_names.size() > 1 || n->output_names.size() > 1;
+        const auto model_prec = shorthand::ai::parseElementType(model.precision);
+        if (!is_multi_io && shorthand::ai::isSupportedCpuElementType(model_prec)) {
+            if (!n->input_names.empty() && tensors.count(n->input_names[0])) {
+                const auto in_et = shorthand::ai::parseElementType(tensors[n->input_names[0]].element_type);
+                if (shorthand::ai::isSupportedCpuElementType(in_et) &&
+                    !singleIoElementTypeCompatible(model_prec, in_et)) {
+                    diagnostics.errorAtNode(
+                        n, diag::SemanticTypeMismatch,
+                        "infer input tensor " + n->input_names[0] + " element type " +
+                        tensors[n->input_names[0]].element_type + " is incompatible with model " +
+                        model.name + " precision " + model.precision);
+                }
+            }
+            if (!n->output_names.empty() && tensors.count(n->output_names[0])) {
+                const auto out_et = shorthand::ai::parseElementType(tensors[n->output_names[0]].element_type);
+                if (shorthand::ai::isSupportedCpuElementType(out_et) &&
+                    !singleIoElementTypeCompatible(model_prec, out_et)) {
+                    diagnostics.errorAtNode(
+                        n, diag::SemanticTypeMismatch,
+                        "infer output tensor " + n->output_names[0] + " element type " +
+                        tensors[n->output_names[0]].element_type + " is incompatible with model " +
+                        model.name + " precision " + model.precision);
+                }
+            }
         }
     }
     return 0;

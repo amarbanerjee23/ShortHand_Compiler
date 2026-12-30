@@ -194,7 +194,8 @@ QualificationConfiguration readQualificationConfiguration(const std::string &pat
         require(!optional(j,"training") && p.quality_metric!="validation_accuracy","invalid_inference_quality_or_training_config");
         c.model.path=jsonString(j,"model_path"); c.model_sha256=jsonString(j,"model_sha256"); require(digest(c.model_sha256),"invalid_model_sha256");
         require(fileHash(c.model.path,p.maximum_memory_bytes)==c.model_sha256,"model_sha256_mismatch");
-        const auto referenced=inspectOnnxExternalFiles(c.model.path,p.maximum_memory_bytes);
+        const bool allow_non_fp32 = parseElementType(p.precision) != ElementType::Float32;
+        const auto referenced=inspectOnnxExternalFiles(c.model.path,p.maximum_memory_bytes,allow_non_fp32);
         std::set<std::string> declared; std::uint64_t total=std::filesystem::file_size(c.model.path);
         if (const auto *files=optional(j,"external_files")) {
             require(files->kind==J::Kind::Array && files->array.size()<=32,"invalid_external_manifest");

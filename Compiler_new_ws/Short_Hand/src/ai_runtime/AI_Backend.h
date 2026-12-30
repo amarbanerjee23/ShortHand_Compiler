@@ -48,6 +48,13 @@ public:
     virtual ~PreparedInference() = default;
     virtual std::unique_ptr<PreparedInferenceBinding> createBinding() { return nullptr; }
     virtual InferenceResult run(const TensorBuffer &) = 0;
+    virtual InferenceResult runMulti(const std::vector<TensorBuffer> &inputs) {
+        if (inputs.size() == 1) return run(inputs.front());
+        InferenceResult result;
+        result.status = InferenceStatus::RuntimeError;
+        result.reason = "prepared_multi_io_unavailable";
+        return result;
+    }
     virtual InferenceResult runProfiled(const TensorBuffer &,PreparedInferenceProfile &profile) {
         profile={};
         // This header is also included by the exception-disabled compiler.
@@ -219,9 +226,20 @@ public:
     }
     virtual TensorSpec inputSpec() const = 0;
     virtual TensorSpec outputSpec() const = 0;
+    virtual std::vector<TensorSpec> inputSpecs() const { return {inputSpec()}; }
+    virtual std::vector<TensorSpec> outputSpecs() const { return {outputSpec()}; }
     virtual std::string runtimeVersion() const = 0;
 };
 class AIBackend { public: virtual ~AIBackend() = default; virtual BackendKind kind() const = 0; virtual std::string name() const = 0; virtual BackendCapabilities capabilities() const = 0; virtual bool canLoad(const ModelSpec &model) const = 0; virtual InferenceResult infer(const ModelSpec &model, const TensorBuffer &input) = 0;
+    virtual InferenceResult inferMulti(const ModelSpec &model, const std::vector<TensorBuffer> &inputs) {
+        if (inputs.size() == 1) return infer(model, inputs.front());
+        InferenceResult result;
+        result.status = InferenceStatus::InvalidInput;
+        result.backend = kind();
+        result.backend_name = name();
+        result.reason = "multi_io_not_supported_by_backend";
+        return result;
+    }
     virtual std::unique_ptr<PreparedInference> prepare(const ModelSpec &,const InferenceConfiguration &,std::string &error) {
         error="prepared_execution_unavailable"; return nullptr;
     }

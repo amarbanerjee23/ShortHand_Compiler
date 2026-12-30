@@ -269,7 +269,14 @@ const char *c3EcoValueKindName(C3EcoValueKind kind) {
 }
 AST_C3ECO_DECLARATION::AST_C3ECO_DECLARATION(const C3EcoDeclarationData &data){ this->data = data; }
 int AST_C3ECO_DECLARATION::accept(Visitor & v){ return v.visit(this); }
-AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,string i,string o){ model_name=m; input_name=i; output_name=o; }
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,string i,string o){ model_name=m; input_name=i; output_name=o; input_names={i}; output_names={o}; }
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m, vector<string> inputs, vector<string> outputs){
+    model_name=std::move(m);
+    input_names=std::move(inputs);
+    output_names=std::move(outputs);
+    input_name=input_names.empty()?string():input_names.front();
+    output_name=output_names.empty()?string():output_names.front();
+}
 int AST_INFER_STATEMENT::accept(Visitor & v){ return v.visit(this); }
 AST_BOOL_LITERAL::AST_BOOL_LITERAL(bool value){ this->value = value; }
 int AST_BOOL_LITERAL::accept(Visitor & v){ return v.visit(this); }

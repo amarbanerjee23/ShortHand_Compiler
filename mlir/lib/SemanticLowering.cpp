@@ -92,7 +92,10 @@ struct Generator {
         case sir::ElementType::BFloat16:return b.getBF16Type();
         case sir::ElementType::Int4:return b.getIntegerType(4);
         case sir::ElementType::Int8:return b.getI8Type();
+        case sir::ElementType::UInt8:return b.getI8Type();
         case sir::ElementType::Int32:return b.getI32Type();
+        case sir::ElementType::Int64:return b.getI64Type();
+        case sir::ElementType::Bool:return b.getI1Type();
         default:return {};
         }
     }

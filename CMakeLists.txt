@@ -239,6 +239,7 @@ set(SHORTHAND_RUNTIME_ABI_RENAMES
   short_ai_prepare_handle=shimpl_ai_prepare_handle
   short_ai_infer_f32_handle=shimpl_ai_infer_f32_handle
   short_ai_infer_legacy=shimpl_ai_infer_legacy
+  shorthand_ai_infer_typed=shimpl_ai_infer_typed
 )
 set_source_files_properties(
   ${SRC_DIR}/runtime/ShorthandRuntime.cpp

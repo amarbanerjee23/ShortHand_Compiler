@@ -42,8 +42,11 @@ sir::ElementType element(const std::string &s) {
     if (s == "float16" || s == "f16" || s == "fp16") return sir::ElementType::Float16;
     if (s == "bfloat16" || s == "bf16") return sir::ElementType::BFloat16;
     if (s == "int8" || s == "i8") return sir::ElementType::Int8;
+    if (s == "uint8" || s == "u8") return sir::ElementType::UInt8;
     if (s == "int4" || s == "i4") return sir::ElementType::Int4;
     if (s == "int32" || s == "i32") return sir::ElementType::Int32;
+    if (s == "int64" || s == "i64") return sir::ElementType::Int64;
+    if (s == "bool" || s == "boolean") return sir::ElementType::Bool;
     return sir::ElementType::Unknown;
 }
 sir::ModelFormat format(const std::string &s) {
@@ -177,6 +180,8 @@ SemanticIRBuilder::Stmt SemanticIRBuilder::statement(AST_STATEMENT_RULE *node) {
         s.kind=Stmt::Kind::Model; s.declaration=result_.models.size(); const auto &d=n->data;
         sir::ModelOp op(d.name,s.source_range); op.format=format(d.format); op.path=unquote(d.path); op.task=unquote(d.task);
         op.precision=element(d.precision); op.input_shape=shape(d.input_shape); op.output_shape=shape(d.output_shape);
+        for(const auto &s_csv : d.input_shapes) op.input_shapes.push_back(shape(s_csv));
+        for(const auto &s_csv : d.output_shapes) op.output_shapes.push_back(shape(s_csv));
         op.quality_guardrail=d.has_quality_guardrail?guardrail(d.quality_guardrail):"";
         for(const auto &b:d.backend_preference) { sir::BackendKind kind; if(!backend(b,kind)) error_="unknown SemanticIR backend: "+b; else op.backend_preference.push_back(kind); }
         result_.models.push_back(std::move(op));
@@ -185,7 +190,12 @@ SemanticIRBuilder::Stmt SemanticIRBuilder::statement(AST_STATEMENT_RULE *node) {
         result_.tensors.emplace_back(d.name,element(d.element_type),shape(d.shape_csv),s.source_range);
         result_.tensors.back().values=d.values;
     } else if (auto *n=dynamic_cast<AST_INFER_STATEMENT *>(node)) {
-        s.kind=Stmt::Kind::Infer; s.declaration=result_.inferences.size(); result_.inferences.emplace_back(n->model_name,n->input_name,n->output_name,s.source_range);
+        s.kind=Stmt::Kind::Infer; s.declaration=result_.inferences.size();
+        if (!n->input_names.empty() || !n->output_names.empty()) {
+            result_.inferences.emplace_back(n->model_name, n->input_names, n->output_names, s.source_range);
+        } else {
+            result_.inferences.emplace_back(n->model_name, n->input_name, n->output_name, s.source_range);
+        }
     } else if (auto *n=dynamic_cast<AST_LOAD_TENSOR_STATEMENT *>(node)) {
         s.kind=Stmt::Kind::LoadTensor; s.name=n->tensor_name;
         s.expressions.push_back(expression(n->path_expr));
@@ -223,6 +233,20 @@ bool SemanticIRBuilder::build(const std::vector<std::pair<AST_PROGRAM *, std::st
         for(const auto &tensor:result_.tensors) {
             if(model.input_shape.dims.empty() && tensor.name==infer.input_tensor_name) model.input_shape=tensor.shape;
             if(model.output_shape.dims.empty() && tensor.name==infer.output_tensor_name) model.output_shape=tensor.shape;
+        }
+        if(model.input_shapes.empty() && !infer.input_tensor_names.empty()) {
+            for(const auto &in_name : infer.input_tensor_names) {
+                for(const auto &tensor : result_.tensors) {
+                    if(tensor.name == in_name) { model.input_shapes.push_back(tensor.shape); break; }
+                }
+            }
+        }
+        if(model.output_shapes.empty() && !infer.output_tensor_names.empty()) {
+            for(const auto &out_name : infer.output_tensor_names) {
+                for(const auto &tensor : result_.tensors) {
+                    if(tensor.name == out_name) { model.output_shapes.push_back(tensor.shape); break; }
+                }
+            }
         }
     }
     if(!error_.empty()) { error=error_; return false; }

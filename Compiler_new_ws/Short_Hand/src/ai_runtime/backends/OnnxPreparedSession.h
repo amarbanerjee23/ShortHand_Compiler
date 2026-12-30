@@ -68,7 +68,9 @@ public:
         : env_(ortEnv()),
           maximum_(c.maximum_tensor_elements),
           memory_(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault)) {
-        if (m.format!=ModelFormat::Onnx || m.precision!="float32") throw std::runtime_error("prepared_execution_requires_onnx_float32");
+        if (m.format!=ModelFormat::Onnx) throw std::runtime_error("prepared_execution_requires_onnx_model");
+        if (!m.precision.empty() && !isSupportedCpuElementType(parseElementType(m.precision)))
+            throw std::runtime_error("prepared_execution_unsupported_precision");
         if (!c.threads || c.threads>std::max(1U,std::thread::hardware_concurrency()) || c.threads>256 ||
             !maximum_ || maximum_>16U*1024U*1024U) throw std::runtime_error("invalid_prepared_configuration");
         if (!validTelemetryMode(c.telemetry_mode)) throw std::runtime_error("invalid_telemetry_mode");
@@ -81,20 +83,96 @@ public:
             const auto path = std::filesystem::u8path(m.path);
             session_=std::make_unique<Ort::Session>(*env_,path.c_str(),o);
         } else session_=std::make_unique<Ort::Session>(*env_,c.model_bytes.data(),c.model_bytes.size(),o);
-        if (session_->GetInputCount()!=1 || session_->GetOutputCount()!=1) throw std::runtime_error("prepared_execution_requires_single_input_and_output");
+        const auto in_count=session_->GetInputCount(), out_count=session_->GetOutputCount();
+        if (in_count==0 || out_count==0) throw std::runtime_error("onnx_model_missing_input_or_output");
+        const auto declared_ins=m.effectiveInputs();
+        const auto declared_outs=m.effectiveOutputs();
+        if (!declared_ins.empty() && declared_ins.size()!=in_count)
+            throw std::runtime_error("declared_model_input_count_mismatch");
+        if (!declared_outs.empty() && declared_outs.size()!=out_count)
+            throw std::runtime_error("declared_model_output_count_mismatch");
         Ort::AllocatorWithDefaultOptions allocator;
-        in_name_=firstInputName(*session_,allocator); out_name_=firstOutputName(*session_,allocator);
-        auto it=session_->GetInputTypeInfo(0), ot=session_->GetOutputTypeInfo(0);
-        in_=spec(it.GetTensorTypeAndShapeInfo(),in_name_,m.input); out_=spec(ot.GetTensorTypeAndShapeInfo(),out_name_,m.output);
+        in_names_.resize(in_count); ins_.resize(in_count);
+        for (std::size_t i=0;i<in_count;++i) {
+            in_names_[i]=sessionInputName(*session_,i,allocator);
+            auto it=session_->GetInputTypeInfo(i);
+            const TensorSpec empty_spec{};
+            const TensorSpec &decl=i<declared_ins.size()?declared_ins[i]:empty_spec;
+            ins_[i]=spec(it.GetTensorTypeAndShapeInfo(),in_names_[i],decl);
+        }
+        out_names_.resize(out_count); outs_.resize(out_count);
+        for (std::size_t j=0;j<out_count;++j) {
+            out_names_[j]=sessionOutputName(*session_,j,allocator);
+            auto ot=session_->GetOutputTypeInfo(j);
+            const TensorSpec empty_spec{};
+            const TensorSpec &decl=j<declared_outs.size()?declared_outs[j]:empty_spec;
+            outs_[j]=spec(ot.GetTensorTypeAndShapeInfo(),out_names_[j],decl);
+        }
+        in_=ins_.front(); out_=outs_.front(); in_name_=in_names_.front(); out_name_=out_names_.front();
     }
     std::unique_ptr<PreparedInferenceBinding> createBinding() override {
         return std::make_unique<OnnxBinding>(this);
     }
     TensorSpec inputSpec() const override { return in_; }
     TensorSpec outputSpec() const override { return out_; }
+    std::vector<TensorSpec> inputSpecs() const override { return ins_; }
+    std::vector<TensorSpec> outputSpecs() const override { return outs_; }
     std::string runtimeVersion() const override { return OrtGetApiBase()->GetVersionString(); }
     InferenceResult run(const TensorBuffer &input) override {
-        return runImpl<false,false>(input,nullptr);
+        if (ins_.size()==1 && outs_.size()==1 && in_.element_type==ElementType::Float32 && out_.element_type==ElementType::Float32) {
+            return runImpl<false,false>(input,nullptr);
+        }
+        return runMulti({input});
+    }
+    InferenceResult runMulti(const std::vector<TensorBuffer> &inputs) override {
+        InferenceResult r; r.backend=BackendKind::OnnxRuntimeCPU; r.backend_name=r.provider_name="onnxruntime_cpu";
+        r.selected_device_class="cpu"; r.selected_device_id="cpu:0";
+        TelemetryTimer timer("onnxruntime_cpu","prepared_inference");
+        std::size_t total_in=0;
+        for (const auto &in : inputs) total_in+=in.elementCount();
+        try {
+            std::vector<std::size_t> order;
+            if (!resolveInputBindingOrder(in_names_,inputs,order))
+                throw std::runtime_error("prepared_input_count_mismatch");
+            std::vector<const char *> in_ptrs(ins_.size());
+            std::vector<Ort::Value> in_tensors;
+            in_tensors.reserve(ins_.size());
+            std::vector<std::unique_ptr<bool[]>> bool_scratch;
+            for (std::size_t i=0;i<ins_.size();++i) {
+                in_ptrs[i]=in_names_[i].c_str();
+                const TensorBuffer &bound=inputs[order[i]];
+                if (bound.spec.shape!=ins_[i].shape || effectiveBufferElementType(bound)!=ins_[i].element_type)
+                    throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+                in_tensors.push_back(createTypedOrtTensor(memory_,bound,ins_[i].shape,ins_[i].element_type,true,bool_scratch));
+            }
+            std::vector<const char *> out_ptrs(outs_.size());
+            for (std::size_t j=0;j<outs_.size();++j) out_ptrs[j]=out_names_[j].c_str();
+            std::vector<Ort::Value> values=[&]() -> std::vector<Ort::Value> {
+                SHORTHAND_PHASE_SCOPE(ort_run);
+                return session_->Run(Ort::RunOptions{nullptr},in_ptrs.data(),in_tensors.data(),in_tensors.size(),out_ptrs.data(),out_ptrs.size());
+            }();
+            if (values.size()!=outs_.size()) throw std::runtime_error("prepared_output_count_mismatch");
+            r.outputs.clear(); r.outputs.reserve(outs_.size());
+            std::size_t total_out=0;
+            for (std::size_t j=0;j<outs_.size();++j) {
+                TensorBuffer out_buf=extractTypedOrtTensor(values[j],out_names_[j],true);
+                if (out_buf.spec.element_type!=outs_[j].element_type ||
+                    out_buf.spec.shape!=outs_[j].shape ||
+                    out_buf.spec.element_count!=outs_[j].element_count)
+                    throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+                total_out+=out_buf.spec.element_count;
+                r.outputs.push_back(std::move(out_buf));
+            }
+            if (!r.outputs.empty() && r.outputs.front().spec.element_type==ElementType::Float32) {
+                r.output_f32=r.outputs.front().f32_data;
+            }
+            r.status=InferenceStatus::Success; r.reason="executed";
+            attachTelemetry(r,timer.finish("success",r.reason,total_in,total_out));
+        } catch (const std::exception &e) {
+            r.status=InferenceStatus::RuntimeError; r.reason=e.what(); r.output_f32.clear(); r.outputs.clear();
+            attachTelemetry(r,timer.finish("runtime_error",r.reason,total_in,0));
+        }
+        return r;
     }
     InferenceResult runProfiled(const TensorBuffer &input,PreparedInferenceProfile &profile) override {
         profile={};
@@ -359,6 +437,8 @@ private:
         r.selected_device_class="cpu"; r.selected_device_id="cpu:0"; TelemetryTimer timer("onnxruntime_cpu","prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
+            if (ins_.size()!=1 || outs_.size()!=1 || in_.element_type!=ElementType::Float32 || out_.element_type!=ElementType::Float32)
+                throw std::runtime_error("prepared_run_into_requires_single_io_float32");
             if (!output || !output_elements || (!out_.dynamic && output_elements!=out_.element_count))
                 throw std::runtime_error("invalid_preallocated_output");
             validateRuntimeInput(input);
@@ -543,8 +623,11 @@ private:
     }
 
     TensorSpec spec(const Ort::ConstTensorTypeAndShapeInfo &info,const std::string &name,const TensorSpec &declared) const {
-        if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) throw std::runtime_error("prepared_tensor_precision_not_float32");
-        TensorSpec s; s.name=name; s.element_type=ElementType::Float32; s.shape=info.GetShape(); std::size_t count=1;
+        const ElementType elem_type = elementTypeFromOrt(info.GetElementType());
+        if (elem_type==ElementType::Unknown) throw std::runtime_error("prepared_tensor_precision_unsupported");
+        if (declared.element_type!=ElementType::Unknown && declared.element_type!=elem_type)
+            throw std::runtime_error("declared_model_dtype_mismatch");
+        TensorSpec s; s.name=name; s.element_type=elem_type; s.shape=info.GetShape(); std::size_t count=1;
         if (s.shape.empty() || (!declared.shape.empty() && declared.shape.size()!=s.shape.size())) throw std::runtime_error("declared_model_rank_mismatch");
         for (std::size_t i=0;i<s.shape.size();++i) {
             if (s.shape[i]<=0) {
@@ -567,6 +650,7 @@ private:
     std::shared_ptr<Ort::Env> env_;
     std::unique_ptr<Ort::Session> session_; std::size_t maximum_; Ort::MemoryInfo memory_;
     TensorSpec in_,out_; std::string in_name_,out_name_;
+    std::vector<TensorSpec> ins_,outs_; std::vector<std::string> in_names_,out_names_;
 };
 }
 #endif

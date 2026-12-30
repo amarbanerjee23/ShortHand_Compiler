@@ -37,6 +37,7 @@ class Instruction;
 class BranchInst;
 }
 
+#include "../ai_runtime/AI_Types.h"
 #include "../ast/AST.h"
 
 class IR_Generator;
@@ -57,6 +58,8 @@ private:
     int load_variable;
     bool load_tensor = false;
     bool load_is_array = false;
+    shorthand::ai::ElementType load_tensor_element_type = shorthand::ai::ElementType::Float32;
+    std::map<std::string, shorthand::ai::ElementType> tensor_element_types;
     int is_condition;
     int is_expression;
     std::string str_;

@@ -149,6 +149,17 @@ SHORTHAND_RUNTIME_API int short_ai_infer_legacy(const char *model_path,
                                                  const char *shape_csv,
                                                  const char *input_csv);
 
+SHORTHAND_RUNTIME_API int shorthand_ai_infer_typed(const char *model_name,
+                                                   int input_count,
+                                                   const char *const *input_names,
+                                                   const void *const *input_buffers,
+                                                   const int *input_element_counts,
+                                                   int output_count,
+                                                   const char *const *output_names,
+                                                   void *const *output_buffers,
+                                                   const int *output_capacities,
+                                                   int *output_element_counts);
+
 #ifdef __cplusplus
 }
 #endif
