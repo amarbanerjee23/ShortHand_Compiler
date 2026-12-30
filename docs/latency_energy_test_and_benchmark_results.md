@@ -1,8 +1,31 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Workflow permission scoping and credential persistence hardening
+
+This change restricts workflow-level `permissions` to `contents: read` across `.github/workflows/ci.yml`, `.github/workflows/ci-image.yml`, and `.github/workflows/release.yml`, scopes write permissions strictly to the jobs that require them (`ubuntu` with `statuses: write` in `ci.yml` and `ubuntu-qualification-image` with `contents: read` and `packages: write` in `ci-image.yml`), sets `persist-credentials: false` on every `actions/checkout` step across those three workflows, and extends `scripts/check_ci_status_hygiene.sh` to enforce the `ci.yml` `statuses: write` scoping invariant.
+
+This CI and release workflow hardening change adds no latency, energy, or power measurements and changes no compiler behavior, runtime ABI, or performance claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline contract, policy, pinning, and benchmark-report checks passed locally:
+
+```bash
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_signed_release_contract.sh
+bash scripts/check_external_security_policy.sh
+bash scripts/check_action_pinning.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
