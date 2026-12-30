@@ -11,6 +11,8 @@ int main() {
 
 #else
 
+#include <operations/AdapterUtils.h>
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <csignal>
@@ -22,7 +24,6 @@ int main() {
 #include <sstream>
 #include <string>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 
 namespace {
@@ -39,16 +40,6 @@ struct Config {
 
 void requestStop(int) {
     stop_requested = 1;
-}
-
-bool parseUnsigned(const char *text, unsigned long maximum, unsigned long &value) {
-    if (text == nullptr || *text == '\0' || *text == '-') return false;
-    errno = 0;
-    char *end = nullptr;
-    const unsigned long parsed = std::strtoul(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || parsed > maximum) return false;
-    value = parsed;
-    return true;
 }
 
 void usage(std::ostream &out) {
@@ -77,36 +68,29 @@ bool parseArguments(int argc, char **argv, Config &config) {
         if (argument == "--listen") {
             config.listen_address = value_text;
         } else if (argument == "--port") {
-            if (!parseUnsigned(value_text, 65535, value)) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 65535, value)) return false;
             config.port = static_cast<std::uint16_t>(value);
         } else if (argument == "--max-requests") {
-            if (!parseUnsigned(value_text, std::numeric_limits<unsigned long>::max(), value)) return false;
+            if (!shorthand::operations::parseUnsigned(
+                    value_text, std::numeric_limits<unsigned long>::max(), value)) {
+                return false;
+            }
             config.max_requests = static_cast<std::size_t>(value);
         } else if (argument == "--read-timeout-ms") {
-            if (!parseUnsigned(value_text, 60000, value) || value == 0) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 60000, value) || value == 0) {
+                return false;
+            }
             config.read_timeout_ms = static_cast<int>(value);
         } else if (argument == "--request-limit-bytes") {
-            if (!parseUnsigned(value_text, 1024 * 1024, value) || value < 256) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 1024 * 1024, value) ||
+                value < 256) {
+                return false;
+            }
             config.request_limit_bytes = static_cast<std::size_t>(value);
         } else {
             std::cerr << "unknown option: " << argument << "\n";
             return false;
         }
-    }
-    return true;
-}
-
-bool sendAll(int fd, const std::string &data) {
-    std::size_t offset = 0;
-    while (offset < data.size()) {
-#ifdef MSG_NOSIGNAL
-        const ssize_t sent = ::send(fd, data.data() + offset, data.size() - offset, MSG_NOSIGNAL);
-#else
-        const ssize_t sent = ::send(fd, data.data() + offset, data.size() - offset, 0);
-#endif
-        if (sent < 0 && errno == EINTR) continue;
-        if (sent <= 0) return false;
-        offset += static_cast<std::size_t>(sent);
     }
     return true;
 }
@@ -260,16 +244,13 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        timeval timeout{};
-        timeout.tv_sec = config.read_timeout_ms / 1000;
-        timeout.tv_usec = (config.read_timeout_ms % 1000) * 1000;
-        ::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        ::setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        shorthand::operations::setSocketTimeouts(client,
+                                                 static_cast<unsigned>(config.read_timeout_ms));
 
         bool too_large = false;
         const std::string request = readRequest(client, config.request_limit_bytes, too_large);
         const std::string reply = handleRequest(request, too_large);
-        if (!sendAll(client, reply)) {
+        if (!shorthand::operations::sendAll(client, reply)) {
             std::cerr << "warning: response write failed\n";
         }
         ::shutdown(client, SHUT_RDWR);
