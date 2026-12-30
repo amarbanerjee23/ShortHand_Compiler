@@ -1956,7 +1956,7 @@ YY_RULE_SETUP
 #line 265 "scanner_parser/scanner.ll"
 {
     if (!shorthand_accept_token_size()) return ETOK;
-    yylval.int_val = atoi(yytext);
+    yylval.integer_token = {atoi(yytext), strtod(yytext, nullptr)};
     fprintf(flex_output, "integer literal: %s\n", yytext);
     return INT_LITERAL;
 }
@@ -2002,9 +2002,14 @@ case 129:
 YY_RULE_SETUP
 #line 290 "scanner_parser/scanner.ll"
 {
-    const unsigned int value = static_cast<unsigned char>(yytext[0]);
+    const unsigned char ch = static_cast<unsigned char>(yytext[0]);
+    const unsigned int value = ch;
     char message[64];
-    std::snprintf(message, sizeof(message), "unexpected byte 0x%02X", value);
+    if (ch >= 0x20 && ch <= 0x7E) {
+        std::snprintf(message, sizeof(message), "unexpected character '%c' (0x%02X)", static_cast<char>(ch), value);
+    } else {
+        std::snprintf(message, sizeof(message), "unexpected byte 0x%02X", value);
+    }
     fprintf(flex_output, "Unexpected token encountered: %s\n", yytext);
     return shorthand_scanner_failure(
         shorthand::diagnostics::ScannerUnexpectedCharacter,
@@ -2013,10 +2018,10 @@ YY_RULE_SETUP
 	YY_BREAK
 case 130:
 YY_RULE_SETUP
-#line 300 "scanner_parser/scanner.ll"
+#line 305 "scanner_parser/scanner.ll"
 ECHO;
 	YY_BREAK
-#line 2020 "lex.yy.c"
+#line 2025 "lex.yy.c"
 case YY_STATE_EOF(INITIAL):
 	yyterminate();
 
@@ -3021,4 +3026,6 @@ void yyfree (void * ptr )
 
 #define YYTABLES_NAME "yytables"
 
-#line 300 "scanner_parser/scanner.ll"
+#line 305 "scanner_parser/scanner.ll"
+
+

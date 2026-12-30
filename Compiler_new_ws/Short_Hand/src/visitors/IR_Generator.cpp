@@ -4222,7 +4222,7 @@ int IR_Generator::visit(AST_BINARY_EXPRESSION_RULE *binary_operator_expression) 
             }
             Value *zero = Builder.CreateFCmpOEQ(R, ConstantFP::get(f64Ty(), 0.0), "float_zero_divisor");
             emitRuntimeFailureIf(zero, diag::RuntimeArithmeticDomainError,
-                                 "float division by zero is forbidden by shorthand.type_memory.v1");
+                                 "float division by zero is forbidden");
             ret = Builder.CreateFDiv(L, R, "fdivtmp");
             ret_type = ShortType::Float;
             is_expression = 1;

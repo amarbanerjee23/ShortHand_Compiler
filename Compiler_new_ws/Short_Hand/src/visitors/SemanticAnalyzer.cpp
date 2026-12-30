@@ -617,7 +617,7 @@ int SemanticAnalyzer::visit(AST_DATA_DECLARATION_BLOCK *block) {
         }
         if (entry.type == ShortType::String) {
             diagnostics.errorAtNode(block, diag::SemanticUnsupportedExecutableType,
-                                    "string arrays require owned element destruction and are reserved by shorthand.type_memory.v1");
+                                    "string arrays require owned element destruction and are not yet supported");
         }
         std::string type_diagnostic;
         const auto descriptor = shorthand::types::TypeDescriptor::array(
