@@ -50,8 +50,12 @@ set_target_properties(ShortHandMLIRDialect PROPERTIES EXPORT_NAME Dialect POSITI
 add_library(ShortHandMLIRLowering STATIC lib/SemanticVerifier.cpp lib/SemanticLowering.cpp lib/LowerToLLVM.cpp)
 add_library(ShortHandMLIR::Lowering ALIAS ShortHandMLIRLowering)
 target_link_libraries(ShortHandMLIRLowering PUBLIC ShortHandMLIRDialect
-  MLIRLLVMDialect MLIRFuncDialect MLIRLLVMCommonConversion MLIRFuncToLLVM
-  MLIRArithToLLVM MLIRControlFlowToLLVM MLIRTransforms MLIRPass
+  MLIRLLVMDialect MLIRFuncDialect MLIRArithDialect MLIRMemRefDialect
+  MLIRTensorDialect MLIRLinalgDialect MLIRSCFDialect
+  MLIRLLVMCommonConversion MLIRFuncToLLVM MLIRArithToLLVM
+  MLIRControlFlowToLLVM MLIRMemRefToLLVM MLIRLinalgTransforms
+  MLIRSCFToControlFlow MLIRReconcileUnrealizedCasts
+  MLIRTransforms MLIRPass
   MLIRTargetLLVMIRExport MLIRLLVMToLLVMIRTranslation MLIRBuiltinToLLVMIRTranslation)
 set_target_properties(ShortHandMLIRLowering PROPERTIES EXPORT_NAME Lowering POSITION_INDEPENDENT_CODE ON)
 

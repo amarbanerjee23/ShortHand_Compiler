@@ -65,7 +65,8 @@ AI_CXXFLAGS += -I$(LIBTORCH_ROOT)/include -I$(LIBTORCH_ROOT)/include/torch/csrc/
 endif
 
 AI_RUNTIME_CORE_SRC := ai_runtime/AI_Runtime.cpp ai_runtime/AI_Types.cpp ai_runtime/AI_Telemetry.cpp ai_runtime/AI_Backend.cpp ai_runtime/backends/FallbackBackend.cpp ai_runtime/backends/OnnxRuntimeBackend.cpp ai_runtime/backends/TensorRTBackend.cpp ai_runtime/backends/OpenVINOBackend.cpp ai_runtime/backends/LibTorchBackend.cpp ai_runtime/backends/LlamaCppBackend.cpp
-SRC := main.cpp parser.tab.cc lex.yy.c ast/AST.cpp module/ModuleResolver.cpp module/Sha256.cpp type_system/ProductionTypeSystem.cpp enterprise/EnterpriseLanguage.cpp visitors/AST_Printer.cpp visitors/Interpreter.cpp visitors/IR_Generator.cpp visitors/IR_Generator_Module.cpp visitors/SemanticAnalyzer.cpp visitors/Diagnostics.cpp evidence/EvidenceEmitter.cpp $(AI_RUNTIME_CORE_SRC)
+SRC := main.cpp parser.tab.cc lex.yy.c ast/AST.cpp module/ModuleResolver.cpp module/Sha256.cpp type_system/ProductionTypeSystem.cpp enterprise/EnterpriseLanguage.cpp runtime/ShorthandRuntimeV2.cpp visitors/AST_Printer.cpp visitors/Interpreter.cpp visitors/IR_Generator.cpp visitors/IR_Generator_Module.cpp visitors/SemanticAnalyzer.cpp visitors/Diagnostics.cpp evidence/EvidenceEmitter.cpp $(AI_RUNTIME_CORE_SRC)
+SHORTHAND_CORE_OBJ := ../build/ShorthandCore.o
 BIN := ../build/short_hand
 AI_RUNTIME_SRC := $(AI_RUNTIME_CORE_SRC)
 AI_TRAIN_SRC := ai_runtime/TorchTrainer.cpp
@@ -86,6 +87,9 @@ SHORTHAND_RUNTIME_FACADE_SRC := runtime/RuntimeThreadSafeFacade.cpp
 SHORTHAND_RUNTIME_OBJ := ../build/ShorthandRuntimeImpl.o
 SHORTHAND_RUNTIME_FACADE_OBJ := ../build/RuntimeThreadSafeFacade.o
 SHORTHAND_RUNTIME_LIB := ../build/libshorthand_runtime.a
+SHORTHAND_RUNTIME_V2_SRC := runtime/ShorthandRuntimeV2.cpp
+SHORTHAND_RUNTIME_V2_OBJ := ../build/ShorthandRuntimeV2.o
+SHORTHAND_RUNTIME_V2_LIB := ../build/libshorthand_runtime_v2.a
 SHORTHAND_SERVING_SRC := serving/ServingRuntime.cpp
 SHORTHAND_SERVING_WORKER_SRC := serving/ServingWorkerMain.cpp
 SHORTHAND_SERVING_OBJ := ../build/ServingRuntime.o
@@ -142,13 +146,17 @@ parser.tab.cc parser.tab.hh: scanner_parser/parser.yy ast/AST.h
 lex.yy.c: scanner_parser/scanner.ll parser.tab.hh
 	@if command -v flex >/dev/null 2>&1; then flex -o lex.yy.c scanner_parser/scanner.ll; else echo "warning: flex unavailable; using checked-in lex.yy.c"; fi
 
-short_hand: patch-generated-parser runtime-source-lowering $(SRC)
+$(SHORTHAND_CORE_OBJ): core/ShorthandCore.cpp ../../../abi/shorthand_core_ffi_v1.h
+	@mkdir -p ../build
+	$(CXX) $(CXXFLAGS) -I../../.. -c core/ShorthandCore.cpp -o $(SHORTHAND_CORE_OBJ)
+
+short_hand: patch-generated-parser runtime-source-lowering $(SHORTHAND_CORE_OBJ) $(SRC)
 	@mkdir -p ../build
 	@if [ -z "$(LLVM_CXXFLAGS)" ] || [ -z "$(LLVM_LDFLAGS)" ]; then \
 		echo "error: llvm-config not found or LLVM flags unavailable. Install LLVM with llvm-config in PATH."; \
 		exit 1; \
 	fi
-	$(CXX) $(CXXFLAGS) $(AI_CXXFLAGS) $(LLVM_CXXFLAGS) $(ONNX_EXCEPTION_CXXFLAGS) -o $(BIN) $(SRC) $(LDFLAGS) $(LDLIBS) $(AI_LDLIBS) $(LLVM_LDFLAGS)
+	$(CXX) $(CXXFLAGS) $(AI_CXXFLAGS) $(LLVM_CXXFLAGS) -I../../.. $(ONNX_EXCEPTION_CXXFLAGS) -o $(BIN) $(SRC) $(SHORTHAND_CORE_OBJ) $(LDFLAGS) $(LDLIBS) $(AI_LDLIBS) $(LLVM_LDFLAGS)
 
 runtime_lib: $(SHORTHAND_RUNTIME_LIB)
 
@@ -157,6 +165,13 @@ $(SHORTHAND_RUNTIME_LIB): $(SHORTHAND_RUNTIME_SRC) $(SHORTHAND_RUNTIME_FACADE_SR
 	$(CXX) $(CXXFLAGS) $(RUNTIME_ABI_RENAME_DEFS) -c $(SHORTHAND_RUNTIME_SRC) -o $(SHORTHAND_RUNTIME_OBJ)
 	$(CXX) $(CXXFLAGS) -c $(SHORTHAND_RUNTIME_FACADE_SRC) -o $(SHORTHAND_RUNTIME_FACADE_OBJ)
 	ar rcs $(SHORTHAND_RUNTIME_LIB) $(SHORTHAND_RUNTIME_OBJ) $(SHORTHAND_RUNTIME_FACADE_OBJ)
+
+runtime_v2_lib: $(SHORTHAND_RUNTIME_V2_LIB)
+
+$(SHORTHAND_RUNTIME_V2_LIB): $(SHORTHAND_RUNTIME_V2_SRC) runtime/ShorthandRuntimeV2.h ../../../abi/shorthand_runtime_abi_v2.h
+	@mkdir -p ../build
+	$(CXX) $(CXXFLAGS) -I../../.. $(AI_CXXFLAGS) $(ONNX_EXCEPTION_CXXFLAGS) -c $(SHORTHAND_RUNTIME_V2_SRC) -o $(SHORTHAND_RUNTIME_V2_OBJ)
+	ar rcs $(SHORTHAND_RUNTIME_V2_LIB) $(SHORTHAND_RUNTIME_V2_OBJ)
 
 serving_runtime_lib: $(SHORTHAND_SERVING_LIB)
 
@@ -237,9 +252,9 @@ regen:
 	bison -Werror=conflicts-sr -Werror=conflicts-rr --debug -v -d scanner_parser/parser.yy -o parser.tab.cc
 	@if command -v flex >/dev/null 2>&1; then flex -o lex.yy.c scanner_parser/scanner.ll; else echo "warning: flex unavailable; using checked-in lex.yy.c"; fi
 
-.PHONY: all compiler short_hand runtime-source-lowering runtime_lib serving_runtime_lib serving_worker ai_app ai_train green_ai_tool c3eco_measurement_tool c3eco_lifecycle_boundary_tool c3eco_assessment_tool c3eco_auditor_tool c3eco_gate test test-governance test-unit test-integration test-green test-c3eco test-c3eco-profile test-c3eco-measurement test-c3eco-lifecycle-boundary test-c3eco-assessment test-c3eco-auditor test-compiler test-negative test-diagnostics test-runtime-linking test-conformance test-semantic-differential test-control-flow test-enterprise-language test-serving test-fuzz-sanitizers test-tsan test-llvm test-ai test-ai-app sanitize format-check regen patch-generated-parser clean distclean
+.PHONY: all compiler short_hand runtime-source-lowering runtime_lib runtime_v2_lib serving_runtime_lib serving_worker ai_app ai_train green_ai_tool c3eco_measurement_tool c3eco_lifecycle_boundary_tool c3eco_assessment_tool c3eco_auditor_tool c3eco_gate test test-governance test-unit test-integration test-green test-c3eco test-c3eco-profile test-c3eco-measurement test-c3eco-lifecycle-boundary test-c3eco-assessment test-c3eco-auditor test-compiler test-negative test-diagnostics test-runtime-linking test-conformance test-semantic-differential test-control-flow test-enterprise-language test-serving test-fuzz-sanitizers test-tsan test-llvm test-ai test-ai-app sanitize format-check regen patch-generated-parser clean distclean
 clean:
-	rm -f ../build/short_hand ../build/short_ai_app ../build/short_ai_train ../build/green_ai_tool ../build/shorthand_c3eco_measure ../build/shorthand_c3eco_lifecycle_boundary ../build/shorthand_c3eco_assess ../build/shorthand_c3eco_audit ../build/shorthand_serving_worker ../build/libshorthand_runtime.a ../build/libshorthand_serving.a ../build/ShorthandRuntime.o ../build/ShorthandRuntimeImpl.o ../build/RuntimeThreadSafeFacade.o ../build/ServingRuntime.o *.bc *.ir *.o
+	rm -f ../build/short_hand ../build/short_ai_app ../build/short_ai_train ../build/green_ai_tool ../build/shorthand_c3eco_measure ../build/shorthand_c3eco_lifecycle_boundary ../build/shorthand_c3eco_assess ../build/shorthand_c3eco_audit ../build/shorthand_serving_worker ../build/libshorthand_runtime.a ../build/libshorthand_runtime_v2.a ../build/libshorthand_serving.a ../build/ShorthandRuntime.o ../build/ShorthandRuntimeImpl.o ../build/ShorthandRuntimeV2.o ../build/RuntimeThreadSafeFacade.o ../build/ServingRuntime.o *.bc *.ir *.o
 
 distclean: clean
 	rm -f lex.yy.c parser.tab.cc parser.tab.hh parser.output

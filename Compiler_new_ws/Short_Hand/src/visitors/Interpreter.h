@@ -36,17 +36,29 @@ private:
         Goto
     };
 
+    struct RuntimeTensor {
+        std::string element_type;
+        std::vector<std::int64_t> dims;
+        std::vector<float> f32_data;
+        std::vector<double> f64_data;
+        std::vector<std::uint16_t> f16_data;
+        std::vector<std::int32_t> i32_data;
+        std::vector<std::int8_t> i8_data;
+        std::int64_t total_elements = 0;
+    };
+
     std::vector<Frame> frames;
     std::map<std::string, AST_FUNCTION_RULE *> functions;
     std::map<AST_FUNCTION_RULE *, std::string> function_sources;
     std::map<std::string, ModelDeclarationData> aiModels;
     std::map<std::string, TensorDeclarationData> aiTensors;
-    std::map<std::string, std::vector<float>> tensorValues;
+    std::map<std::string, RuntimeTensor> tensorValues;
 
     std::string entry_source;
     std::string active_source;
     std::string str;
     int num = 0;
+    std::int64_t last_tensor_linear_index = 0;
     RuntimeValue current_value;
     FlowSignal flow = FlowSignal::Normal;
     std::string goto_target;
@@ -69,6 +81,10 @@ private:
     bool readArray(const std::string &name, int index, RuntimeValue &value) const;
     bool writeArray(const std::string &name, int index, const RuntimeValue &value);
     void runtimeError(const void *node, const char *code, const std::string &message);
+    bool invokeBuiltin(const void *call_node,
+                       const std::string &name,
+                       const std::vector<AST_EXPRESSION_RULE *> &arg_nodes,
+                       RuntimeValue &result);
     int invokeFunction(const void *call_node,
                        const std::string &name,
                        const std::vector<RuntimeValue> &arguments,

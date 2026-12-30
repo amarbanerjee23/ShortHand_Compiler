@@ -14,7 +14,56 @@ namespace diag = shorthand::diagnostics;
 
 static bool validShape(const std::string &s) {
     if (s == "dynamic") return true;
-    return shorthand::ai::validateShape(shorthand::ai::parseShapeCsv(s));
+    const auto dims = shorthand::ai::parseShapeCsv(s);
+    if (dims.empty()) return false;
+    std::int64_t total = 1;
+    for (auto d : dims) {
+        if (d <= 0) return false;
+        if (total > std::numeric_limits<std::int64_t>::max() / d) return false;
+        total *= d;
+    }
+    return true;
+}
+
+static bool shapeHasOverflow(const std::string &s) {
+    if (s == "dynamic") return false;
+    const auto dims = shorthand::ai::parseShapeCsv(s);
+    if (dims.empty()) return false;
+    std::int64_t total = 1;
+    for (auto d : dims) {
+        if (d <= 0) return false;
+        if (total > std::numeric_limits<std::int64_t>::max() / d) return true;
+        total *= d;
+    }
+    return false;
+}
+
+static bool isSupportedTensorElementType(shorthand::ai::ElementType t) {
+    using shorthand::ai::ElementType;
+    return t == ElementType::Float32 || t == ElementType::Float64 ||
+           t == ElementType::Float16 || t == ElementType::Int32 ||
+           t == ElementType::Int8;
+}
+
+static ShortType tensorElementScalarType(shorthand::ai::ElementType t) {
+    using shorthand::ai::ElementType;
+    if (t == ElementType::Int32 || t == ElementType::Int8) return ShortType::Int;
+    return ShortType::Float;
+}
+
+static std::size_t tensorElementByteSize(shorthand::ai::ElementType t) {
+    using shorthand::ai::ElementType;
+    switch (t) {
+        case ElementType::Float64: return 8;
+        case ElementType::Float32:
+        case ElementType::Int32: return 4;
+        case ElementType::Float16:
+        case ElementType::BFloat16: return 2;
+        case ElementType::Int8:
+        case ElementType::Int4: return 1;
+        case ElementType::Unknown: return 0;
+    }
+    return 0;
 }
 
 static bool shapeCompatible(const std::string &modelShape, const std::string &tensorShape) {
@@ -340,17 +389,32 @@ ShortType SemanticAnalyzer::expressionType(AST_EXPRESSION_RULE *expression) {
             auto tensor=tensors.find(array->array_name);
             if(tensor!=tensors.end()) {
                 const auto &d=tensor->second;
-                if(shorthand::ai::parseElementType(d.element_type)!=shorthand::ai::ElementType::Float32 ||
-                   d.dynamic || d.total_elements<=0 || d.total_elements>65536) {
+                const auto elem_type = shorthand::ai::parseElementType(d.element_type);
+                const bool has_valid_shape = (!d.dynamic && d.total_elements > 0) || !d.dynamic_dims.empty();
+                if(!isSupportedTensorElementType(elem_type) || !has_valid_shape) {
                     diagnostics.errorAtNode(array,diag::SemanticUnsupportedExecutableType,
-                        "tensor indexing requires static FP32 storage with at most 65536 elements");
+                        "tensor indexing requires a supported tensor element type and valid shape");
+                    return ShortType::Void;
+                }
+                const auto &idx_list = array->indices;
+                if (idx_list.empty()) {
+                    diagnostics.errorAtNode(array, diag::SemanticTypeMismatch, "tensor index list cannot be empty");
+                    return ShortType::Void;
+                }
+                if (idx_list.size() > 1 && static_cast<int>(idx_list.size()) != d.rank) {
+                    diagnostics.errorAtNode(array, diag::SemanticTypeMismatch,
+                        "multi-dimensional tensor index rank " + std::to_string(idx_list.size()) +
+                        " does not match tensor rank " + std::to_string(d.rank));
                     return ShortType::Void;
                 }
                 array->tensor_element=true;
+                array->tensor_element_type=d.element_type;
                 tensor_nodes.at(array->array_name)->data.accessed=true;
-                if(expressionType(array->index)!=ShortType::Int)
-                    diagnostics.errorAtNode(array->index,diag::SemanticTypeMismatch,"tensor index must have type int");
-                return ShortType::Float;
+                for (auto *idx_expr : idx_list) {
+                    if(expressionType(idx_expr)!=ShortType::Int)
+                        diagnostics.errorAtNode(idx_expr,diag::SemanticTypeMismatch,"tensor index must have type int");
+                }
+                return tensorElementScalarType(elem_type);
             }
             diagnostics.errorAtNode(array, diag::SemanticUndeclaredVariable,
                                     "undeclared array: " + array->array_name);
@@ -359,6 +423,11 @@ ShortType SemanticAnalyzer::expressionType(AST_EXPRESSION_RULE *expression) {
         if (!is_array) {
             diagnostics.errorAtNode(array, diag::SemanticTypeMismatch,
                                     "scalar `" + array->array_name + "` cannot be indexed");
+            return ShortType::Void;
+        }
+        if (array->indices.size() != 1U) {
+            diagnostics.errorAtNode(array, diag::SemanticTypeMismatch,
+                                    "fixed array `" + array->array_name + "` requires exactly one index");
             return ShortType::Void;
         }
         const ShortType index_type = expressionType(array->index);
@@ -371,12 +440,41 @@ ShortType SemanticAnalyzer::expressionType(AST_EXPRESSION_RULE *expression) {
 
     if (auto *unary = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expression)) {
         const ShortType operand = expressionType(unary->expression);
-        if (operand != ShortType::Int && operand != ShortType::Float) {
-            diagnostics.errorAtNode(unary, diag::SemanticInvalidOperator,
-                                    "unary minus requires int or float operand");
-            return ShortType::Void;
+        if (unary->op == AST_UNARY_EXPRESSION_RULE::UMINUS) {
+            if (operand != ShortType::Int && operand != ShortType::Float) {
+                diagnostics.errorAtNode(unary, diag::SemanticInvalidOperator,
+                                        "unary minus requires int or float operand");
+                return ShortType::Void;
+            }
+            return operand;
         }
-        return operand;
+        if (unary->op == AST_UNARY_EXPRESSION_RULE::NOT) {
+            if (operand != ShortType::Boolean && operand != ShortType::Int) {
+                diagnostics.errorAtNode(unary, diag::SemanticInvalidOperator,
+                                        "unary logical negation requires bool or int operand");
+                return ShortType::Void;
+            }
+            return ShortType::Boolean;
+        }
+        if (unary->op == AST_UNARY_EXPRESSION_RULE::TO_INT) {
+            if (operand != ShortType::Int && operand != ShortType::Float && operand != ShortType::Boolean) {
+                diagnostics.errorAtNode(unary, diag::SemanticInvalidConversion,
+                                        "checked int() conversion requires int, float, or bool operand");
+                return ShortType::Void;
+            }
+            return ShortType::Int;
+        }
+        if (unary->op == AST_UNARY_EXPRESSION_RULE::TO_FLOAT) {
+            if (operand != ShortType::Int && operand != ShortType::Float && operand != ShortType::Boolean) {
+                diagnostics.errorAtNode(unary, diag::SemanticInvalidConversion,
+                                        "checked float() conversion requires int, float, or bool operand");
+                return ShortType::Void;
+            }
+            return ShortType::Float;
+        }
+        diagnostics.errorAtNode(unary, diag::SemanticInvalidOperator,
+                                "unknown unary operator");
+        return ShortType::Void;
     }
 
     if (auto *binary = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expression)) {
@@ -443,6 +541,215 @@ ShortType SemanticAnalyzer::expressionType(AST_EXPRESSION_RULE *expression) {
     }
 
     if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expression)) {
+        const std::string &fn = call->function_name;
+        if (fn.rfind("std.math.", 0) == 0) {
+            const std::string op = fn.substr(9);
+            if (op == "sqrt" || op == "exp" || op == "log" || op == "sin" || op == "cos") {
+                if (call->arguments.size() != 1U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 1 argument, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                const ShortType t = expressionType(call->arguments[0]);
+                if (t != ShortType::Float) {
+                    diagnostics.errorAtNode(call->arguments[0], diag::SemanticTypeMismatch,
+                        fn + " expects float argument");
+                    return ShortType::Void;
+                }
+                return ShortType::Float;
+            }
+            if (op == "abs") {
+                if (call->arguments.size() != 1U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 1 argument, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                const ShortType t = expressionType(call->arguments[0]);
+                if (t != ShortType::Float && t != ShortType::Int) {
+                    diagnostics.errorAtNode(call->arguments[0], diag::SemanticTypeMismatch,
+                        fn + " expects int or float argument");
+                    return ShortType::Void;
+                }
+                return t;
+            }
+            if (op == "min" || op == "max") {
+                if (call->arguments.size() != 2U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 2 arguments, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                const ShortType a = expressionType(call->arguments[0]);
+                const ShortType b = expressionType(call->arguments[1]);
+                if ((a != ShortType::Float && a != ShortType::Int) || a != b) {
+                    diagnostics.errorAtNode(call, diag::SemanticTypeMismatch,
+                        fn + " requires two operands of the same numeric type (int or float)");
+                    return ShortType::Void;
+                }
+                return a;
+            }
+            diagnostics.errorAtNode(call, diag::SemanticUndefinedFunction, "unknown std.math function: " + fn);
+            return ShortType::Void;
+        }
+        if (fn.rfind("std.str.", 0) == 0) {
+            const std::string op = fn.substr(8);
+            if (op == "length") {
+                if (call->arguments.size() != 1U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 1 argument, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                if (expressionType(call->arguments[0]) != ShortType::String) {
+                    diagnostics.errorAtNode(call->arguments[0], diag::SemanticTypeMismatch,
+                        fn + " expects string argument");
+                    return ShortType::Void;
+                }
+                return ShortType::Int;
+            }
+            if (op == "slice") {
+                if (call->arguments.size() != 3U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 3 arguments, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                const ShortType s = expressionType(call->arguments[0]);
+                const ShortType start = expressionType(call->arguments[1]);
+                const ShortType len = expressionType(call->arguments[2]);
+                if (s != ShortType::String || start != ShortType::Int || len != ShortType::Int) {
+                    diagnostics.errorAtNode(call, diag::SemanticTypeMismatch,
+                        fn + " expects (string, int, int)");
+                    return ShortType::Void;
+                }
+                return ShortType::String;
+            }
+            if (op == "concat") {
+                if (call->arguments.size() != 2U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 2 arguments, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                const ShortType a = expressionType(call->arguments[0]);
+                const ShortType b = expressionType(call->arguments[1]);
+                if (a != ShortType::String || b != ShortType::String) {
+                    diagnostics.errorAtNode(call, diag::SemanticTypeMismatch,
+                        fn + " expects (string, string)");
+                    return ShortType::Void;
+                }
+                return ShortType::String;
+            }
+            if (op == "from_utf8" || op == "create") {
+                if (call->arguments.size() != 1U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 1 argument, got " + std::to_string(call->arguments.size()));
+                    return ShortType::Void;
+                }
+                if (expressionType(call->arguments[0]) != ShortType::String) {
+                    diagnostics.errorAtNode(call->arguments[0], diag::SemanticTypeMismatch,
+                        fn + " expects string argument");
+                    return ShortType::Void;
+                }
+                return ShortType::String;
+            }
+            diagnostics.errorAtNode(call, diag::SemanticUndefinedFunction, "unknown std.str function: " + fn);
+            return ShortType::Void;
+        }
+        if (fn.rfind("std.tensor.", 0) == 0) {
+            const std::string op = fn.substr(11);
+            auto requireTensorArg = [&](AST_EXPRESSION_RULE *arg) -> const TensorDeclarationData * {
+                auto *var = dynamic_cast<AST_SIMPLE_VARIABLE *>(arg);
+                if (!var || tensors.find(var->variable_name) == tensors.end()) {
+                    diagnostics.errorAtNode(arg, diag::SemanticTypeMismatch,
+                        fn + " requires declared tensor identifier arguments");
+                    return nullptr;
+                }
+                tensor_nodes.at(var->variable_name)->data.accessed = true;
+                return &tensors.at(var->variable_name);
+            };
+            if (op == "add" || op == "sub" || op == "mul") {
+                if (call->arguments.size() != 3U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 3 tensor arguments (a, b, out)");
+                    return ShortType::Void;
+                }
+                const auto *a = requireTensorArg(call->arguments[0]);
+                const auto *b = requireTensorArg(call->arguments[1]);
+                const auto *out = requireTensorArg(call->arguments[2]);
+                if (a && b && out) {
+                    const auto ta = shorthand::ai::parseElementType(a->element_type);
+                    const auto tb = shorthand::ai::parseElementType(b->element_type);
+                    const auto to = shorthand::ai::parseElementType(out->element_type);
+                    if (!isSupportedTensorElementType(ta) || ta != tb || ta != to) {
+                        diagnostics.errorAtNode(call, diag::SemanticTypeMismatch,
+                            fn + " requires matching supported tensor element types");
+                    } else if (!a->dynamic && !b->dynamic && !out->dynamic) {
+                        const auto sa = shorthand::ai::parseShapeCsv(a->shape_csv);
+                        const auto sb = shorthand::ai::parseShapeCsv(b->shape_csv);
+                        const auto so = shorthand::ai::parseShapeCsv(out->shape_csv);
+                        if (sa != sb || sa != so) {
+                            diagnostics.errorAtNode(call, diag::AITensorInvalidShape,
+                                fn + " requires matching tensor shapes");
+                        }
+                    }
+                }
+                return ShortType::Void;
+            }
+            if (op == "scale") {
+                if (call->arguments.size() != 3U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 3 arguments (in, scalar, out)");
+                    return ShortType::Void;
+                }
+                const auto *a = requireTensorArg(call->arguments[0]);
+                const ShortType st = expressionType(call->arguments[1]);
+                const auto *out = requireTensorArg(call->arguments[2]);
+                if (a && out) {
+                    const auto ta = shorthand::ai::parseElementType(a->element_type);
+                    const auto to = shorthand::ai::parseElementType(out->element_type);
+                    if (!isSupportedTensorElementType(ta) || ta != to || st != tensorElementScalarType(ta)) {
+                        diagnostics.errorAtNode(call, diag::SemanticTypeMismatch,
+                            fn + " requires matching tensor element types and scalar type");
+                    } else if (!a->dynamic && !out->dynamic &&
+                               shorthand::ai::parseShapeCsv(a->shape_csv) != shorthand::ai::parseShapeCsv(out->shape_csv)) {
+                        diagnostics.errorAtNode(call, diag::AITensorInvalidShape,
+                            fn + " requires matching input and output tensor shapes");
+                    }
+                }
+                return ShortType::Void;
+            }
+            if (op == "matmul") {
+                if (call->arguments.size() != 3U) {
+                    diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                        fn + " expects 3 tensor arguments (a, b, out)");
+                    return ShortType::Void;
+                }
+                const auto *a = requireTensorArg(call->arguments[0]);
+                const auto *b = requireTensorArg(call->arguments[1]);
+                const auto *out = requireTensorArg(call->arguments[2]);
+                if (a && b && out) {
+                    const auto ta = shorthand::ai::parseElementType(a->element_type);
+                    const auto tb = shorthand::ai::parseElementType(b->element_type);
+                    const auto to = shorthand::ai::parseElementType(out->element_type);
+                    if (!isSupportedTensorElementType(ta) || ta != tb || ta != to) {
+                        diagnostics.errorAtNode(call, diag::SemanticTypeMismatch,
+                            fn + " requires matching supported tensor element types");
+                    } else if (a->rank != 2 || b->rank != 2 || out->rank != 2) {
+                        diagnostics.errorAtNode(call, diag::AITensorInvalidShape,
+                            fn + " requires rank-2 tensors");
+                    } else if (!a->dynamic && !b->dynamic && !out->dynamic) {
+                        const auto sa = shorthand::ai::parseShapeCsv(a->shape_csv);
+                        const auto sb = shorthand::ai::parseShapeCsv(b->shape_csv);
+                        const auto so = shorthand::ai::parseShapeCsv(out->shape_csv);
+                        if (sa.size() != 2 || sb.size() != 2 || so.size() != 2 ||
+                            sa[1] != sb[0] || so[0] != sa[0] || so[1] != sb[1]) {
+                            diagnostics.errorAtNode(call, diag::AITensorInvalidShape,
+                                fn + " requires compatible 2D shapes (M,K) x (K,N) -> (M,N)");
+                        }
+                    }
+                }
+                return ShortType::Void;
+            }
+            diagnostics.errorAtNode(call, diag::SemanticUndefinedFunction, "unknown std.tensor function: " + fn);
+            return ShortType::Void;
+        }
         validateCallTypes(call, call->function_name, call->arguments);
         const auto result = function_return_types.find(call->function_name);
         return result == function_return_types.end() ? ShortType::Void : result->second;
@@ -561,23 +868,53 @@ int SemanticAnalyzer::visit(AST_PROGRAM *p) {
     if (p->functions) p->functions->accept(*this);
     if (p->code_block) p->code_block->accept(*this);
     for(auto *infer:tensor_inferences) {
-        const auto *in=infer->input_declaration,*out=infer->output_declaration;
-        if((in && (in->initialized || in->accessed)) || (out && (out->initialized || out->accessed))) {
-            auto bounded=[](const TensorDeclarationData *d) {
-                return d && shorthand::ai::parseElementType(d->element_type)==shorthand::ai::ElementType::Float32 &&
-                    !d->dynamic && d->total_elements>0 && d->total_elements<=65536;
+        const bool multi_io = infer->input_names.size() > 1U || infer->output_names.size() > 1U;
+        bool any_typed = multi_io;
+        for (const auto *d : infer->input_declarations)
+            if (d && (d->initialized || d->accessed)) any_typed = true;
+        for (const auto *d : infer->output_declarations)
+            if (d && (d->initialized || d->accessed)) any_typed = true;
+        if (any_typed) {
+            auto valid_tensor = [](const TensorDeclarationData *d) {
+                if (!d) return false;
+                const auto et = shorthand::ai::parseElementType(d->element_type);
+                if (!isSupportedTensorElementType(et)) return false;
+                return (!d->dynamic && d->total_elements > 0) || !d->dynamic_dims.empty();
             };
-            if(!bounded(in) || !bounded(out))
-                diagnostics.errorAtNode(infer,diag::SemanticUnsupportedExecutableType,
-                    "value inference requires declared static FP32 input and output tensors with at most 65536 elements");
-            else if(models.count(infer->model_name)) {
-                const auto &model=models.at(infer->model_name);
-                if(shorthand::ai::parseElementType(model.precision)!=shorthand::ai::ElementType::Float32 ||
-                   shorthand::ai::parseShapeCsv(model.input_shape)!=shorthand::ai::parseShapeCsv(in->shape_csv) ||
-                   shorthand::ai::parseShapeCsv(model.output_shape)!=shorthand::ai::parseShapeCsv(out->shape_csv))
-                    diagnostics.errorAtNode(infer,diag::SemanticUnsupportedExecutableType,
+            bool all_ok = infer->input_declarations.size() == infer->input_names.size() &&
+                          infer->output_declarations.size() == infer->output_names.size();
+            for (const auto *d : infer->input_declarations) if (!valid_tensor(d)) all_ok = false;
+            for (const auto *d : infer->output_declarations) if (!valid_tensor(d)) all_ok = false;
+            if (!all_ok) {
+                diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
+                    "value inference requires declared tensors with supported element types and valid shapes");
+            } else if (!multi_io && models.count(infer->model_name)) {
+                const auto &model = models.at(infer->model_name);
+                const auto *in = infer->input_declaration;
+                const auto *out = infer->output_declaration;
+                const auto model_et = shorthand::ai::parseElementType(model.precision);
+                const auto in_et = shorthand::ai::parseElementType(in->element_type);
+                const auto out_et = shorthand::ai::parseElementType(out->element_type);
+                const bool model_dynamic = (model.input_shape == "dynamic" || model.input_shape.find('?') != std::string::npos ||
+                                            model.output_shape == "dynamic" || model.output_shape.find('?') != std::string::npos);
+                if (model_et != in_et || model_et != out_et) {
+                    diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
+                        "value inference requires matching static FP32 or typed model and tensor signatures");
+                } else if (!in->dynamic && !out->dynamic && !model_dynamic &&
+                           (shorthand::ai::parseShapeCsv(model.input_shape) != shorthand::ai::parseShapeCsv(in->shape_csv) ||
+                            shorthand::ai::parseShapeCsv(model.output_shape) != shorthand::ai::parseShapeCsv(out->shape_csv))) {
+                    diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
+                        "value inference requires matching static FP32 or typed model and tensor signatures");
+                } else if (model_dynamic && in_et == shorthand::ai::ElementType::Float32 && !in->dynamic && !out->dynamic &&
+                           in->total_elements <= 65536 && out->total_elements <= 65536 &&
+                           model.input_shape.find('?') != std::string::npos) {
+                    diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
                         "value inference requires matching static FP32 model and tensor signatures");
-                else model_nodes.at(infer->model_name)->data.source_tensor_values=true;
+                } else {
+                    model_nodes.at(infer->model_name)->data.source_tensor_values = true;
+                }
+            } else if (multi_io && models.count(infer->model_name)) {
+                model_nodes.at(infer->model_name)->data.source_tensor_values = true;
             }
         }
     }
@@ -836,15 +1173,64 @@ int SemanticAnalyzer::visit(AST_TENSOR_DECLARATION *n) {
         diagnostics.errorAtNode(n, diag::AITensorRedeclared, "tensor redeclared: " + n->data.name);
     tensors[n->data.name] = n->data;
     tensor_nodes[n->data.name] = n;
-    if(n->data.initialized) {
-        const auto &d=n->data;
-        if(shorthand::ai::parseElementType(d.element_type)!=shorthand::ai::ElementType::Float32 ||
-           d.dynamic || d.total_elements<=0 || d.total_elements>65536 ||
-           d.values.size()!=static_cast<std::size_t>(d.total_elements))
-            diagnostics.errorAtNode(n,diag::AITensorInvalidShape,
-                "tensor initializer requires matching static FP32 shape with at most 65536 elements");
-        for(double v:d.values) if(!std::isfinite(v) || std::abs(v)>std::numeric_limits<float>::max()) {
-            diagnostics.errorAtNode(n,diag::SemanticTypeMismatch,"tensor initializer is outside the finite FP32 range"); break;
+    const auto &d = n->data;
+    const auto elem_type = shorthand::ai::parseElementType(d.element_type);
+    if (!d.dynamic_dims.empty()) {
+        if (!isSupportedTensorElementType(elem_type)) {
+            diagnostics.errorAtNode(n, diag::SemanticUnsupportedExecutableType,
+                "unsupported tensor element type: " + d.element_type);
+        }
+        for (auto *dim_expr : d.dynamic_dims) {
+            if (expressionType(dim_expr) != ShortType::Int) {
+                diagnostics.errorAtNode(dim_expr, diag::SemanticTypeMismatch,
+                    "dynamic tensor dimension must have type int");
+            }
+        }
+        if (d.initialized) {
+            diagnostics.errorAtNode(n, diag::AITensorInvalidShape,
+                "dynamic-shape tensor cannot use a static literal initializer");
+        }
+        return 0;
+    }
+    if (shapeHasOverflow(d.shape_csv)) {
+        diagnostics.errorAtNode(n, diag::SemanticStorageOverflow,
+            "tensor shape multiplication overflow for " + d.name);
+        return 0;
+    }
+    if (!d.dynamic && d.total_elements > 0 && isSupportedTensorElementType(elem_type)) {
+        const std::size_t elem_bytes = tensorElementByteSize(elem_type);
+        if (static_cast<std::uint64_t>(d.total_elements) >
+            std::numeric_limits<std::size_t>::max() / elem_bytes) {
+            diagnostics.errorAtNode(n, diag::SemanticStorageOverflow,
+                "tensor storage byte size overflow for " + d.name);
+            return 0;
+        }
+    }
+    if (d.initialized) {
+        if (!isSupportedTensorElementType(elem_type) ||
+            d.dynamic || d.total_elements <= 0 ||
+            d.values.size() != static_cast<std::size_t>(d.total_elements)) {
+            diagnostics.errorAtNode(n, diag::AITensorInvalidShape,
+                "tensor initializer requires matching static shape and supported element type");
+        } else {
+            for (double v : d.values) {
+                bool bad = !std::isfinite(v);
+                if (!bad) {
+                    if (elem_type == shorthand::ai::ElementType::Float32)
+                        bad = std::abs(v) > std::numeric_limits<float>::max();
+                    else if (elem_type == shorthand::ai::ElementType::Float16)
+                        bad = std::abs(v) > 65504.0;
+                    else if (elem_type == shorthand::ai::ElementType::Int32)
+                        bad = (v < -2147483648.0 || v > 2147483647.0);
+                    else if (elem_type == shorthand::ai::ElementType::Int8)
+                        bad = (v < -128.0 || v > 127.0);
+                }
+                if (bad) {
+                    diagnostics.errorAtNode(n, diag::SemanticTypeMismatch,
+                        "tensor initializer is outside the finite range for " + d.element_type);
+                    break;
+                }
+            }
         }
     }
     if (!validShape(n->data.shape_csv))
@@ -1273,13 +1659,26 @@ void SemanticAnalyzer::validateC3EcoProfiles() {
 
 int SemanticAnalyzer::visit(AST_INFER_STATEMENT *n) {
     tensor_inferences.push_back(n);
-    if(tensor_nodes.count(n->input_name)) n->input_declaration=&tensor_nodes.at(n->input_name)->data;
-    if(tensor_nodes.count(n->output_name)) n->output_declaration=&tensor_nodes.at(n->output_name)->data;
+    n->input_declarations.clear();
+    n->output_declarations.clear();
+    for (const auto &in_name : n->input_names) {
+        if (tensor_nodes.count(in_name)) n->input_declarations.push_back(&tensor_nodes.at(in_name)->data);
+    }
+    for (const auto &out_name : n->output_names) {
+        if (tensor_nodes.count(out_name)) n->output_declarations.push_back(&tensor_nodes.at(out_name)->data);
+    }
+    if (!n->input_declarations.empty()) n->input_declaration = n->input_declarations[0];
+    if (!n->output_declarations.empty()) n->output_declaration = n->output_declarations[0];
     if (!models.count(n->model_name))
         diagnostics.errorAtNode(n, diag::AIInferUnknownModel, "infer references unknown model: " + n->model_name);
-    if (!tensors.empty() && !tensors.count(n->input_name))
-        diagnostics.errorAtNode(n, diag::AIInferUnknownInputTensor, "infer references unknown input tensor: " + n->input_name);
-    if (models.count(n->model_name) && tensors.count(n->input_name)) {
+    if (!tensors.empty()) {
+        for (const auto &in_name : n->input_names) {
+            if (!tensors.count(in_name))
+                diagnostics.errorAtNode(n, diag::AIInferUnknownInputTensor, "infer references unknown input tensor: " + in_name);
+        }
+    }
+    if (n->input_names.size() == 1U && n->output_names.size() == 1U &&
+        models.count(n->model_name) && tensors.count(n->input_name)) {
         const auto &model = models[n->model_name];
         const auto &tensor = tensors[n->input_name];
         if (!shapeCompatible(model.input_shape, tensor.shape_csv))
@@ -1299,6 +1698,12 @@ int SemanticAnalyzer::visit(AST_INFER_STATEMENT *n) {
                 n, diag::AIInferImplicitOutput,
                 "infer output " + n->output_name +
                 " is implicit; declare a tensor to enable output_shape validation");
+        }
+    } else if ((n->input_names.size() > 1U || n->output_names.size() > 1U) && models.count(n->model_name)) {
+        for (const auto &out_name : n->output_names) {
+            if (!tensors.count(out_name))
+                diagnostics.errorAtNode(n, diag::AIInferUnknownInputTensor,
+                    "multi-output infer requires declared output tensor: " + out_name);
         }
     }
     return 0;
@@ -1463,6 +1868,6 @@ int SemanticAnalyzer::visit(AST_BOOL_LITERAL*) { return 0; }
 int SemanticAnalyzer::visit(AST_FLOAT_LITERAL *) { return 0; }
 
 int SemanticAnalyzer::visit(AST_FUNCTION_CALL_EXPRESSION *n) {
-    validateCallTypes(n, n->function_name, n->arguments);
+    (void)expressionType(n);
     return 0;
 }

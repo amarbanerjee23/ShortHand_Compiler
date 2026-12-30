@@ -47,9 +47,24 @@ private:
     llvm::Function * main_function;
     int load_variable;
     bool load_tensor = false;
+    std::string load_tensor_dtype;
     int is_condition;
     int is_expression;
     std::string str_;
+
+    struct TensorIRInfo {
+        std::string element_type;
+        int rank = 0;
+        bool dynamic = false;
+        std::vector<std::int64_t> static_dims;
+        std::int64_t static_total = 0;
+        llvm::GlobalVariable *data_ptr_global = nullptr;
+        llvm::GlobalVariable *dims_global = nullptr;
+        llvm::GlobalVariable *total_elems_global = nullptr;
+        llvm::GlobalVariable *ready_global = nullptr;
+    };
+    std::map<std::string, TensorIRInfo> tensor_ir_info;
+    std::map<std::string, ModelDeclarationData> model_ir_info;
     std::vector<std::map<std::string, llvm::BasicBlock*>> goto_label_scopes;
     std::vector<llvm::BasicBlock*> break_targets;
     std::vector<llvm::BasicBlock*> continue_targets;
@@ -115,6 +130,12 @@ private:
     llvm::Function *ensureFastReadF64();
     llvm::Function *ensureFlushStdout();
     llvm::Function *ensureFastPrintI32();
+    llvm::Function *ensureTrackStringAlloc();
+    llvm::Function *ensureCleanupAll();
+    llvm::Function *ensureUtf8ValidateHelper();
+    bool emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call);
+    llvm::Type *tensorElemLLVMType(const std::string &dtype);
+    std::size_t tensorElemByteWidth(const std::string &dtype);
     void optimizeModuleForNative();
 
     static const int ERROR = 0;
@@ -132,6 +153,9 @@ private:
     static const int OR = 12;
     static const int AND = 13;
     static const int UMINUS = 1;
+    static const int NOT = 2;
+    static const int TO_INT = 3;
+    static const int TO_FLOAT = 4;
 public:
     IR_Generator();
     void enableVedaInputSpecialization() { specialize_veda_input = true; }

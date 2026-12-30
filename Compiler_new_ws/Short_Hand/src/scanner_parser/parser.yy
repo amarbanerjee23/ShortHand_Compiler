@@ -211,6 +211,7 @@ static std::string shorthand_decimal_text(double value) {
 %type <string_val> BACKEND_NAME FORMAT_NAME PRECISION_NAME MQ_NAME DQ_NAME BOUNDARY_NAME C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE
 %type <expression> EXPRESSION_RULE
 %type <expression_list> EXPRESSION_LIST_RULE EXPRESSION_LIST_OPT
+%type <identifier_list> IDENTIFIER_LIST
 %type <type> ShortType
 
 %token ETOK
@@ -222,18 +223,18 @@ static std::string shorthand_decimal_text(double value) {
 %token ARROW
 %left '+' '-'
 %left '*' '/' '%'
-%right UMINUS
+%right UMINUS '!'
 
 %token <string_val> STRING_LITERAL IDENTIFIER AI_INFER_BUILTIN GREENAI_REPORT_BUILTIN
 %token <integer_token> INT_LITERAL
 %token <float_val> FLOAT_LITERAL
 %token READ PRINT GOTO BREAK WHILE LOOP ELSE IF DEF
-%token INT FLOAT STRING VOID BOOL DOUBLE RETURN CONTINUE TRUE FALSE
+%token INT FLOAT STRING VOID BOOL DOUBLE RETURN CONTINUE TRUE FALSE INT_CAST FLOAT_CAST
 %token PACKAGE MODULE IMPORT AS
 %token MODEL FORMAT PATH TASK PRECISION INPUT_SHAPE OUTPUT_SHAPE BACKEND_PREFERENCE COMPACT QUALITY_GUARDRAIL
 %token GREENAI_CONTRACT_T FUNCTIONAL_UNIT SUCCESS_CRITERIA BOUNDARY MEASUREMENT_QUALITY DATA_QUALITY CARBON_FACTOR ENERGY_BUDGET_J CARBON_BUDGET_GCO2E EVIDENCE_RETENTION CLAIMS_MODE EVIDENCE_ONLY GREENAI_MEASURE INFER TENSOR
 %token CERTIFICATION_PROFILE CERTIFICATION WORKLOAD MEASUREMENT_PLAN AI_LIFECYCLE RAG_PIPELINE TOKEN_BUDGET MODEL_ROUTING GUARDRAILS
-%token INT8 FP16 FP32 BF16 INT4 FP64 ONNX ENGINE TORCHSCRIPT OPENVINO_IR GGUF TENSORRT ONNXRUNTIME_TENSORRT ONNXRUNTIME_CUDA ONNXRUNTIME_CPU OPENVINO LIBTORCH LLAMACPP FALLBACK
+%token INT8 INT32 FP16 FP32 BF16 INT4 FP64 ONNX ENGINE TORCHSCRIPT OPENVINO_IR GGUF TENSORRT ONNXRUNTIME_TENSORRT ONNXRUNTIME_CUDA ONNXRUNTIME_CPU OPENVINO LIBTORCH LLAMACPP FALLBACK
 %token MQ1 MQ2 MQ3 MQ4 DQ1 DQ2 DQ3 DQ4 LOCATION CI_CD THIRDPARTY ACCELERATOR COMPUTE STORAGE NETWORK
 
 %%
@@ -396,12 +397,19 @@ RETURN_STATEMENT:
       RETURN EXPRESSION_RULE ';' { $$=located(new AST_RETURN_STATEMENT($2), @$); }
     | RETURN ';' { $$=located(new AST_RETURN_STATEMENT(), @$); };
 
+IDENTIFIER_LIST:
+      IDENTIFIER_LIST ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); }
+    | IDENTIFIER { $$=shorthand_track_parser_node(new vector<string>()); $$->push_back(string($1)); };
+
 INFER_STATEMENT:
       INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); }
-    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); };
+    | INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ',' IDENTIFIER_LIST ';' { std::vector<std::string> outs; outs.push_back(string($7)); outs.insert(outs.end(), $9->begin(), $9->end()); $$=located(new AST_INFER_STATEMENT(string($2), std::vector<std::string>{string($4)}, outs), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ',' IDENTIFIER_LIST ')' ARROW IDENTIFIER_LIST ';' { std::vector<std::string> ins; ins.push_back(string($4)); ins.insert(ins.end(), $6->begin(), $6->end()); $$=located(new AST_INFER_STATEMENT(string($2), ins, *$9), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER_LIST ';' { $$=located(new AST_INFER_STATEMENT(string($2), std::vector<std::string>{string($4)}, *$7), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ',' IDENTIFIER_LIST ')' GREATER IDENTIFIER_LIST ';' { std::vector<std::string> ins; ins.push_back(string($4)); ins.insert(ins.end(), $6->begin(), $6->end()); $$=located(new AST_INFER_STATEMENT(string($2), ins, *$9), @$); };
 
 TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';' {
-    TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv=string($4).substr(1,string($4).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
+    TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv=string($4).substr(1,string($4).size()-2); d.dynamic=(d.shape_csv=="dynamic" || d.shape_csv.find('?')!=string::npos); d.rank=d.dynamic?0:1;
     long long total=1;
     if(!d.dynamic) {
         d.rank=0; size_t start=0;
@@ -418,6 +426,12 @@ TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITI
     }
     d.total_elements=total;
     if($5) { d.initialized=true; d.values=*$5; }
+    $$=located(new AST_TENSOR_DECLARATION(d), @$);
+}
+| TENSOR IDENTIFIER PRECISION_NAME '[' EXPRESSION_LIST_RULE ']' TENSOR_INITIALIZER ';' {
+    TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv="dynamic"; d.dynamic=true;
+    d.dynamic_dims=*$5; d.rank=static_cast<int>(d.dynamic_dims.size()); d.total_elements=0;
+    if($7) { d.initialized=true; d.values=*$7; }
     $$=located(new AST_TENSOR_DECLARATION(d), @$);
 };
 TENSOR_INITIALIZER: %empty { $$=nullptr; }
@@ -485,7 +499,7 @@ C3ECO_IDENTIFIER_VALUE:
     | FALLBACK { $$=(char*)"fallback"; };
 
 FORMAT_NAME: ONNX {$$=(char*)"onnx";} | ENGINE {$$=(char*)"engine";} | TORCHSCRIPT {$$=(char*)"torchscript";} | OPENVINO_IR {$$=(char*)"openvino_ir";} | GGUF {$$=(char*)"gguf";};
-PRECISION_NAME: INT8 {$$=(char*)"int8";} | INT4 {$$=(char*)"int4";} | FP16 {$$=(char*)"fp16";} | FP32 {$$=(char*)"fp32";} | BF16 {$$=(char*)"bf16";} | FP64 {$$=(char*)"fp64";} | FLOAT {$$=(char*)"float";};
+PRECISION_NAME: INT8 {$$=(char*)"int8";} | INT32 {$$=(char*)"int32";} | INT4 {$$=(char*)"int4";} | FP16 {$$=(char*)"fp16";} | FP32 {$$=(char*)"fp32";} | BF16 {$$=(char*)"bf16";} | FP64 {$$=(char*)"fp64";} | FLOAT {$$=(char*)"float";};
 BACKEND_NAME: TENSORRT {$$=(char*)"tensorrt";} | ONNXRUNTIME_TENSORRT {$$=(char*)"onnxruntime_tensorrt";} | ONNXRUNTIME_CUDA {$$=(char*)"onnxruntime_cuda";} | ONNXRUNTIME_CPU {$$=(char*)"onnxruntime_cpu";} | OPENVINO {$$=(char*)"openvino";} | LIBTORCH {$$=(char*)"libtorch";} | LLAMACPP {$$=(char*)"llamacpp";} | FALLBACK {$$=(char*)"fallback";};
 MQ_NAME: MQ1 {$$=(char*)"MQ1";} | MQ2 {$$=(char*)"MQ2";} | MQ3 {$$=(char*)"MQ3";} | MQ4 {$$=(char*)"MQ4";};
 DQ_NAME: DQ1 {$$=(char*)"DQ1";} | DQ2 {$$=(char*)"DQ2";} | DQ3 {$$=(char*)"DQ3";} | DQ4 {$$=(char*)"DQ4";};
@@ -524,8 +538,13 @@ EXPRESSION_RULE:
     | EXPRESSION_RULE OR EXPRESSION_RULE { $$=located(new AST_BINARY_EXPRESSION_RULE($1,$3,"||"), @$); }
     | EXPRESSION_RULE AND EXPRESSION_RULE { $$=located(new AST_BINARY_EXPRESSION_RULE($1,$3,"&&"), @$); }
     | '-' EXPRESSION_RULE %prec UMINUS { $$=located(new AST_UNARY_EXPRESSION_RULE($2,"-"), @$); }
+    | '!' EXPRESSION_RULE { $$=located(new AST_UNARY_EXPRESSION_RULE($2,"!"), @$); }
+    | INT_CAST '(' EXPRESSION_RULE ')' { $$=located(new AST_UNARY_EXPRESSION_RULE($3,"int"), @$); }
+    | FLOAT_CAST '(' EXPRESSION_RULE ')' { $$=located(new AST_UNARY_EXPRESSION_RULE($3,"float"), @$); }
     | '(' EXPRESSION_RULE ')' { $$=$2; located($$, @$); }
     | IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_FUNCTION_CALL_EXPRESSION(string($1),*$3), @$); }
+    | IDENTIFIER '.' IDENTIFIER '.' IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_FUNCTION_CALL_EXPRESSION(string($1)+"."+string($3)+"."+string($5),*$7), @$); }
+    | IDENTIFIER '.' TENSOR '.' IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_FUNCTION_CALL_EXPRESSION(string($1)+".tensor."+string($5),*$7), @$); }
     | VARIABLE_RULE { $$=$1; }
     | INT_LITERAL { $$=located(new AST_LITERAL($1), @$); }
     | FLOAT_LITERAL { $$=located(new AST_FLOAT_LITERAL($1), @$); }
@@ -543,7 +562,8 @@ EXPRESSION_LIST_RULE:
 
 VARIABLE_RULE:
       IDENTIFIER { $$=located(new AST_SIMPLE_VARIABLE(string($1)), @$); }
-    | IDENTIFIER '[' EXPRESSION_RULE ']' { $$=located(new AST_ARRAY_VARIABLE(string($1),$3), @$); };
+    | IDENTIFIER '[' EXPRESSION_RULE ']' { $$=located(new AST_ARRAY_VARIABLE(string($1),$3), @$); }
+    | IDENTIFIER '[' EXPRESSION_RULE ',' EXPRESSION_LIST_RULE ']' { std::vector<AST_EXPRESSION_RULE *> idxs; idxs.push_back($3); idxs.insert(idxs.end(), $5->begin(), $5->end()); $$=located(new AST_ARRAY_VARIABLE(string($1), idxs), @$); };
 
 READ_VARIABLE_LIST_RULE:
       READ_VARIABLE_LIST_RULE ',' VARIABLE_RULE { $$=$1; $$->push_back($3); located($$, @$); }

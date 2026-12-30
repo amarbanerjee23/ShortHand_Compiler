@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
     for name, text in {
         "wrong_count": 'tensor data fp32 "2"=[1];',
         "empty": 'tensor data fp32 "1"=[];',
-        "integer_type": 'tensor data int8 "1"=[1];',
+        "unsupported_type": 'tensor data int4 "1"=[1];',
         "dynamic": 'tensor data fp32 "?"=[1];',
         "shape_overflow": 'tensor data fp32 "9223372036854775807,2"=[1];',
         "too_large": 'tensor data fp32 "65537"=[1];',

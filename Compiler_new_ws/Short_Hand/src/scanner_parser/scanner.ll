@@ -159,6 +159,7 @@ C3OPTGAP [ \t\r\n]*
 "infer" return INFER;
 "tensor" return TENSOR;
 "int8" return INT8;
+"int32" return INT32;
 "fp16" return FP16;
 "fp32" return FP32;
 "bf16" return BF16;
@@ -192,6 +193,8 @@ C3OPTGAP [ \t\r\n]*
 "compute" return COMPUTE;
 "storage" return STORAGE;
 "network" return NETWORK;
+"int"/{C3OPTGAP}\( return INT_CAST;
+"float"/{C3OPTGAP}\( return FLOAT_CAST;
 "int" return INT;
 "float" return FLOAT;
 "string" return STRING;
@@ -254,6 +257,7 @@ C3OPTGAP [ \t\r\n]*
 ">=" return GREATER_OR_EQUAL;
 "==" return EQUAL;
 "!=" return NOT_EQUAL;
+"!" return '!';
 "||" return OR;
 "&&" return AND;
 

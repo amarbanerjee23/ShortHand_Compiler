@@ -86,6 +86,9 @@ struct CodeBuilder {
         const bool windows=targetTriple(module).isOSWindows();
         call(windows?"_write":"write",b.getIntegerType(windows?32:64),
              {integer(2),string(text),integer(text.size(),windows?32:64)});
+        if(auto cleanup=module.lookupSymbol<mlir::LLVM::LLVMFuncOp>("__sh_cleanup_all")) {
+            b.create<mlir::LLVM::CallOp>(loc,cleanup,mlir::ValueRange{});
+        }
         call("exit",voidTy(),{integer(1)});
         b.create<mlir::LLVM::UnreachableOp>(loc);
     }

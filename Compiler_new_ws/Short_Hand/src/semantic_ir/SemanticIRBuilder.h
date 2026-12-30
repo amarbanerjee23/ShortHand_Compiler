@@ -18,6 +18,7 @@ private:
     shorthand::semantic_ir::ProgramIR result_;
     std::string file_, error_;
     std::map<std::string, Type> globals_, returns_;
+    std::map<std::string, shorthand::semantic_ir::ElementType> tensors_;
     std::vector<std::map<std::string, Type>> scopes_;
     shorthand::semantic_ir::SourceRange range(const void *node) const;
     std::vector<Var> declarations(AST_DATA_DECLARATION_BLOCK *node);

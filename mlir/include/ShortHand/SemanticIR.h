@@ -31,6 +31,7 @@ struct SourceRange {
 enum class ElementType {
     Unknown,
     Float32,
+    Float64,
     Float16,
     BFloat16,
     Int8,
@@ -100,6 +101,8 @@ struct Operation {
 struct TensorOp : Operation {
     ElementType element_type = ElementType::Unknown;
     TensorShape shape;
+    bool dynamic = false;
+    int rank = 0;
     // Empty source declarations have defined zero initialization. An explicit
     // initializer must contain exactly shape.elementCount() values.
     std::vector<double> values;
@@ -107,7 +110,8 @@ struct TensorOp : Operation {
     TensorOp(std::string n, ElementType type, TensorShape tensor_shape, SourceRange r = {})
         : Operation(OperationKind::Tensor, std::move(n), std::move(r)),
           element_type(type),
-          shape(std::move(tensor_shape)) {}
+          shape(std::move(tensor_shape)),
+          rank(static_cast<int>(shape.dims.size())) {}
 };
 
 enum class AotMode { Runtime, Only, Hybrid };
@@ -137,12 +141,17 @@ struct InferOp : Operation {
     std::string model_name;
     std::string input_tensor_name;
     std::string output_tensor_name;
+    std::vector<std::string> input_tensor_names;
+    std::vector<std::string> output_tensor_names;
 
     InferOp(std::string model, std::string input, std::string output, SourceRange r = {})
         : Operation(OperationKind::Infer, model, std::move(r)),
           model_name(std::move(model)),
           input_tensor_name(std::move(input)),
-          output_tensor_name(std::move(output)) {}
+          output_tensor_name(std::move(output)) {
+        if (!input_tensor_name.empty()) input_tensor_names.push_back(input_tensor_name);
+        if (!output_tensor_name.empty()) output_tensor_names.push_back(output_tensor_name);
+    }
 };
 
 struct GreenAIContractOp : Operation {
@@ -198,7 +207,7 @@ struct Variable {
 };
 
 struct Expression {
-    enum class Kind { Integer, Boolean, Float, String, Variable, Index, Binary, Unary, Call, Construct, Project, Slice, SliceIndex, TensorIndex };
+    enum class Kind { Integer, Boolean, Float, String, Variable, Index, Binary, Unary, Call, Construct, Project, Slice, SliceIndex, TensorIndex, TensorRef };
     Kind kind = Kind::Integer;
     ScalarType type = ScalarType::Int32;
     std::string name;

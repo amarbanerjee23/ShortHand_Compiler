@@ -219,6 +219,19 @@ shorthand_configure_installable_target(shorthand_runtime runtime)
 target_link_libraries(shorthand_runtime PUBLIC Threads::Threads)
 set_target_properties(shorthand_runtime PROPERTIES OUTPUT_NAME shorthand_runtime)
 
+add_library(shorthand_runtime_v2 STATIC ${SRC_DIR}/runtime/ShorthandRuntimeV2.cpp)
+target_compile_features(shorthand_runtime_v2 PUBLIC cxx_std_17)
+target_include_directories(shorthand_runtime_v2 PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  $<BUILD_INTERFACE:${SRC_DIR}>
+)
+target_compile_definitions(shorthand_runtime_v2 PRIVATE SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME})
+if(SHORTHAND_HAS_ONNXRUNTIME)
+  target_include_directories(shorthand_runtime_v2 PRIVATE "${ONNXRUNTIME_ROOT}/include")
+  target_link_libraries(shorthand_runtime_v2 PUBLIC ShortHand::OnnxRuntime)
+endif()
+set_target_properties(shorthand_runtime_v2 PROPERTIES OUTPUT_NAME shorthand_runtime_v2)
+
 add_library(shorthand_runtime_shared SHARED ${SHORTHAND_RUNTIME_SOURCES})
 shorthand_configure_installable_target(shorthand_runtime_shared runtime_shared)
 target_link_libraries(shorthand_runtime_shared PUBLIC Threads::Threads)
@@ -342,6 +355,7 @@ add_executable(short_hand
   ${SRC_DIR}/module/Sha256.cpp
   ${SRC_DIR}/type_system/ProductionTypeSystem.cpp
   ${SRC_DIR}/enterprise/EnterpriseLanguage.cpp
+  ${SRC_DIR}/runtime/ShorthandRuntimeV2.cpp
   ${SRC_DIR}/visitors/AST_Printer.cpp
   ${SRC_DIR}/visitors/Interpreter.cpp
   ${SRC_DIR}/visitors/IR_Generator.cpp
@@ -352,7 +366,7 @@ add_executable(short_hand
   ${SHORTHAND_AI_RUNTIME_SOURCES}
 )
 add_dependencies(short_hand shorthand_runtime_source_lowering)
-target_include_directories(short_hand PRIVATE ${SRC_DIR} ${GENERATED_DIR})
+target_include_directories(short_hand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${SRC_DIR} ${GENERATED_DIR})
 target_compile_options(short_hand PRIVATE ${LLVM_CXXFLAGS})
 target_compile_definitions(short_hand PRIVATE SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME} SHORTHAND_HAS_TENSORRT=${SHORTHAND_HAS_TENSORRT} SHORTHAND_HAS_OPENVINO=${SHORTHAND_HAS_OPENVINO} SHORTHAND_HAS_LIBTORCH=${SHORTHAND_HAS_LIBTORCH} SHORTHAND_HAS_LLAMACPP=${SHORTHAND_HAS_LLAMACPP} SHORTHAND_HAS_OPENBLAS=${SHORTHAND_HAS_OPENBLAS} SHORTHAND_HAS_EIGEN=${SHORTHAND_HAS_EIGEN})
 if(SHORTHAND_HAS_ONNXRUNTIME)
@@ -367,7 +381,7 @@ if(SHORTHAND_HAS_ONNXRUNTIME)
     target_compile_options(short_hand PRIVATE -fexceptions)
   endif()
 endif()
-target_link_libraries(short_hand PRIVATE ${LLVM_LDFLAGS})
+target_link_libraries(short_hand PRIVATE shorthand_core ${LLVM_LDFLAGS})
 
 find_library(FL_LIBRARY fl)
 if(FLEX_LIBRARIES)

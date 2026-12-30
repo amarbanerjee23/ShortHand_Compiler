@@ -6,7 +6,16 @@
 #include "mlir/Conversion/FuncToLLVM/ConvertFuncToLLVM.h"
 #include "mlir/Conversion/ArithToLLVM/ArithToLLVM.h"
 #include "mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h"
+#include "mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"
+#include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
+#include "mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/Linalg/IR/Linalg.h"
+#include "mlir/Dialect/Linalg/Passes.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/Passes.h"
@@ -146,11 +155,22 @@ struct UpdatePattern:OpConversionPattern<ir::UpdateOp> {
         r.replaceOpWithNewOp<LLVM::InsertValueOp>(op,adapt.getRecord(),adapt.getValue(),ArrayRef<int64_t>{op.getIndexAttr().getInt()}); return success();
     }
 };
+struct LegalizeLLVMFuncBlockArgs:OpConversionPattern<LLVM::LLVMFuncOp> {
+    using OpConversionPattern::OpConversionPattern;
+    LogicalResult matchAndRewrite(LLVM::LLVMFuncOp op,OpAdaptor,ConversionPatternRewriter &r) const override {
+        if(failed(r.convertRegionTypes(&op.getBody(),*getTypeConverter()))) return failure();
+        r.modifyOpInPlace(op,[]{});
+        return success();
+    }
+};
 struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LowerPass)
     StringRef getArgument() const final { return "lower-shorthand-to-llvm"; }
     StringRef getDescription() const final { return "Lower verified ShortHand operations and checked runtime calls to LLVM"; }
-    void getDependentDialects(DialectRegistry &registry) const override { registry.insert<LLVM::LLVMDialect>(); }
+    void getDependentDialects(DialectRegistry &registry) const override {
+        registry.insert<LLVM::LLVMDialect, memref::MemRefDialect, arith::ArithDialect,
+                        cf::ControlFlowDialect, scf::SCFDialect, linalg::LinalgDialect>();
+    }
     void runOnOperation() override {
         auto module=getOperation(); auto *ctx=&getContext();
         if(failed(verify(module))) { signalPassFailure(); return; }
@@ -176,6 +196,7 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
         if(failed(check("short_ai_register_model",b.getI32Type(),modelArgs))||failed(check("short_ai_register_tensor",b.getI32Type(),tensorArgs))||
            failed(check("short_greenai_register_contract",b.getI32Type(),contractArgs))||failed(check("short_greenai_record_measurement",b.getI32Type(),measureArgs))||
            failed(check("short_ai_infer_f32",b.getI32Type(),{ptr,ptr,ptr,b.getI32Type(),ptr,ptr,b.getI32Type(),ptr}))||
+           failed(check("short_ai_infer_v2",b.getI32Type(),{ptr,ptr,ptr,b.getI32Type(),ptr,b.getI32Type()}))||
            failed(check(windows?"_write":"write",b.getIntegerType(windows?32:64),{b.getI32Type(),ptr,b.getIntegerType(windows?32:64)}))||failed(check("exit",LLVM::LLVMVoidType::get(ctx),{b.getI32Type()}))) { signalPassFailure(); return; }
         LLVMTypeConverter converter(ctx);
         converter.addConversion([&](RankedTensorType type)->Type {
@@ -184,13 +205,20 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
         });
         converter.addConversion([&](ir::CompositeType type)->Type { return LLVM::LLVMStructType::getLiteral(ctx,compositeFields(type)); });
         RewritePatternSet patterns(ctx);
-        patterns.add<TensorPattern,InferPattern,MeasurePattern,CastPattern,ValuePattern,ProjectPattern,UpdatePattern>(converter,ctx);
+        patterns.add<TensorPattern,InferPattern,MeasurePattern,CastPattern,ValuePattern,ProjectPattern,UpdatePattern,LegalizeLLVMFuncBlockArgs>(converter,ctx);
         populateFuncToLLVMConversionPatterns(converter,patterns);
         arith::populateArithToLLVMConversionPatterns(converter,patterns);
         cf::populateControlFlowToLLVMConversionPatterns(converter,patterns);
+        populateFinalizeMemRefToLLVMConversionPatterns(converter,patterns);
         ConversionTarget target(*ctx);
         target.addLegalDialect<LLVM::LLVMDialect>(); target.addLegalOp<ModuleOp,ir::ModelOp,ir::GreenAIContractOp>();
-        target.addIllegalDialect<ir::ShortHandDialect>(); target.addIllegalOp<UnrealizedConversionCastOp>();
+        target.addDynamicallyLegalOp<LLVM::LLVMFuncOp>([&](LLVM::LLVMFuncOp fn) {
+            for(Block &blk:fn.getBody())
+                for(BlockArgument arg:blk.getArguments())
+                    if(!converter.isLegal(arg.getType())) return false;
+            return true;
+        });
+        target.addIllegalDialect<ir::ShortHandDialect,memref::MemRefDialect,arith::ArithDialect,cf::ControlFlowDialect>(); target.addIllegalOp<UnrealizedConversionCastOp>();
         if(failed(applyFullConversion(module,target,std::move(patterns)))) { signalPassFailure(); return; }
         SmallVector<Operation *> declarations;
         module.walk([&](Operation *op) { if(isa<ir::ModelOp,ir::GreenAIContractOp>(op)) declarations.push_back(op); });
@@ -216,7 +244,10 @@ std::unique_ptr<Pass> createLowerToLLVMPass() { return std::make_unique<LowerPas
 void registerLoweringPasses() { PassRegistration<LowerPass>(); }
 LogicalResult lowerToLLVM(ModuleOp module,bool optimize) {
     PassManager manager(module.getContext()); manager.enableVerifier(true);
+    manager.addPass(createConvertLinalgToLoopsPass());
+    manager.addPass(createConvertSCFToCFPass());
     manager.addPass(createLowerToLLVMPass());
+    manager.addPass(createReconcileUnrealizedCastsPass());
     if(optimize) { manager.addPass(createCanonicalizerPass()); manager.addPass(createCSEPass()); }
     return manager.run(module);
 }

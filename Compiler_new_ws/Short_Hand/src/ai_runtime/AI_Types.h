@@ -6,7 +6,7 @@
 
 namespace shorthand::ai {
 
-enum class ElementType { Float32, Float16, BFloat16, Int8, Int4, Int32, Unknown };
+enum class ElementType { Float32, Float64, Float16, BFloat16, Int8, Int4, Int32, Unknown };
 enum class ModelFormat { Onnx, TensorRTEngine, TorchScript, OpenVINOIR, GGUF, Unknown };
 enum class BackendKind { TensorRT, OnnxRuntimeTensorRT, OnnxRuntimeCUDA, OnnxRuntimeCPU, OpenVINO, LibTorch, LlamaCpp, Fallback };
 enum class InferenceStatus { Success, NotExecuted, BackendUnavailable, InvalidInput, RuntimeError };

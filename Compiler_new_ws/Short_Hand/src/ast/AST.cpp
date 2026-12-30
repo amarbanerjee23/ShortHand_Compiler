@@ -201,6 +201,9 @@ AST_UNARY_EXPRESSION_RULE::AST_UNARY_EXPRESSION_RULE(AST_EXPRESSION_RULE * expre
 {
     this->expression = expression;
     if(op == "-") this->op = UMINUS;
+    else if(op == "!") this->op = NOT;
+    else if(op == "int") this->op = TO_INT;
+    else if(op == "float") this->op = TO_FLOAT;
     else this->op = ERROR;
 }
 int AST_UNARY_EXPRESSION_RULE::accept(Visitor & v) { return v.visit(this); }
@@ -217,6 +220,14 @@ AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, AST_EXPRESSION_RULE * 
     this->type = "array";
     this->array_name = array_name;
     this->index = index;
+    if (index != nullptr) this->indices.push_back(index);
+}
+AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, vector<AST_EXPRESSION_RULE *> indices)
+{
+    this->type = "array";
+    this->array_name = array_name;
+    this->indices = std::move(indices);
+    this->index = this->indices.empty() ? nullptr : this->indices[0];
 }
 int AST_ARRAY_VARIABLE::accept(Visitor & v) { return v.visit(this); }
 
@@ -265,7 +276,14 @@ const char *c3EcoValueKindName(C3EcoValueKind kind) {
 }
 AST_C3ECO_DECLARATION::AST_C3ECO_DECLARATION(const C3EcoDeclarationData &data){ this->data = data; }
 int AST_C3ECO_DECLARATION::accept(Visitor & v){ return v.visit(this); }
-AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,string i,string o){ model_name=m; input_name=i; output_name=o; }
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,string i,string o){ model_name=m; input_name=i; output_name=o; input_names={i}; output_names={o}; }
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,vector<string> ins,vector<string> outs){
+    model_name=std::move(m);
+    input_names=std::move(ins);
+    output_names=std::move(outs);
+    if (!input_names.empty()) input_name=input_names[0];
+    if (!output_names.empty()) output_name=output_names[0];
+}
 int AST_INFER_STATEMENT::accept(Visitor & v){ return v.visit(this); }
 AST_BOOL_LITERAL::AST_BOOL_LITERAL(bool value){ this->value = value; }
 int AST_BOOL_LITERAL::accept(Visitor & v){ return v.visit(this); }

@@ -36,6 +36,21 @@ struct Verifier {
     bool scalar(T t) { return t==T::Int32||t==T::Bool||t==T::Float64||t==T::String; }
     bool numeric(T t) { return t==T::Int32||t==T::Float64; }
     bool element(sir::ElementType t) { return t>=sir::ElementType::Float32&&t<=sir::ElementType::Int32; }
+    bool supportedTensorElement(sir::ElementType t) {
+        return t==sir::ElementType::Float32||t==sir::ElementType::Float64||t==sir::ElementType::Float16||
+               t==sir::ElementType::Int32||t==sir::ElementType::Int8;
+    }
+    static std::int64_t elementBytes(sir::ElementType t) {
+        switch(t) {
+        case sir::ElementType::Float64: return 8;
+        case sir::ElementType::Float32: case sir::ElementType::Int32: return 4;
+        case sir::ElementType::Float16: case sir::ElementType::BFloat16: return 2;
+        default: return 1;
+        }
+    }
+    static T tensorScalarType(sir::ElementType t) {
+        return (t==sir::ElementType::Int32||t==sir::ElementType::Int8||t==sir::ElementType::Int4)?T::Int32:T::Float64;
+    }
     bool backend(sir::BackendKind k) { return k>=sir::BackendKind::Fallback&&k<=sir::BackendKind::LlamaCpp; }
     bool condition(T t) { return t==T::Bool||t==T::Int32; }
     bool valueType(T t,const std::string &id) { return t==T::Composite ? composites.count(id)!=0 : scalar(t)&&id.empty(); }
@@ -72,7 +87,12 @@ struct Verifier {
                     (!index||e.operands[0].type==T::Int32))||fail("unresolved or mistyped variable: "+e.name);
         }
         case E::Kind::Unary:
-            return (e.operands.size()==1&&e.opcode==1&&e.type==e.operands[0].type&&numeric(e.type))||fail("invalid unary expression");
+            if(e.operands.size()!=1) return fail("invalid unary expression");
+            if(e.opcode==1) return (e.type==e.operands[0].type&&numeric(e.type))||fail("invalid unary negation");
+            if(e.opcode==2) return (e.type==T::Bool&&condition(e.operands[0].type))||fail("invalid logical negation");
+            if(e.opcode==3) return (e.type==T::Int32&&(numeric(e.operands[0].type)||e.operands[0].type==T::Bool))||fail("invalid int() conversion");
+            if(e.opcode==4) return (e.type==T::Float64&&(numeric(e.operands[0].type)||e.operands[0].type==T::Bool))||fail("invalid float() conversion");
+            return fail("invalid unary expression");
         case E::Kind::Binary: {
             if(e.operands.size()!=2) return fail("binary expression requires two operands");
             T a=e.operands[0].type,b=e.operands[1].type;
@@ -86,6 +106,35 @@ struct Verifier {
             return ok||fail("unsupported binary operation/type");
         }
         case E::Kind::Call: {
+            if(e.name=="std.math.sqrt"||e.name=="std.math.exp"||e.name=="std.math.log"||e.name=="std.math.sin"||e.name=="std.math.cos") {
+                return (e.type==T::Float64&&e.operands.size()==1&&e.operands[0].type==T::Float64)||fail("invalid std.math call: "+e.name);
+            }
+            if(e.name=="std.math.abs") {
+                return (e.operands.size()==1&&numeric(e.operands[0].type)&&e.type==e.operands[0].type)||fail("invalid std.math.abs call");
+            }
+            if(e.name=="std.math.min"||e.name=="std.math.max") {
+                return (e.operands.size()==2&&numeric(e.operands[0].type)&&e.operands[0].type==e.operands[1].type&&e.type==e.operands[0].type)||fail("invalid std.math call: "+e.name);
+            }
+            if(e.name=="std.str.length") {
+                return (e.type==T::Int32&&e.operands.size()==1&&e.operands[0].type==T::String)||fail("invalid std.str.length call");
+            }
+            if(e.name=="std.str.from_utf8"||e.name=="std.str.create") {
+                return (e.type==T::String&&e.operands.size()==1&&e.operands[0].type==T::String)||fail("invalid std.str call: "+e.name);
+            }
+            if(e.name=="std.str.concat") {
+                return (e.type==T::String&&e.operands.size()==2&&e.operands[0].type==T::String&&e.operands[1].type==T::String)||fail("invalid std.str.concat call");
+            }
+            if(e.name=="std.str.slice") {
+                return (e.type==T::String&&e.operands.size()==3&&e.operands[0].type==T::String&&e.operands[1].type==T::Int32&&e.operands[2].type==T::Int32)||fail("invalid std.str.slice call");
+            }
+            if(e.name=="std.tensor.add"||e.name=="std.tensor.sub"||e.name=="std.tensor.mul"||e.name=="std.tensor.matmul") {
+                return (e.type==T::Void&&e.operands.size()==3&&
+                        e.operands[0].kind==E::Kind::TensorRef&&e.operands[1].kind==E::Kind::TensorRef&&e.operands[2].kind==E::Kind::TensorRef)||fail("invalid std.tensor call: "+e.name);
+            }
+            if(e.name=="std.tensor.scale") {
+                return (e.type==T::Void&&e.operands.size()==3&&
+                        e.operands[0].kind==E::Kind::TensorRef&&numeric(e.operands[1].type)&&e.operands[2].kind==E::Kind::TensorRef)||fail("invalid std.tensor.scale call");
+            }
             auto f=functions.find(e.name);
             if(f==functions.end()||f->second->result!=e.type||f->second->result_composite!=e.composite||f->second->parameters.size()!=e.operands.size()) return fail("unresolved/mistyped call: "+e.name);
             for(std::size_t i=0;i<e.operands.size();++i) if(e.operands[i].type!=f->second->parameters[i].type||e.operands[i].composite!=f->second->parameters[i].composite) return fail("call argument type mismatch");
@@ -116,8 +165,19 @@ struct Verifier {
             return (c.kind==sir::Composite::Kind::Slice&&e.type==c.fields[0]&&e.operands.size()==1&&e.operands[0].type==T::Int32)||fail("slice index type mismatch");
         }
         case E::Kind::TensorIndex:
-            for(const auto &t:p.tensors) if(t.name==e.name) return (t.element_type==sir::ElementType::Float32&&e.type==T::Float64&&e.operands.size()==1&&e.operands[0].type==T::Int32)||fail("tensor access requires f32 tensor, int32 index and float64 result");
+            for(const auto &t:p.tensors) if(t.name==e.name) {
+                if(!supportedTensorElement(t.element_type)) return fail("unsupported tensor element type for indexing");
+                if(e.type!=tensorScalarType(t.element_type)) return fail("tensor access result type mismatch");
+                const int rank = t.rank > 0 ? t.rank : static_cast<int>(t.shape.dims.size());
+                if(e.operands.size()!=1 && static_cast<int>(e.operands.size())!=rank) return fail("tensor index rank mismatch");
+                for(const auto &idx:e.operands) if(idx.type!=T::Int32) return fail("tensor index requires int32");
+                return true;
+            }
             return fail("unknown tensor");
+        case E::Kind::TensorRef:
+            if(e.type!=T::Void||!e.operands.empty()) return fail("invalid tensor reference");
+            for(const auto &t:p.tensors) if(t.name==e.name) return true;
+            return fail("unknown tensor reference: "+e.name);
         }
         return fail("unknown expression kind");
     }
@@ -169,7 +229,16 @@ struct Verifier {
             return (s.expressions.size()<=1&&(!s.expressions.size()||condition(s.expressions[0].type))&&!labels.empty()&&labels.back().count(s.name))||fail("unresolved goto");
         case S::Kind::Label: return (count(0)&&!labels.empty()&&labels.back().count(s.name))||fail("unresolved label");
         case S::Kind::Model: return (count(0)&&s.declaration<p.models.size())||fail("invalid model declaration index");
-        case S::Kind::Tensor: return (count(0)&&s.declaration<p.tensors.size())||fail("invalid tensor declaration index");
+        case S::Kind::Tensor: {
+            if(s.declaration>=p.tensors.size()) return fail("invalid tensor declaration index");
+            const auto &t=p.tensors[s.declaration];
+            if(t.dynamic) {
+                if(s.expressions.size()!=static_cast<std::size_t>(t.rank)) return fail("dynamic tensor dimension expression count mismatch");
+                for(const auto &e:s.expressions) if(e.type!=T::Int32) return fail("dynamic tensor dimension requires int32");
+                return true;
+            }
+            return count(0);
+        }
         case S::Kind::Infer: return (count(0)&&s.declaration<p.inferences.size())||fail("invalid inference index");
         case S::Kind::Contract: return (count(0)&&s.declaration<p.contracts.size())||fail("invalid contract index");
         case S::Kind::Measurement: return (count(0)&&s.declaration<p.measurements.size())||fail("invalid measurement index");
@@ -218,10 +287,17 @@ struct Verifier {
         std::map<std::string,const sir::AffineKernel *> identities;
         std::size_t constants=0;
         std::set<std::string> modelNames,tensorNames,contractNames;
-        auto tensorShape=[&](const sir::TensorShape &s) { return s.isStatic()&&s.elementCount()>0&&s.elementCount()<=65536; };
+        auto tensorShape=[&](const sir::TensorShape &s, sir::ElementType elem) {
+            if(!s.isStatic()) return false;
+            const std::int64_t n = s.elementCount();
+            const std::int64_t maxBytes = 1LL << 30;
+            const std::int64_t b = elementBytes(elem);
+            return n > 0 && n <= maxBytes / b;
+        };
         for(const auto &m:p.models) {
-            if(!identifier(m.name)||!modelNames.insert(m.name).second||!tensorShape(m.input_shape)||!tensorShape(m.output_shape)||
-               !element(m.precision)||m.format<sir::ModelFormat::Onnx||m.format>sir::ModelFormat::GGUF||m.backend_preference.empty()) return fail("invalid model signature or duplicate model (maximum 65536 tensor elements)");
+            if(!identifier(m.name)||!modelNames.insert(m.name).second||!element(m.precision)||
+               !tensorShape(m.input_shape,m.precision)||!tensorShape(m.output_shape,m.precision)||
+               m.format<sir::ModelFormat::Onnx||m.format>sir::ModelFormat::GGUF||m.backend_preference.empty()) return fail("invalid model signature or duplicate model");
             for(auto k:m.backend_preference) if(!backend(k)) return fail("unknown model backend");
             if(p.aot_mode==sir::AotMode::Only && !m.aot) return fail("AOT-only model has no supported kernel");
             if(m.aot) {
@@ -246,13 +322,20 @@ struct Verifier {
             }
         }
         for(const auto &t:p.tensors) {
-            if(!identifier(t.name)||!tensorNames.insert(t.name).second||!tensorShape(t.shape)||!element(t.element_type)||
-               (!t.values.empty()&&static_cast<int64_t>(t.values.size())!=t.shape.elementCount())) return fail("invalid tensor shape/initializer or duplicate tensor (maximum 65536 elements)");
+            if(!identifier(t.name)||!tensorNames.insert(t.name).second||!element(t.element_type))
+                return fail("invalid tensor name/element type or duplicate tensor");
+            if(t.dynamic) {
+                if(t.rank<=0||!t.values.empty()) return fail("invalid dynamic tensor declaration");
+            } else {
+                if(!tensorShape(t.shape,t.element_type)||(!t.values.empty()&&static_cast<int64_t>(t.values.size())!=t.shape.elementCount()))
+                    return fail("invalid tensor shape/initializer");
+            }
             for(double v:t.values) {
                 if(!std::isfinite(v)) return fail("non-finite tensor initializer");
                 double limit=0;
                 switch(t.element_type) {
                 case sir::ElementType::Float32: limit=std::numeric_limits<float>::max(); break;
+                case sir::ElementType::Float64: limit=std::numeric_limits<double>::max(); break;
                 case sir::ElementType::Float16: limit=65504; break;
                 case sir::ElementType::BFloat16: limit=3.3895313892515355e38; break;
                 case sir::ElementType::Int4: limit=8; break;
@@ -266,13 +349,30 @@ struct Verifier {
         }
         for(const auto &c:p.contracts) if(!identifier(c.name)||!contractNames.insert(c.name).second) return fail("duplicate/invalid contract");
         for(const auto &i:p.inferences) {
-            if(!modelNames.count(i.model_name)||!tensorNames.count(i.input_tensor_name)||!tensorNames.count(i.output_tensor_name)) return fail("unresolved inference reference");
-            const sir::ModelOp *model=nullptr; const sir::TensorOp *input=nullptr,*output=nullptr;
+            std::vector<std::string> ins = i.input_tensor_names.empty() ? std::vector<std::string>{i.input_tensor_name} : i.input_tensor_names;
+            std::vector<std::string> outs = i.output_tensor_names.empty() ? std::vector<std::string>{i.output_tensor_name} : i.output_tensor_names;
+            if(!modelNames.count(i.model_name)||ins.empty()||outs.empty()) return fail("unresolved inference reference");
+            const sir::ModelOp *model=nullptr;
             for(const auto &m:p.models) if(m.name==i.model_name) model=&m;
-            for(const auto &t:p.tensors) { if(t.name==i.input_tensor_name) input=&t; if(t.name==i.output_tensor_name) output=&t; }
-            if(model->precision!=sir::ElementType::Float32 || input->element_type!=sir::ElementType::Float32 || output->element_type!=sir::ElementType::Float32 ||
-               input->shape.dims!=model->input_shape.dims || output->shape.dims!=model->output_shape.dims)
-                return fail("runtime inference requires matching static FP32 model and tensor signatures");
+            auto findTensor=[&](const std::string &name)->const sir::TensorOp* {
+                for(const auto &t:p.tensors) if(t.name==name) return &t;
+                return nullptr;
+            };
+            for(const auto &n:ins) {
+                const auto *t=findTensor(n);
+                if(!t||!supportedTensorElement(t->element_type)) return fail("unresolved or unsupported inference input tensor");
+            }
+            for(const auto &n:outs) {
+                const auto *t=findTensor(n);
+                if(!t||!supportedTensorElement(t->element_type)) return fail("unresolved or unsupported inference output tensor");
+            }
+            if(ins.size()==1 && outs.size()==1) {
+                const auto *input=findTensor(ins[0]), *output=findTensor(outs[0]);
+                if(!input->dynamic && !output->dynamic &&
+                   (input->element_type!=model->precision || output->element_type!=model->precision ||
+                    input->shape.dims!=model->input_shape.dims || output->shape.dims!=model->output_shape.dims))
+                    return fail("runtime inference requires matching model and tensor signatures");
+            }
         }
         for(const auto &m:p.measurements) if(!contractNames.count(m.workload)) return fail("unresolved measurement contract");
         for(const auto &f:p.functions) {
