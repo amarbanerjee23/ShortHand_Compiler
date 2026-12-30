@@ -33,7 +33,7 @@
   <rect x="195" y="122" width="220.8" height="18" fill="#e11d48" rx="3"/>
   <text class="val" x="420.8" y="135">16562.0 ns</text>
   <text class="axis-label" x="187" y="166" text-anchor="end">hardware_probe</text>
-  <rect x="195" y="153" width="98.9" height="18" fill="#f59e0b" rx="3"/>
+  <rect x="195" y="153" width="98.9" height="18" fill="#b45309" rx="3"/>
   <text class="val" x="298.9" y="166">7417.2 ns</text>
   <text class="axis-label" x="187" y="197" text-anchor="end">ort_run (ONNX kernel+API)</text>
   <rect x="195" y="184" width="36.8" height="18" fill="#0284c7" rx="3"/>
@@ -45,7 +45,7 @@
   <rect x="195" y="246" width="26.9" height="18" fill="#8b5cf6" rx="3"/>
   <text class="val" x="226.9" y="259">2017.8 ns</text>
   <text class="axis-label" x="187" y="290" text-anchor="end">oracle (output check)</text>
-  <rect x="195" y="277" width="13.8" height="18" fill="#14b8a6" rx="3"/>
+  <rect x="195" y="277" width="13.8" height="18" fill="#0f766e" rx="3"/>
   <text class="val" x="213.8" y="290">1033.3 ns</text>
   <text class="axis-label" x="187" y="321" text-anchor="end">registration &amp; routing</text>
   <rect x="195" y="308" width="5.9" height="18" fill="#64748b" rx="3"/>
@@ -54,7 +54,7 @@
   <rect x="195" y="339" width="7.8" height="18" fill="#475569" rx="3"/>
   <text class="val" x="207.8" y="352">582.1 ns</text>
   <text class="axis-label" x="187" y="383" text-anchor="end">session_prepare (cached!)</text>
-  <rect x="195" y="370" width="2.0" height="18" fill="#10b981" rx="3"/>
+  <rect x="195" y="370" width="2.0" height="18" fill="#047857" rx="3"/>
   <text class="val" x="202.0" y="383">0.0 ns</text>
   <line class="grid" x1="620.0" y1="115" x2="620.0" y2="335"/>
   <text class="tick" x="620.0" y="352" text-anchor="middle">0 µs</text>
@@ -82,7 +82,7 @@
   <text class="val" x="644.4" y="274">Immutable: 10.71 µs (0.0721×)</text>
   <rect x="620" y="282" width="269.8" height="16" fill="#e11d48" rx="3"/>
   <text class="val" x="894.8" y="294">Mutable: 148.83 µs</text>
-  <rect x="520" y="385" width="418" height="54" fill="#f0fdf4" stroke="#86efac" rx="6"/>
+  <rect class="callout" x="520" y="385" width="418" height="54" fill="#f0fdf4" stroke="#86efac" rx="6"/>
   <text class="val" x="532" y="405" fill="#166534">strace -f -yy Warm Model-I/O Verification: PASS (True)</text>
   <text class="axis-label" x="532" y="425">Immutable: 0 syscalls (0 opens, 0 reads) | Mutable control: 48 syscalls (16 opens, 32 reads)</text>
   <text class="note" x="28" y="480">OnnxPreparedSession eliminates warm session creation (0.0 ns); ImmutableOnnxEnvelope eliminates the 16.6 µs mutable file snapshot.</text>

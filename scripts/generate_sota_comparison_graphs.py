@@ -13,17 +13,69 @@ import html
 import json
 import math
 import pathlib
+import re
 import statistics
-from typing import Any
+import xml.etree.ElementTree as ET
+from typing import Any, Iterable
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_EXP_DIR = ROOT / "experiments/energy/results/2026-11-09-antigravity-run"
 DEFAULT_DOCS_FIG_DIR = ROOT / "docs/benchmark_results/figures"
 
+# Centralized WCAG 2.2 AA (>= 3.5:1 against #ffffff) semantic series palette.
+# All 7 previously failing light fills are replaced with darkened high-contrast hues:
+#   #f59e0b -> #b45309 (5.02:1), #10b981 -> #047857 (5.48:1),
+#   #14b8a6 -> #0f766e (5.47:1), #06b6d4 -> #0e7490 (5.36:1),
+#   #f97316 -> #c2410c (5.18:1), #0ea5e9 -> #0369a1 (5.93:1),
+#   #94a3b8 -> #64748b (4.76:1).
+PALETTE: dict[str, str] = {
+    "shorthand": "#0284c7",         # 4.10:1 — ShortHand LLVM/MLIR/AIRuntime/AOT/Immutable
+    "shorthand_bridge": "#0369a1",  # 5.93:1 — ShortHand Compiled Bridge + Session Cache (was #0ea5e9)
+    "cpp_o3": "#0d9488",            # 3.74:1 — C++17 (-O3) / ORT BASIC (fig4) / ShortHand AOT (fig5)
+    "cpp_clang": "#2563eb",         # 5.17:1 — C++17 Clang++ -O3 / AVX2 AOT
+    "cpp_ort": "#475569",           # 7.58:1 — C++17 Ort::Session / validation / ORT BASIC (fig6)
+    "numpy": "#6366f1",             # 4.47:1 — NumPy / Python ORT (fig2) / C++17 G++ -O3 / AIRuntime (fig5)
+    "pytorch_eager": "#b45309",     # 5.02:1 — PyTorch Eager / hardware_probe / Python ORT (fig5) (was #f59e0b)
+    "pytorch_compile": "#e11d48",   # 4.70:1 — torch.compile / vs C++ / snapshot / Mutable / Python ORT (fig6)
+    "telemetry": "#8b5cf6",         # 4.23:1 — runtime_telemetry / Python NumPy (fig5)
+    "oracle": "#0f766e",            # 5.47:1 — oracle / ISO C11 Direct OrtApi (was #14b8a6)
+    "c11_gcc": "#059669",           # 3.77:1 — ISO C11 GCC -O3
+    "c11_clang": "#047857",         # 5.48:1 — ISO C11 Clang -O3 / C11 OrtApi / C11 AOT / session_prepare / persistent (was #10b981)
+    "rust_simd": "#ea580c",         # 3.56:1 — Rust SIMD (-O3 v3) / Safe Rust (fig5) / Rust AOT
+    "rust_safe": "#c2410c",         # 5.18:1 — Safe Rust (-O3) / Rust OrtApi FFI (was #f97316)
+    "go_native": "#0e7490",         # 5.36:1 — Go 1.27.3 (was #06b6d4)
+    "neutral": "#64748b",           # 4.76:1 — registration & routing / Cold Base / ORT ALL (fig6) (was #94a3b8)
+    "neutral_dark": "#475569",      # 7.58:1 — dark slate neutral for legends & validation
+}
+
+SVG_NS = "http://www.w3.org/2000/svg"
+WHITE_RGB = (255.0, 255.0, 255.0)
+MIN_NON_TEXT_CONTRAST = 3.0
+MIN_TEXT_CONTRAST = 4.5
+
 
 def esc(text: Any) -> str:
     return html.escape(str(text), quote=True)
+
+
+def hatch_pattern_id(color: str) -> str:
+    return f"hatch-{color.lstrip('#').lower()}"
+
+
+def svg_hatch_defs(colors: Iterable[str]) -> list[str]:
+    unique_colors = list(dict.fromkeys(colors))
+    lines = ["  <defs>"]
+    for col in unique_colors:
+        pid = hatch_pattern_id(col)
+        lines += [
+            f'    <pattern id="{pid}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">',
+            '      <rect width="6" height="6" fill="#ffffff"/>',
+            f'      <line x1="0" y1="0" x2="0" y2="6" stroke="{col}" stroke-width="2.2"/>',
+            "    </pattern>",
+        ]
+    lines.append("  </defs>")
+    return lines
 
 
 def svg_header(width: int, height: int, title: str) -> list[str]:
@@ -50,6 +102,27 @@ def svg_header(width: int, height: int, title: str) -> list[str]:
 def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
     width, height = 980, 500
     lines = svg_header(width, height, "Tier 1: Source Workload Latency & Paired Reduction (Optdigits FP64)")
+
+    cells = {(c["repetitions"], c["baseline"]): c["comparison"] for c in summary["cells"] if c["track"] == "source"}
+    r10_sh = cells[(10, "numpy")]["native_mean"]
+    r100_sh = cells[(100, "numpy")]["native_mean"]
+
+    runners = [
+        ("ShortHand (LLVM -O2)", r10_sh, r100_sh, PALETTE["shorthand"]),
+        ("C++17 (-O3)", cells[(10, "cpp17-o3")]["python_mean"], cells[(100, "cpp17-o3")]["python_mean"], PALETTE["cpp_o3"]),
+        ("NumPy (FP64)", cells[(10, "numpy")]["python_mean"], cells[(100, "numpy")]["python_mean"], PALETTE["numpy"]),
+        ("PyTorch Eager", cells[(10, "pytorch-eager")]["python_mean"], cells[(100, "pytorch-eager")]["python_mean"], PALETTE["pytorch_eager"]),
+        ("torch.compile", cells[(10, "pytorch-compile")]["python_mean"], cells[(100, "pytorch-compile")]["python_mean"], PALETTE["pytorch_compile"]),
+    ]
+
+    comparisons = [
+        ("vs. NumPy", (10, "numpy"), (100, "numpy"), PALETTE["numpy"]),
+        ("vs. C++17 (-O3)", (10, "cpp17-o3"), (100, "cpp17-o3"), PALETTE["cpp_o3"]),
+        ("vs. PyTorch Eager", (10, "pytorch-eager"), (100, "pytorch-eager"), PALETTE["pytorch_eager"]),
+        ("vs. torch.compile", (10, "pytorch-compile"), (100, "pytorch-compile"), PALETTE["pytorch_compile"]),
+    ]
+
+    lines += svg_hatch_defs([c for *_, c in runners] + [PALETTE["neutral_dark"]])
     lines += [
         '  <text class="title" x="28" y="34">Tier 1 — Core ShortHand Source Workloads vs. SOTA Baselines (UCI Optdigits FP64)</text>',
         '  <text class="subtitle" x="28" y="54">30 balanced randomized AB/BA process pairs per baseline after 2 warmups | Accuracy = 89.371% (1,606 / 1,797) across all runners</text>',
@@ -59,18 +132,6 @@ def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
         # Right panel: Paired latency reduction (%)
         '  <rect class="panel" x="501" y="70" width="455" height="385" rx="8"/>',
         '  <text class="panel-title" x="517" y="96">B. Paired Latency Reduction vs. Baseline (%, 95% Bootstrap CI)</text>',
-    ]
-
-    cells = {(c["repetitions"], c["baseline"]): c["comparison"] for c in summary["cells"] if c["track"] == "source"}
-    r10_sh = cells[(10, "numpy")]["native_mean"]
-    r100_sh = cells[(100, "numpy")]["native_mean"]
-
-    runners = [
-        ("ShortHand (LLVM -O2)", r10_sh, r100_sh, "#0284c7"),
-        ("C++17 (-O3)", cells[(10, "cpp17-o3")]["python_mean"], cells[(100, "cpp17-o3")]["python_mean"], "#0d9488"),
-        ("NumPy (FP64)", cells[(10, "numpy")]["python_mean"], cells[(100, "numpy")]["python_mean"], "#6366f1"),
-        ("PyTorch Eager", cells[(10, "pytorch-eager")]["python_mean"], cells[(100, "pytorch-eager")]["python_mean"], "#f59e0b"),
-        ("torch.compile", cells[(10, "pytorch-compile")]["python_mean"], cells[(100, "pytorch-compile")]["python_mean"], "#e11d48"),
     ]
 
     # Left panel log scale from 1e-4 to 1.0 ms/image (4 decades: -4 to 0)
@@ -94,7 +155,7 @@ def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
         w100 = max(4.0, log_x(v100) - x0)
         lines.append(f'  <rect x="{x0}" y="{by}" width="{w10:.1f}" height="14" fill="{color}" rx="3"/>')
         lines.append(f'  <text class="val" x="{x0 + w10 + 5:.1f}" y="{by + 11}">R=10: {v10:.6f}</text>')
-        lines.append(f'  <rect x="{x0}" y="{by + 18}" width="{w100:.1f}" height="14" fill="{color}" fill-opacity="0.6" rx="3"/>')
+        lines.append(f'  <rect x="{x0}" y="{by + 18}" width="{w100:.1f}" height="14" fill="url(#{hatch_pattern_id(color)})" stroke="{color}" stroke-width="1" rx="3"/>')
         lines.append(f'  <text class="val" x="{x0 + w100 + 5:.1f}" y="{by + 29}">R=100: {v100:.6f}</text>')
 
     # Right panel: savings_percent from -20% to +100%
@@ -107,16 +168,10 @@ def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
         lines.append(f'  <text class="tick" x="{gx:.1f}" y="422" text-anchor="middle">{pct}%</text>')
     lines.append(f'  <text class="axis-label" x="{(rx0 + rx1) / 2:.1f}" y="442" text-anchor="middle">ShortHand Latency Reduction % (positive = ShortHand faster)</text>')
 
-    comparisons = [
-        ("vs. NumPy", (10, "numpy"), (100, "numpy"), "#6366f1"),
-        ("vs. C++17 (-O3)", (10, "cpp17-o3"), (100, "cpp17-o3"), "#0d9488"),
-        ("vs. PyTorch Eager", (10, "pytorch-eager"), (100, "pytorch-eager"), "#f59e0b"),
-        ("vs. torch.compile", (10, "pytorch-compile"), (100, "pytorch-compile"), "#e11d48"),
-    ]
     for idx, (label, k10, k100, color) in enumerate(comparisons):
         by = 135 + idx * 66
         lines.append(f'  <text class="axis-label" x="{rx0 - 10}" y="{by + 18}" text-anchor="end">{esc(label)}</text>')
-        for sub_idx, (key, tag, alpha) in enumerate([(k10, "R=10", "1.0"), (k100, "R=100", "0.62")]):
+        for sub_idx, (key, tag, hatched) in enumerate([(k10, "R=10", False), (k100, "R=100", True)]):
             comp = cells[key]
             pct = comp["savings_percent"]
             lo, hi = comp["paired_bootstrap_95_percent_interval"]
@@ -124,12 +179,22 @@ def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
             bx = min(zero_x, px)
             bw = max(2.0, abs(px - zero_x))
             y = by + sub_idx * 22
-            lines.append(f'  <rect x="{bx:.1f}" y="{y}" width="{bw:.1f}" height="16" fill="{color}" fill-opacity="{alpha}" rx="3"/>')
+            if hatched:
+                lines.append(f'  <rect x="{bx:.1f}" y="{y}" width="{bw:.1f}" height="16" fill="url(#{hatch_pattern_id(color)})" stroke="{color}" stroke-width="1" rx="3"/>')
+            else:
+                lines.append(f'  <rect x="{bx:.1f}" y="{y}" width="{bw:.1f}" height="16" fill="{color}" rx="3"/>')
             tx = max(px, zero_x) + 5 if pct >= 0 else min(px, zero_x) - 5
             anchor = "start" if pct >= 0 else "end"
             lines.append(f'  <text class="val" x="{tx:.1f}" y="{y + 12}" text-anchor="{anchor}">{tag}: {pct:+.2f}% [{lo:.1f}, {hi:.1f}]</text>')
 
-    lines.append('  <text class="note" x="28" y="480">Source: experiments/energy/results/2026-11-09-antigravity-run/summary.json | Hardware: Intel Xeon Platinum 8481C (2 vCPUs)</text>')
+    legend_col = PALETTE["neutral_dark"]
+    lines += [
+        '  <text class="note" x="28" y="480">Source: experiments/energy/results/2026-11-09-antigravity-run/summary.json | Hardware: Intel Xeon Platinum 8481C (2 vCPUs)</text>',
+        f'  <rect x="730" y="471" width="14" height="10" fill="{legend_col}" rx="2"/>',
+        '  <text class="note" x="749" y="480">Solid: R=10</text>',
+        f'  <rect x="822" y="471" width="14" height="10" fill="url(#{hatch_pattern_id(legend_col)})" stroke="{legend_col}" stroke-width="1" rx="2"/>',
+        '  <text class="note" x="841" y="480">Hatched: R=100</text>',
+    ]
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
 
@@ -182,9 +247,9 @@ def render_fig2_resident_runtime(summary: dict[str, Any], hist_summary: dict[str
         by = 124 + idx * 55
         lines.append(f'  <text class="axis-label" x="{x0 - 8}" y="{by + 20}" text-anchor="end">{esc(label)}</text>')
         for s_idx, (val_us, color, tag) in enumerate([
-            (cpp_us, "#0d9488", "C++ ORT"),
-            (sh_us, "#0284c7", "ShortHand"),
-            (py_us, "#6366f1", "Python ORT"),
+            (cpp_us, PALETTE["cpp_o3"], "C++ ORT"),
+            (sh_us, PALETTE["shorthand"], "ShortHand"),
+            (py_us, PALETTE["numpy"], "Python ORT"),
         ]):
             y = by + s_idx * 14
             w = max(3.0, us_x(val_us) - x0)
@@ -207,8 +272,8 @@ def render_fig2_resident_runtime(summary: dict[str, Any], hist_summary: dict[str
         by = 128 + idx * 55
         lines.append(f'  <text class="axis-label" x="{rx0 - 8}" y="{by + 18}" text-anchor="end">{esc(label)}</text>')
         for s_idx, (comp, color, tag) in enumerate([
-            (py_c, "#0284c7", "vs Python"),
-            (cpp_c, "#e11d48", "vs C++"),
+            (py_c, PALETTE["shorthand"], "vs Python"),
+            (cpp_c, PALETTE["pytorch_compile"], "vs C++"),
         ]):
             pct = comp["savings_percent"]
             px = rx0 + ((pct + 100.0) / 200.0) * (rx1 - rx0)
@@ -241,15 +306,15 @@ def render_fig3_phase_and_immutable(phases: dict[str, Any], immutable: dict[str,
     b16_row = next(r for r in phases["rows"] if r["cell"] == "b16-t1")
     p_map = b16_row["phases"]
     selected_phases = [
-        ("snapshot (file read+SHA)", p_map["snapshot"]["mean_ns_per_call"], "#e11d48"),
-        ("hardware_probe", p_map["hardware_probe"]["mean_ns_per_call"], "#f59e0b"),
-        ("ort_run (ONNX kernel+API)", p_map["ort_run"]["mean_ns_per_call"], "#0284c7"),
-        ("backend_other", p_map["backend_other"]["mean_ns_per_call"], "#6366f1"),
-        ("runtime_telemetry", p_map["runtime_telemetry"]["mean_ns_per_call"], "#8b5cf6"),
-        ("oracle (output check)", p_map["oracle"]["mean_ns_per_call"], "#14b8a6"),
-        ("registration &amp; routing", p_map["registration"]["mean_ns_per_call"] + p_map["routing"]["mean_ns_per_call"], "#64748b"),
-        ("runtime+bridge validation", p_map["runtime_validation"]["mean_ns_per_call"] + p_map["bridge_validation"]["mean_ns_per_call"], "#475569"),
-        ("session_prepare (cached!)", p_map["session_prepare"]["mean_ns_per_call"], "#10b981"),
+        ("snapshot (file read+SHA)", p_map["snapshot"]["mean_ns_per_call"], PALETTE["pytorch_compile"]),
+        ("hardware_probe", p_map["hardware_probe"]["mean_ns_per_call"], PALETTE["pytorch_eager"]),
+        ("ort_run (ONNX kernel+API)", p_map["ort_run"]["mean_ns_per_call"], PALETTE["shorthand"]),
+        ("backend_other", p_map["backend_other"]["mean_ns_per_call"], PALETTE["numpy"]),
+        ("runtime_telemetry", p_map["runtime_telemetry"]["mean_ns_per_call"], PALETTE["telemetry"]),
+        ("oracle (output check)", p_map["oracle"]["mean_ns_per_call"], PALETTE["oracle"]),
+        ("registration &amp; routing", p_map["registration"]["mean_ns_per_call"] + p_map["routing"]["mean_ns_per_call"], PALETTE["neutral"]),
+        ("runtime+bridge validation", p_map["runtime_validation"]["mean_ns_per_call"] + p_map["bridge_validation"]["mean_ns_per_call"], PALETTE["neutral_dark"]),
+        ("session_prepare (cached!)", p_map["session_prepare"]["mean_ns_per_call"], PALETTE["c11_clang"]),
     ]
 
     x0, x1 = 195, 435
@@ -285,14 +350,14 @@ def render_fig3_phase_and_immutable(phases: dict[str, Any], immutable: dict[str,
         w_imm = max(4.0, (imm_us / max_us) * (rx1 - rx0))
         w_mut = max(4.0, (mut_us / max_us) * (rx1 - rx0))
         lines.append(f'  <text class="axis-label" x="{rx0 - 10}" y="{by + 18}" text-anchor="end">{esc(size_label)}</text>')
-        lines.append(f'  <rect x="{rx0}" y="{by}" width="{w_imm:.1f}" height="16" fill="#0284c7" rx="3"/>')
+        lines.append(f'  <rect x="{rx0}" y="{by}" width="{w_imm:.1f}" height="16" fill="{PALETTE["shorthand"]}" rx="3"/>')
         lines.append(f'  <text class="val" x="{rx0 + w_imm + 5:.1f}" y="{by + 12}">Immutable: {imm_us:.2f} µs ({ratio:.4f}×)</text>')
-        lines.append(f'  <rect x="{rx0}" y="{by + 20}" width="{w_mut:.1f}" height="16" fill="#e11d48" rx="3"/>')
+        lines.append(f'  <rect x="{rx0}" y="{by + 20}" width="{w_mut:.1f}" height="16" fill="{PALETTE["pytorch_compile"]}" rx="3"/>')
         lines.append(f'  <text class="val" x="{rx0 + w_mut + 5:.1f}" y="{by + 32}">Mutable: {mut_us:.2f} µs</text>')
 
     # strace callout box at bottom of right panel
     lines += [
-        '  <rect x="520" y="385" width="418" height="54" fill="#f0fdf4" stroke="#86efac" rx="6"/>',
+        '  <rect class="callout" x="520" y="385" width="418" height="54" fill="#f0fdf4" stroke="#86efac" rx="6"/>',
         '  <text class="val" x="532" y="405" fill="#166534">strace -f -yy Warm Model-I/O Verification: PASS (True)</text>',
         '  <text class="axis-label" x="532" y="425">Immutable: 0 syscalls (0 opens, 0 reads) | Mutable control: 48 syscalls (16 opens, 32 reads)</text>',
         '  <text class="note" x="28" y="480">OnnxPreparedSession eliminates warm session creation (0.0 ns); ImmutableOnnxEnvelope eliminates the 16.6 µs mutable file snapshot.</text>',
@@ -332,9 +397,9 @@ def render_fig4_aot_and_training(aot: dict[str, Any], training: dict[str, Any]) 
         by = 126 + idx * 74
         lines.append(f'  <text class="axis-label" x="{x0 - 10}" y="{by + 24}" text-anchor="end">Batch {b}</text>')
         for s_idx, (val, color, tag) in enumerate([
-            (aot_us, "#0284c7", f"AOT: {aot_us:.3f} µs ({ratio:.2f}× vs BASIC)"),
-            (bas_us, "#0d9488", f"ORT BASIC: {bas_us:.3f} µs"),
-            (all_us, "#6366f1", f"ORT ALL: {all_us:.3f} µs"),
+            (aot_us, PALETTE["shorthand"], f"AOT: {aot_us:.3f} µs ({ratio:.2f}× vs BASIC)"),
+            (bas_us, PALETTE["cpp_o3"], f"ORT BASIC: {bas_us:.3f} µs"),
+            (all_us, PALETTE["numpy"], f"ORT ALL: {all_us:.3f} µs"),
         ]):
             y = by + s_idx * 18
             w = max(3.0, (val / max_us) * (x1 - x0))
@@ -342,7 +407,7 @@ def render_fig4_aot_and_training(aot: dict[str, Any], training: dict[str, Any]) 
             lines.append(f'  <text class="val" x="{x0 + w + 5:.1f}" y="{y + 11}">{tag}</text>')
 
     lines += [
-        '  <rect x="40" y="402" width="420" height="42" fill="#eff6ff" stroke="#93c5fd" rx="6"/>',
+        '  <rect class="callout" x="40" y="402" width="420" height="42" fill="#eff6ff" stroke="#93c5fd" rx="6"/>',
         '  <text class="val" x="52" y="420" fill="#1e3a8a">Cold-Start Init (b1): AOT = 0.00083 ms vs. ORT BASIC = 15.581 ms (~18,800× faster)</text>',
         '  <text class="axis-label" x="52" y="436">Batch 1: AOT is 4.69× faster; Batch 16–32: ORT multi-row SIMD GEMM is 2.28×–2.88× faster.</text>',
     ]
@@ -361,9 +426,9 @@ def render_fig4_aot_and_training(aot: dict[str, Any], training: dict[str, Any]) 
         lines.append(f'  <text class="axis-label" x="{rx0 - 10}" y="{by + 20}" text-anchor="end">{t_key} Thread{"s" if t_key != "1" else ""}</text>')
         w_base = (base_a / max_alloc) * (rx1 - rx0)
         w_cand = max(4.0, (cand_a / max_alloc) * (rx1 - rx0))
-        lines.append(f'  <rect x="{rx0}" y="{by}" width="{w_base:.1f}" height="18" fill="#94a3b8" rx="3"/>')
+        lines.append(f'  <rect x="{rx0}" y="{by}" width="{w_base:.1f}" height="18" fill="{PALETTE["neutral"]}" rx="3"/>')
         lines.append(f'  <text class="val" x="{rx0 + w_base + 5:.1f}" y="{by + 13}">Cold Base: {base_a:,} allocs</text>')
-        lines.append(f'  <rect x="{rx0}" y="{by + 24}" width="{w_cand:.1f}" height="18" fill="#10b981" rx="3"/>')
+        lines.append(f'  <rect x="{rx0}" y="{by + 24}" width="{w_cand:.1f}" height="18" fill="{PALETTE["c11_clang"]}" rx="3"/>')
         lines.append(f'  <text class="val" x="{rx0 + w_cand + 5:.1f}" y="{by + 37}">Persistent: {cand_a:,} allocs (-{red_pct:.2f}%)</text>')
         lines.append(
             f'  <text class="axis-label" x="{rx0}" y="{by + 60}">Paired Time Ratio Median: '
@@ -372,7 +437,7 @@ def render_fig4_aot_and_training(aot: dict[str, Any], training: dict[str, Any]) 
         )
 
     lines += [
-        '  <rect x="520" y="385" width="418" height="54" fill="#f8fafc" stroke="#cbd5e1" rx="6"/>',
+        '  <rect class="callout" x="520" y="385" width="418" height="54" fill="#f8fafc" stroke="#cbd5e1" rx="6"/>',
         '  <text class="val" x="532" y="405">Synthetic Reference CNN (1,024 samples, 128 steps, seed 42)</text>',
         '  <text class="axis-label" x="532" y="425">Bit-identical final parameters SHA-256: 14e77024... | Final loss = 0.01667784</text>',
         '  <text class="note" x="28" y="480">PersistentWorkers.h eliminates 95.1%–95.3% of training heap allocations while preserving exact bit-level weight parity.</text>',
@@ -391,21 +456,21 @@ def render_fig5_memory_rss() -> str:
     ]
 
     entries = [
-        ("ISO C11 Native Source Binary (GCC -O3)", 2.52, "#059669", "Static arrays + strtod; zero runtime SDK"),
-        ("Optimized Safe Rust Source Binary (rustc -O3)", 2.93, "#ea580c", "rustc 1.99.1 #![forbid(unsafe_code)]"),
-        ("ISO C11 Native Source Binary (Clang -O3)", 2.99, "#10b981", "Static arrays + restrict pointers"),
-        ("ShortHand Static Affine AOT Binary (b16)", 3.35, "#0d9488", "Zero ORT dependency; 640 B caller workspace"),
-        ("Go 1.27.3 Native Source Binary (go build)", 3.45, "#06b6d4", "Go runtime + GC heap"),
-        ("ShortHand Native Source Binary (LLVM -O2)", 3.64, "#0284c7", "Embedded FP64 centroids; zero runtime SDK"),
-        ("C++17 Native Source Baseline (Clang++ -O3)", 3.93, "#2563eb", "constexpr std::array + iostream"),
-        ("ISO C11 Direct OrtApi Resident Runner (b16)", 24.91, "#14b8a6", "Pure C11 OrtGetApiBase() + pre-bound OrtValue"),
-        ("Native Rust OrtApi FFI Resident Runner (b16)", 25.95, "#f97316", "Rust 1.99.1 RAII Drop guard over OrtApi"),
-        ("ShortHand Compiled Bridge + Session Cache", 26.25, "#0ea5e9", "short_ai_infer_f32 + OnnxPreparedSession"),
-        ("C++17 ONNX Runtime Optdigits Baseline", 26.36, "#475569", "cpp_onnx_baseline.cpp Ort::Session"),
-        ("ShortHand AIRuntime Resident App (b16)", 31.31, "#6366f1", "shorthand_ai_qualify application runner"),
-        ("Python 3.12 + NumPy 2.3.5 Source Baseline", 40.51, "#8b5cf6", "source_workload.py --baseline numpy"),
-        ("Python 3.12 + ONNX Runtime 1.30.0 Baseline", 71.05, "#f59e0b", "compare_ai_application_baselines.py worker"),
-        ("Python 3.12 + PyTorch 2.9.1+cpu Baseline", 226.75, "#e11d48", "source_workload.py --baseline torch-eager"),
+        ("ISO C11 Native Source Binary (GCC -O3)", 2.52, PALETTE["c11_gcc"], "Static arrays + strtod; zero runtime SDK"),
+        ("Optimized Safe Rust Source Binary (rustc -O3)", 2.93, PALETTE["rust_simd"], "rustc 1.99.1 #![forbid(unsafe_code)]"),
+        ("ISO C11 Native Source Binary (Clang -O3)", 2.99, PALETTE["c11_clang"], "Static arrays + restrict pointers"),
+        ("ShortHand Static Affine AOT Binary (b16)", 3.35, PALETTE["cpp_o3"], "Zero ORT dependency; 640 B caller workspace"),
+        ("Go 1.27.3 Native Source Binary (go build)", 3.45, PALETTE["go_native"], "Go runtime + GC heap"),
+        ("ShortHand Native Source Binary (LLVM -O2)", 3.64, PALETTE["shorthand"], "Embedded FP64 centroids; zero runtime SDK"),
+        ("C++17 Native Source Baseline (Clang++ -O3)", 3.93, PALETTE["cpp_clang"], "constexpr std::array + iostream"),
+        ("ISO C11 Direct OrtApi Resident Runner (b16)", 24.91, PALETTE["oracle"], "Pure C11 OrtGetApiBase() + pre-bound OrtValue"),
+        ("Native Rust OrtApi FFI Resident Runner (b16)", 25.95, PALETTE["rust_safe"], "Rust 1.99.1 RAII Drop guard over OrtApi"),
+        ("ShortHand Compiled Bridge + Session Cache", 26.25, PALETTE["shorthand_bridge"], "short_ai_infer_f32 + OnnxPreparedSession"),
+        ("C++17 ONNX Runtime Optdigits Baseline", 26.36, PALETTE["cpp_ort"], "cpp_onnx_baseline.cpp Ort::Session"),
+        ("ShortHand AIRuntime Resident App (b16)", 31.31, PALETTE["numpy"], "shorthand_ai_qualify application runner"),
+        ("Python 3.12 + NumPy 2.3.5 Source Baseline", 40.51, PALETTE["telemetry"], "source_workload.py --baseline numpy"),
+        ("Python 3.12 + ONNX Runtime 1.30.0 Baseline", 71.05, PALETTE["pytorch_eager"], "compare_ai_application_baselines.py worker"),
+        ("Python 3.12 + PyTorch 2.9.1+cpu Baseline", 226.75, PALETTE["pytorch_compile"], "source_workload.py --baseline torch-eager"),
     ]
 
     x0, x1 = 310, 680
@@ -431,6 +496,19 @@ def render_fig5_memory_rss() -> str:
 def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
     width, height = 980, 600
     lines = svg_header(width, height, "Systems Languages (C11, C++17, Rust, Go) vs. ShortHand SOTA Comparison")
+
+    p1_runners = [
+        ("rust-simd-o3", "Rust 1.99 SIMD (-O3 v3)", PALETTE["rust_simd"]),
+        ("c11-clang-o3", "ISO C11 (Clang -O3)", PALETTE["c11_clang"]),
+        ("rust-safe-o3", "Safe Rust 1.99 (-O3)", PALETTE["rust_safe"]),
+        ("c11-gcc-o3", "ISO C11 (GCC -O3)", PALETTE["c11_gcc"]),
+        ("cpp17-clang-o3", "C++17 (Clang++ -O3)", PALETTE["cpp_clang"]),
+        ("shorthand", "ShortHand (MLIR -O2)", PALETTE["shorthand"]),
+        ("cpp17-gcc-o3", "C++17 (G++ -O3)", PALETTE["numpy"]),
+        ("go-native", "Go 1.27.3 (go build)", PALETTE["go_native"]),
+    ]
+
+    lines += svg_hatch_defs([col for _, _, col in p1_runners])
     lines += [
         '  <text class="title" x="28" y="34">Systems Languages Benchmark — ShortHand vs. ISO C11, C++17, Rust 1.99.1 &amp; Go 1.27.3</text>',
         '  <text class="subtitle" x="28" y="54">Live multi-tier execution on Intel Xeon Platinum 8481C | 89.371% Optdigits test accuracy &amp; exact numerical parity</text>',
@@ -448,16 +526,6 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
     r100_map["shorthand"] = statistics.mean(c["shorthand_mean_ms"] * 1e6 for c in t1["r100"])
     marg_map = t1["marginal_compute_ns_per_image"]
 
-    p1_runners = [
-        ("rust-simd-o3", "Rust 1.99 SIMD (-O3 v3)", "#ea580c"),
-        ("c11-clang-o3", "ISO C11 (Clang -O3)", "#10b981"),
-        ("rust-safe-o3", "Safe Rust 1.99 (-O3)", "#f97316"),
-        ("c11-gcc-o3", "ISO C11 (GCC -O3)", "#059669"),
-        ("cpp17-clang-o3", "C++17 (Clang++ -O3)", "#2563eb"),
-        ("shorthand", "ShortHand (MLIR -O2)", "#0284c7"),
-        ("cpp17-gcc-o3", "C++17 (G++ -O3)", "#6366f1"),
-        ("go-native", "Go 1.27.3 (go build)", "#06b6d4"),
-    ]
     x0_a, x1_a = 175, 420
     max_ns_a = 600.0
     for tick in (0, 150, 300, 450, 600):
@@ -472,12 +540,12 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         wm = (m_ns / max_ns_a) * (x1_a - x0_a)
         wt = (tot_ns / max_ns_a) * (x1_a - x0_a)
         lines.append(f'  <text class="axis-label" x="{x0_a - 6}" y="{by + 12}" text-anchor="end">{esc(rlabel)}</text>')
-        # Light bar = R=100 total (includes amortized startup/IO), solid bar = pure compute kernel
-        lines.append(f'  <rect x="{x0_a}" y="{by + 2}" width="{wt:.1f}" height="13" fill="{col}" opacity="0.28" rx="2"/>')
+        # Hatched bar = R=100 total (includes amortized startup/IO), solid bar = pure compute kernel
+        lines.append(f'  <rect x="{x0_a}" y="{by + 2}" width="{wt:.1f}" height="13" fill="url(#{hatch_pattern_id(col)})" stroke="{col}" stroke-width="1" rx="2"/>')
         lines.append(f'  <rect x="{x0_a}" y="{by + 2}" width="{wm:.1f}" height="13" fill="{col}" rx="2"/>')
         lines.append(f'  <text class="val" x="{x0_a + wt + 5:.1f}" y="{by + 12}">{m_ns:.0f}ns <tspan class="note">({tot_ns:.0f}ns R100)</tspan></text>')
 
-    lines.append('  <text class="note" x="40" y="309">Solid bar: pure-compute kernel slope; shaded bar: R=100 total (kernel + amortized I/O).</text>')
+    lines.append('  <text class="note" x="40" y="309">Solid bar: pure-compute kernel slope; hatched bar: R=100 total (kernel + amortized I/O).</text>')
 
     # Panel B (Top Right): Track 2 Resident FP32 ONNX Runtime 1.30.0 Host Integration (us/image)
     lines.append('  <rect class="panel" x="498" y="70" width="458" height="245" rx="8"/>')
@@ -493,11 +561,11 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         lines.append(f'  <text class="tick" x="{x0_b - 6}" y="{gy + 4:.1f}" text-anchor="end">{tlbl}</text>')
 
     t2_series = [
-        ("c11_ort_capi_ms", "C11 OrtApi", "#10b981"),
-        ("rust_ort_ffi_ms", "Rust OrtApi FFI", "#f97316"),
-        ("cpp17_ort_cxxapi_ms", "C++17 Ort::Session", "#475569"),
-        ("shorthand_airuntime_ms", "ShortHand AIRuntime", "#0284c7"),
-        ("python_ort_ms", "Python ORT", "#e11d48"),
+        ("c11_ort_capi_ms", "C11 OrtApi", PALETTE["c11_clang"]),
+        ("rust_ort_ffi_ms", "Rust OrtApi FFI", PALETTE["rust_safe"]),
+        ("cpp17_ort_cxxapi_ms", "C++17 Ort::Session", PALETTE["cpp_ort"]),
+        ("shorthand_airuntime_ms", "ShortHand AIRuntime", PALETTE["shorthand"]),
+        ("python_ort_ms", "Python ORT", PALETTE["pytorch_compile"]),
     ]
     for c_idx, cell in enumerate(t2["cells"]):
         gx_base = x0_b + 14 + c_idx * 94
@@ -529,12 +597,12 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         lines.append(f'  <text class="tick" x="{x0_c - 8}" y="{gy + 4:.1f}" text-anchor="end">{tlbl}</text>')
 
     t3_series = [
-        ("cpp17_avx2_aot", "C++17 AVX2/FMA 4-Row AOT", "#2563eb"),
-        ("c11_aot", "Pure C11 restrict AOT", "#10b981"),
-        ("rust_aot", "Native Safe Rust staticlib AOT", "#ea580c"),
-        ("shorthand_aot", "ShortHand StaticAffineModel AOT", "#0284c7"),
-        ("ort_basic", "ONNX Runtime (ORT_ENABLE_BASIC)", "#64748b"),
-        ("ort_all", "ONNX Runtime (ORT_ENABLE_ALL)", "#94a3b8"),
+        ("cpp17_avx2_aot", "C++17 AVX2/FMA 4-Row AOT", PALETTE["cpp_clang"]),
+        ("c11_aot", "Pure C11 restrict AOT", PALETTE["c11_clang"]),
+        ("rust_aot", "Native Safe Rust staticlib AOT", PALETTE["rust_simd"]),
+        ("shorthand_aot", "ShortHand StaticAffineModel AOT", PALETTE["shorthand"]),
+        ("ort_basic", "ONNX Runtime (ORT_ENABLE_BASIC)", PALETTE["cpp_ort"]),
+        ("ort_all", "ONNX Runtime (ORT_ENABLE_ALL)", PALETTE["neutral"]),
     ]
 
     for r_idx, row in enumerate(t3["rows"]):
@@ -558,6 +626,144 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def parse_hex_color(value: str) -> tuple[float, float, float]:
+    h = value.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) != 6:
+        raise ValueError(f"Unsupported hex color: {value!r}")
+    return (float(int(h[0:2], 16)), float(int(h[2:4], 16)), float(int(h[4:6], 16)))
+
+
+def composite_rgb(fg: tuple[float, float, float], bg: tuple[float, float, float], alpha: float) -> tuple[float, float, float]:
+    a = max(0.0, min(1.0, alpha))
+    return (
+        a * fg[0] + (1.0 - a) * bg[0],
+        a * fg[1] + (1.0 - a) * bg[1],
+        a * fg[2] + (1.0 - a) * bg[2],
+    )
+
+
+def relative_luminance(rgb: tuple[float, float, float]) -> float:
+    def linearize(channel: float) -> float:
+        s = channel / 255.0
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+    r, g, b = rgb
+    return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+
+
+def contrast_ratio(rgb1: tuple[float, float, float], rgb2: tuple[float, float, float] = WHITE_RGB) -> float:
+    l1 = relative_luminance(rgb1)
+    l2 = relative_luminance(rgb2)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def validate_svg_contrast(
+    figures: dict[str, str],
+    min_bar_contrast: float = MIN_NON_TEXT_CONTRAST,
+    min_text_contrast: float = MIN_TEXT_CONTRAST,
+) -> None:
+    """Validate WCAG 2.2 SC 1.4.11 (bars/swatches >= 3.0:1) and SC 1.4.3 (text >= 4.5:1) against #ffffff."""
+    ns = {"svg": SVG_NS}
+    url_re = re.compile(r"^url\(#([^)]+)\)$")
+    class_fill_re = re.compile(r"\.([a-zA-Z0-9_-]+)\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{3,6})")
+    failures: list[str] = []
+
+    for name, content in figures.items():
+        root = ET.fromstring(content)
+
+        # Parse CSS class fills from <style> blocks
+        style_text = "".join(el.text or "" for el in root.findall(".//svg:style", ns))
+        class_fills = {m.group(1): m.group(2) for m in class_fill_re.finditer(style_text)}
+
+        # Parse <defs><pattern> ink colors
+        pattern_inks: dict[str, list[tuple[str, float]]] = {}
+        for pattern in root.findall(".//svg:defs/svg:pattern", ns):
+            pid = pattern.attrib.get("id", "")
+            inks: list[tuple[str, float]] = []
+            for child in pattern.iter():
+                if child is pattern:
+                    continue
+                el_op = float(child.attrib.get("opacity", "1.0"))
+                for attr, op_attr in (("stroke", "stroke-opacity"), ("fill", "fill-opacity")):
+                    col = child.attrib.get(attr, "").strip()
+                    if col.startswith("#") and col.lower() not in ("#fff", "#ffffff"):
+                        alpha = el_op * float(child.attrib.get(op_attr, "1.0"))
+                        inks.append((col, alpha))
+            pattern_inks[pid] = inks
+
+        # Walk non-<defs> elements to check all bar/swatch <rect> and text elements
+        def walk(el: ET.Element, inherited_text_fill: str | None = None) -> None:
+            tag = el.tag.rsplit("}", 1)[-1]
+            if tag == "defs":
+                return
+
+            if tag == "rect":
+                cls = el.attrib.get("class", "")
+                if cls not in ("bg", "panel", "callout"):
+                    fill = el.attrib.get("fill", "").strip()
+                    opacity = float(el.attrib.get("opacity", "1.0"))
+                    fill_opacity = float(el.attrib.get("fill-opacity", "1.0"))
+                    stroke = el.attrib.get("stroke", "").strip()
+                    stroke_opacity = float(el.attrib.get("stroke-opacity", "1.0"))
+                    pos = f"x={el.attrib.get('x', '?')},y={el.attrib.get('y', '?')}"
+
+                    if fill.startswith("#"):
+                        alpha = opacity * fill_opacity
+                        cr = contrast_ratio(composite_rgb(parse_hex_color(fill), WHITE_RGB, alpha))
+                        if cr < min_bar_contrast:
+                            failures.append(
+                                f"{name}: <rect {pos}> fill={fill} alpha={alpha:.2f} contrast={cr:.2f}:1 < {min_bar_contrast:.1f}:1"
+                            )
+                    else:
+                        m = url_re.match(fill)
+                        if m:
+                            pid = m.group(1)
+                            inks = pattern_inks.get(pid)
+                            if not inks:
+                                failures.append(f"{name}: <rect {pos}> references missing or empty pattern #{pid}")
+                            else:
+                                for ink_col, ink_alpha in inks:
+                                    alpha = opacity * fill_opacity * ink_alpha
+                                    cr = contrast_ratio(composite_rgb(parse_hex_color(ink_col), WHITE_RGB, alpha))
+                                    if cr < min_bar_contrast:
+                                        failures.append(
+                                            f"{name}: <rect {pos}> pattern=#{pid} ink={ink_col} alpha={alpha:.2f} "
+                                            f"contrast={cr:.2f}:1 < {min_bar_contrast:.1f}:1"
+                                        )
+                    if stroke.startswith("#"):
+                        s_alpha = opacity * stroke_opacity
+                        scr = contrast_ratio(composite_rgb(parse_hex_color(stroke), WHITE_RGB, s_alpha))
+                        if scr < min_bar_contrast:
+                            failures.append(
+                                f"{name}: <rect {pos}> stroke={stroke} alpha={s_alpha:.2f} contrast={scr:.2f}:1 < {min_bar_contrast:.1f}:1"
+                            )
+
+            elif tag in ("text", "tspan"):
+                cls = el.attrib.get("class", "")
+                fill = el.attrib.get("fill") or class_fills.get(cls) or inherited_text_fill
+                if fill and fill.startswith("#"):
+                    alpha = float(el.attrib.get("opacity", "1.0")) * float(el.attrib.get("fill-opacity", "1.0"))
+                    cr = contrast_ratio(composite_rgb(parse_hex_color(fill), WHITE_RGB, alpha))
+                    if cr < min_text_contrast:
+                        snippet = (el.text or "").strip()[:30]
+                        failures.append(
+                            f"{name}: <{tag}> ({snippet!r}) fill={fill} alpha={alpha:.2f} contrast={cr:.2f}:1 < {min_text_contrast:.1f}:1"
+                        )
+                inherited_text_fill = fill
+
+            for child in el:
+                walk(child, inherited_text_fill)
+
+        walk(root)
+
+    if failures:
+        details = "\n  - ".join(failures)
+        raise ValueError(f"WCAG 2.2 contrast validation failed ({len(failures)} issue(s)):\n  - {details}")
+
+
 def generate_all(exp_dir: pathlib.Path, docs_fig_dir: pathlib.Path) -> list[pathlib.Path]:
     summary = json.loads((exp_dir / "summary.json").read_text())
     hist_summary_path = ROOT / "experiments/energy/results/2026-09-24-run-35989782120/summary.json"
@@ -578,6 +784,8 @@ def generate_all(exp_dir: pathlib.Path, docs_fig_dir: pathlib.Path) -> list[path
     if sys_report_path.is_file():
         sys_report = json.loads(sys_report_path.read_text())
         figures["fig6_systems_languages_comparison.svg"] = render_fig6_systems_languages_comparison(sys_report)
+
+    validate_svg_contrast(figures)
 
     written: list[pathlib.Path] = []
     for target_dir in (exp_dir / "figures", docs_fig_dir):
