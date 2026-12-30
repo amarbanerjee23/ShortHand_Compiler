@@ -29,6 +29,10 @@ namespace fs = std::filesystem;
 namespace shorthand::lsp {
 
 constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
+constexpr std::size_t kMaxFileReadBytes = 1024U * 1024U;
+constexpr std::size_t kMaxManifestBytes = 1024U * 1024U;
+constexpr std::size_t kMaxManifestLineBytes = 16U * 1024U;
+constexpr std::size_t kMaxManifestLines = 4096U;
 constexpr int kRequestCancelled = -32800;
 
 class Json {
@@ -544,11 +548,31 @@ static std::string doubleQuoted(const std::string &value) {
     return out;
 }
 
-static std::string readFile(const fs::path &path) {
+static std::optional<std::string> readBoundedRegularFile(const fs::path &path, std::size_t maxBytes) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || ec) return std::nullopt;
+    const std::uintmax_t size = fs::file_size(path, ec);
+    if (ec || size > maxBytes) return std::nullopt;
+
     std::ifstream in(path, std::ios::binary);
-    std::ostringstream data;
-    data << in.rdbuf();
-    return data.str();
+    if (!in) return std::nullopt;
+
+    std::string out;
+    char buffer[8192];
+    while (in) {
+        const std::size_t remaining = (maxBytes + 1U) - out.size();
+        const std::size_t toRead = std::min<std::size_t>(sizeof(buffer), remaining);
+        in.read(buffer, static_cast<std::streamsize>(toRead));
+        const std::streamsize count = in.gcount();
+        if (count > 0) out.append(buffer, static_cast<std::size_t>(count));
+        if (out.size() > maxBytes) return std::nullopt;
+    }
+    if (in.bad()) return std::nullopt;
+    return out;
+}
+
+static std::string readFile(const fs::path &path) {
+    return readBoundedRegularFile(path, kMaxFileReadBytes).value_or(std::string());
 }
 
 static Json::Array compilerDiagnostics(const std::string &text) {
@@ -634,15 +658,43 @@ static std::optional<fs::path> findManifest(fs::path sourcePath) {
     return std::nullopt;
 }
 
+static bool relativePathIsSafe(const fs::path &path) {
+    if (path.empty() || path.is_absolute() || path.has_root_path() || path.has_root_name() || path.has_root_directory())
+        return false;
+    for (const fs::path &part : path) {
+        if (part == "..") return false;
+    }
+    return path.lexically_normal().extension() == ".short";
+}
+
+static bool pathWithinRoot(const fs::path &root, const fs::path &candidate) {
+    std::error_code ec;
+    fs::path relative = fs::relative(candidate, root, ec);
+    if (ec || relative.empty()) return !ec && candidate == root;
+    if (relative.is_absolute()) return false;
+    for (const fs::path &part : relative) {
+        if (part == "..") return false;
+    }
+    return true;
+}
+
 static std::map<std::string, fs::path> loadModuleMap(const fs::path &manifest) {
     std::map<std::string, fs::path> modules;
-    std::ifstream in(manifest);
+    const auto content = readBoundedRegularFile(manifest, kMaxManifestBytes);
+    if (!content) return modules;
+
+    std::istringstream in(*content);
     std::string line;
+    std::size_t lineCount = 0;
     const std::regex moduleLine(R"(^\s*module\s+([A-Za-z_][A-Za-z0-9_.]*)\s+([^\s#]+)\s*$)");
     while (std::getline(in, line)) {
+        ++lineCount;
+        if (lineCount > kMaxManifestLines || line.size() > kMaxManifestLineBytes) return {};
         std::smatch match;
-        if (std::regex_match(line, match, moduleLine))
-            modules[match[1].str()] = manifest.parent_path() / match[2].str();
+        if (!std::regex_match(line, match, moduleLine)) continue;
+        const fs::path relPath(match[2].str());
+        if (!relativePathIsSafe(relPath)) continue;
+        modules[match[1].str()] = manifest.parent_path() / relPath.lexically_normal();
     }
     return modules;
 }
@@ -654,6 +706,9 @@ static std::optional<SourceLocation> importDefinition(const std::string &uri,
     if (sourcePath.empty()) return std::nullopt;
     auto manifest = findManifest(sourcePath);
     if (!manifest) return std::nullopt;
+    std::error_code rootEc;
+    const fs::path canonicalRoot = fs::canonical(manifest->parent_path(), rootEc);
+    if (rootEc || canonicalRoot.empty()) return std::nullopt;
     auto modules = loadModuleMap(*manifest);
     const std::regex importLine(R"(^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*;)");
     for (const auto &line : splitLines(text)) {
@@ -664,18 +719,24 @@ static std::optional<SourceLocation> importDefinition(const std::string &uri,
         if (word != alias && module.find(word) == std::string::npos) continue;
         auto found = modules.find(module);
         if (found != modules.end()) {
-            const std::string targetText = readFile(found->second);
-            const auto targetLines = splitLines(targetText);
+            std::error_code targetEc;
+            const fs::path canonicalTarget = fs::canonical(found->second, targetEc);
+            if (targetEc || canonicalTarget.empty()) return std::nullopt;
+            if (!pathWithinRoot(canonicalRoot, canonicalTarget)) return std::nullopt;
+            if (canonicalTarget.extension() != ".short") return std::nullopt;
+            const auto targetText = readBoundedRegularFile(canonicalTarget, kMaxFileReadBytes);
+            if (!targetText) return std::nullopt;
+            const auto targetLines = splitLines(*targetText);
             const std::string marker = "module " + module;
             for (std::size_t lineIndex = 0; lineIndex < targetLines.size(); ++lineIndex) {
                 std::size_t markerColumn = targetLines[lineIndex].find(marker);
                 if (markerColumn == std::string::npos) continue;
                 std::size_t nameColumn = markerColumn + std::string("module ").size();
-                return SourceLocation{pathToUri(found->second), static_cast<int>(lineIndex),
+                return SourceLocation{pathToUri(canonicalTarget), static_cast<int>(lineIndex),
                                       byteColumnToUtf16(targetLines[lineIndex], nameColumn),
                                       byteColumnToUtf16(targetLines[lineIndex], nameColumn + module.size())};
             }
-            return SourceLocation{pathToUri(found->second), 0, 0, 0};
+            return SourceLocation{pathToUri(canonicalTarget), 0, 0, 0};
         }
     }
     return std::nullopt;

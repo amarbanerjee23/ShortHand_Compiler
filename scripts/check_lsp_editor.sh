@@ -176,4 +176,64 @@ if {
   exit 1
 fi
 
+# Imported-module navigation must stay confined to regular .short files inside
+# the canonical package root and reject traversal, absolute paths, escaping
+# symlinks, non-regular files, and oversized targets.
+OUTSIDE_DIR="${TMP}/outside_files"
+CONFINED_PKG="${TMP}/confined_pkg"
+mkdir -p "${OUTSIDE_DIR}" "${CONFINED_PKG}/src"
+printf 'header line 0\nheader line 1\nmodule outside_rel\nmodule outside_abs\nmodule outside_sym\n' >"${OUTSIDE_DIR}/outside.short"
+printf 'header line 0\nheader line 1\nmodule outside_txt\n' >"${OUTSIDE_DIR}/canary_outside.txt"
+printf 'module in_root\n' >"${CONFINED_PKG}/src/in_root.short"
+ln -s "${OUTSIDE_DIR}/outside.short" "${CONFINED_PKG}/src/escape.short"
+mkfifo "${CONFINED_PKG}/src/fifo.short"
+truncate -s 1048577 "${CONFINED_PKG}/src/oversized.short"
+cat >"${CONFINED_PKG}/shorthand.package" <<EOF
+format shorthand.package.v1
+package confined
+module in_root src/in_root.short
+module outside_rel ../outside_files/outside.short
+module outside_txt ../outside_files/canary_outside.txt
+module outside_abs ${OUTSIDE_DIR}/outside.short
+module outside_sym src/escape.short
+module special_fifo src/fifo.short
+module oversized_mod src/oversized.short
+EOF
+cat >"${CONFINED_PKG}/src/main.short" <<'EOF'
+import in_root;
+import outside_rel;
+import outside_txt;
+import outside_abs;
+import outside_sym;
+import special_fifo;
+import oversized_mod;
+EOF
+CONFINED_URI="file://${CONFINED_PKG}/src/main.short"
+CONFINED_JSON="$(jq -Rs . <"${CONFINED_PKG}/src/main.short")"
+{
+  send_message '{"jsonrpc":"2.0","id":49,"method":"initialize","params":{}}'
+  send_message "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\",\"languageId\":\"shorthand\",\"version\":1,\"text\":${CONFINED_JSON}}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":50,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":0,\"character\":10}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":51,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":1,\"character\":10}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":52,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":2,\"character\":10}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":53,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":3,\"character\":10}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":54,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":4,\"character\":10}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":55,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":5,\"character\":10}}}"
+  send_message "{\"jsonrpc\":\"2.0\",\"id\":56,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"${CONFINED_URI}\"},\"position\":{\"line\":6,\"character\":10}}}"
+  send_message '{"jsonrpc":"2.0","id":57,"method":"shutdown","params":null}'
+  send_message '{"jsonrpc":"2.0","method":"exit","params":null}'
+} | run_session confinement "${SHORTHAND_BIN}"
+CONFINEMENT="${TMP}/confinement.out"
+grep -Fq 'src/in_root.short' "${CONFINEMENT}"
+grep -Fq '{"id":51,"jsonrpc":"2.0","result":null}' "${CONFINEMENT}"
+grep -Fq '{"id":52,"jsonrpc":"2.0","result":null}' "${CONFINEMENT}"
+grep -Fq '{"id":53,"jsonrpc":"2.0","result":null}' "${CONFINEMENT}"
+grep -Fq '{"id":54,"jsonrpc":"2.0","result":null}' "${CONFINEMENT}"
+grep -Fq '{"id":55,"jsonrpc":"2.0","result":null}' "${CONFINEMENT}"
+grep -Fq '{"id":56,"jsonrpc":"2.0","result":null}' "${CONFINEMENT}"
+if grep -Fq 'outside_files' "${CONFINEMENT}"; then
+  echo "error: LSP definition leaked a path outside the package root" >&2
+  exit 1
+fi
+
 printf 'PASS syntax highlighting LSP protocol compiler-diagnostics navigation cancellation UTF16 bounded-framing gate compiler=%s\n' "${CXX}"
