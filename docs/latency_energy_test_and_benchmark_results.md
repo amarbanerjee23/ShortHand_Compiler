@@ -1,8 +1,29 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Global int interval invalidation on expression calls
+
+PR #166 fixes a semantic divergence in `IR_Generator` (`Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h` and `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp`) where `AST_FUNCTION_CALL_EXPRESSION` did not invalidate global scalar entries in `static_int_intervals`, and where static integer intervals were evaluated before child expression side effects in assignments, array/tensor lookups, and `for` loops. Native and `lli` builds now trap with `diag::RuntimeArrayBounds` (`SHD7002`) in parity with `Interpreter::visit(AST_ARRAY_VARIABLE)` when a function call mutates a global index out of bounds.
+
+Local scalar intervals and non-call loop bounds-check elimination paths remain unchanged. This correctness fix adds no new physical latency, energy, or power measurements (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`) and changes no performance or production claim.
+
+The following local checks passed, including 98 comprehensive differential parity tests (with 6 new `[SHD7002]` runtime-error fixtures covering array read/write, tensor access, assignment RHS call, index expression call, and `for` loop `from` call), the functions/control/error semantics suite, and the committed PR benchmark report tests:
+
+```bash
+cmake -S . -B build -G Ninja
+cmake --build build --target short_hand shorthand_runtime
+bash tests/language_comprehensive/run_comprehensive_suite.sh
+CXX=g++ bash scripts/check_functions_control_error_semantics.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
