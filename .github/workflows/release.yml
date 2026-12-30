@@ -24,6 +24,7 @@ jobs:
 
   policy:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.policy.outputs.version }}
       version_no_v: ${{ steps.policy.outputs.version_no_v }}
@@ -81,6 +82,7 @@ jobs:
   candidate:
     needs: [policy, cpu-packages]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3
@@ -99,6 +101,7 @@ jobs:
     needs: [policy, candidate]
     if: ${{ needs.policy.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
@@ -117,6 +120,7 @@ jobs:
     needs: [policy, candidate, release-policy-preflight, latency-energy-evidence]
     if: ${{ needs.policy.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     environment: production-release
     permissions:
       contents: write
