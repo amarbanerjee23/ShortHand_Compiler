@@ -10,6 +10,7 @@
 
 #include <sstream>
 #include <fstream>
+#include <sys/stat.h>
 #include <utility>
 
 namespace shorthand::ai {
@@ -26,16 +27,51 @@ bool sameModel(const ModelSpec &a,const ModelSpec &b) {
            a.allow_fallback==b.allow_fallback && a.quality_metric==b.quality_metric &&
            a.quality_op==b.quality_op && a.quality_threshold==b.quality_threshold;
 }
+constexpr std::uint64_t kMaxCacheableModelBytes=16ULL*1024ULL*1024ULL;
+
+bool statCacheableModel(const ModelSpec &model,PreparedInferenceCache::FileFingerprint &out) {
+    out={};
+    if (model.format!=ModelFormat::Onnx || model.precision!="float32" || model.path.empty()) return false;
+#ifdef _WIN32
+    struct _stat64 st{};
+    if (::_stat64(model.path.c_str(),&st)!=0 || (st.st_mode & _S_IFREG)==0) return false;
+    if (st.st_size<=0 || static_cast<std::uint64_t>(st.st_size)>kMaxCacheableModelBytes) return false;
+    out.dev=static_cast<std::uint64_t>(st.st_dev);
+    out.ino=static_cast<std::uint64_t>(st.st_ino);
+    out.size=static_cast<std::uint64_t>(st.st_size);
+    out.mtime_ns=static_cast<std::int64_t>(st.st_mtime)*1000000000LL;
+    out.ctime_ns=static_cast<std::int64_t>(st.st_ctime)*1000000000LL;
+#else
+    struct stat st{};
+    if (::stat(model.path.c_str(),&st)!=0 || !S_ISREG(st.st_mode)) return false;
+    if (st.st_size<=0 || static_cast<std::uint64_t>(st.st_size)>kMaxCacheableModelBytes) return false;
+    out.dev=static_cast<std::uint64_t>(st.st_dev);
+    out.ino=static_cast<std::uint64_t>(st.st_ino);
+    out.size=static_cast<std::uint64_t>(st.st_size);
+#if defined(__APPLE__)
+    out.mtime_ns=static_cast<std::int64_t>(st.st_mtimespec.tv_sec)*1000000000LL+
+                 static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+    out.ctime_ns=static_cast<std::int64_t>(st.st_ctimespec.tv_sec)*1000000000LL+
+                 static_cast<std::int64_t>(st.st_ctimespec.tv_nsec);
+#else
+    out.mtime_ns=static_cast<std::int64_t>(st.st_mtim.tv_sec)*1000000000LL+
+                 static_cast<std::int64_t>(st.st_mtim.tv_nsec);
+    out.ctime_ns=static_cast<std::int64_t>(st.st_ctim.tv_sec)*1000000000LL+
+                 static_cast<std::int64_t>(st.st_ctim.tv_nsec);
+#endif
+#endif
+    out.valid=true;
+    return true;
+}
+
 bool readCacheableSnapshot(const ModelSpec &model,std::vector<unsigned char> &bytes) {
     if (model.format!=ModelFormat::Onnx || model.precision!="float32") return false;
     std::ifstream file(model.path,std::ios::binary|std::ios::ate);
     if (!file) return false;
     const auto size=file.tellg();
-    if (size<=0 || size>16*1024*1024) return false;
+    if (size<=0 || static_cast<std::uint64_t>(size)>kMaxCacheableModelBytes) return false;
     const auto count=static_cast<std::size_t>(size);
-    // Avoid geometric growth past the 16 MiB retention limit on file churn.
-    if (bytes.capacity()<count) std::vector<unsigned char>(count).swap(bytes);
-    else bytes.resize(count);
+    bytes.resize(count);
     file.seekg(0);
     file.read(reinterpret_cast<char *>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
     return bool(file) && file.peek()==std::char_traits<char>::eof();
@@ -216,20 +252,22 @@ InferenceResult AIRuntime::inferImpl(const ModelSpec &model,const TensorBuffer &
         if (backend) {
             if (cache && route.backend==BackendKind::OnnxRuntimeCPU) {
                 SHORTHAND_PHASE_NEXT(snapshot);
-                if (readCacheableSnapshot(routed_model,cache->candidate_snapshot_)) {
+                PreparedInferenceCache::FileFingerprint fingerprint;
+                if (statCacheableModel(routed_model,fingerprint)) {
                     const bool hit=cache->session_ && sameModel(cache->model_,routed_model) &&
-                                   cache->snapshot_==cache->candidate_snapshot_;
+                                   cache->fingerprint_==fingerprint;
                     if (!hit) {
-                        SHORTHAND_PHASE_SCOPE(session_prepare);
-                        InferenceConfiguration configuration;
-                        configuration.model_bytes.swap(cache->candidate_snapshot_);
                         cache->clear();
-                        std::string error;
-                        cache->session_=backend->prepare(routed_model,configuration,error);
-                        if (cache->session_) {
-                            cache->model_=routed_model;
-                            cache->snapshot_=std::move(configuration.model_bytes);
-                            ++cache->preparations_;
+                        InferenceConfiguration configuration;
+                        if (readCacheableSnapshot(routed_model,configuration.model_bytes)) {
+                            SHORTHAND_PHASE_SCOPE(session_prepare);
+                            std::string error;
+                            cache->session_=backend->prepare(routed_model,configuration,error);
+                            if (cache->session_) {
+                                cache->model_=routed_model;
+                                cache->fingerprint_=fingerprint;
+                                ++cache->preparations_;
+                            }
                         }
                     }
                     if (cache->session_) {
