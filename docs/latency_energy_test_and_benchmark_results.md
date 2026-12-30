@@ -1,8 +1,26 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### SVG ARIA semantics and collapsible benchmark data tables
+
+This PR updates `scripts/generate_sota_comparison_graphs.py`, the 12 generated SVG benchmark figures in `docs/benchmark_results/figures/` and `experiments/energy/results/2026-11-09-antigravity-run/figures/`, and the Markdown figure embeds in `README.md`, `experiments/energy/README.md`, and `experiments/energy/results/2026-11-09-antigravity-run/RESULTS.md` to satisfy WCAG 2.2 SC 1.1.1 (Non-text Content, Level A) with `role="img"`, `aria-labelledby="fig-title fig-desc"`, `<title id="fig-title">`, data-driven `<desc id="fig-desc">`, concise `alt` attributes, and collapsed `<details>` data tables derived verbatim from the retained JSON artifacts.
+
+This documentation and optional benchmark-reporting script change adds no new latency, energy, or power measurements and changes no compiler, runtime, or performance claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline checks passed, verifying all 12 generated SVG files (`0` errors) and the committed PR benchmark report contract:
+
+```bash
+python3 scripts/generate_sota_comparison_graphs.py --check-a11y
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
