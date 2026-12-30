@@ -12,8 +12,57 @@
 namespace shorthand::ai {
 #if SHORTHAND_HAS_ONNXRUNTIME
 namespace {
+GraphOptimizationLevel toOrtGraphOptimizationLevel(GraphOptimizationPolicy policy) {
+    switch (policy) {
+        case GraphOptimizationPolicy::Basic:
+            return GraphOptimizationLevel::ORT_ENABLE_BASIC;
+        case GraphOptimizationPolicy::Extended:
+            return GraphOptimizationLevel::ORT_ENABLE_EXTENDED;
+        case GraphOptimizationPolicy::All:
+            return GraphOptimizationLevel::ORT_ENABLE_ALL;
+    }
+    throw std::runtime_error("invalid_graph_optimization_level");
+}
+
+bool validTelemetryMode(TelemetryMode mode) noexcept {
+    return mode == TelemetryMode::Disabled ||
+           mode == TelemetryMode::Sampled ||
+           mode == TelemetryMode::Full;
+}
+
 class OnnxPreparedSession final : public PreparedInference {
 public:
+    class OnnxBinding final : public PreparedInferenceBinding {
+    public:
+        explicit OnnxBinding(const OnnxPreparedSession *owner) noexcept : owner_(owner) {}
+        void reset() noexcept override {
+            input_tensor_ = Ort::Value{nullptr};
+            output_tensor_ = Ort::Value{nullptr};
+            input_ptr_ = nullptr;
+            input_count_ = 0;
+            input_bound_ = false;
+            output_ptr_ = nullptr;
+            output_count_ = 0;
+            output_bound_ = false;
+            output_descriptor_validated_ = false;
+        }
+        std::uint64_t bindCount() const noexcept override { return bind_count_; }
+        const void *ownerTag() const noexcept override { return static_cast<const void *>(owner_); }
+    private:
+        friend class OnnxPreparedSession;
+        const OnnxPreparedSession *owner_ = nullptr;
+        const float *input_ptr_ = nullptr;
+        std::size_t input_count_ = 0;
+        Ort::Value input_tensor_{nullptr};
+        bool input_bound_ = false;
+        float *output_ptr_ = nullptr;
+        std::size_t output_count_ = 0;
+        Ort::Value output_tensor_{nullptr};
+        bool output_bound_ = false;
+        bool output_descriptor_validated_ = false;
+        std::uint64_t bind_count_ = 0;
+    };
+
     OnnxPreparedSession(const ModelSpec &m,const InferenceConfiguration &c)
         : env_(ortEnv()),
           maximum_(c.maximum_tensor_elements),
@@ -21,9 +70,11 @@ public:
         if (m.format!=ModelFormat::Onnx || m.precision!="float32") throw std::runtime_error("prepared_execution_requires_onnx_float32");
         if (!c.threads || c.threads>std::max(1U,std::thread::hardware_concurrency()) || c.threads>256 ||
             !maximum_ || maximum_>16U*1024U*1024U) throw std::runtime_error("invalid_prepared_configuration");
+        if (!validTelemetryMode(c.telemetry_mode)) throw std::runtime_error("invalid_telemetry_mode");
+        const auto opt_level = toOrtGraphOptimizationLevel(c.graph_optimization);
         if (m.path.empty()) throw std::runtime_error("missing_model_path");
         Ort::SessionOptions o; o.SetIntraOpNumThreads(static_cast<int>(c.threads)); o.SetInterOpNumThreads(1);
-        o.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL); o.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_BASIC);
+        o.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL); o.SetGraphOptimizationLevel(opt_level);
         o.AddConfigEntry("session.intra_op.allow_spinning","0"); o.AddConfigEntry("session.inter_op.allow_spinning","0");
         if (c.model_bytes.empty()) {
             const auto path = std::filesystem::u8path(m.path);
@@ -34,6 +85,9 @@ public:
         in_name_=firstInputName(*session_,allocator); out_name_=firstOutputName(*session_,allocator);
         auto it=session_->GetInputTypeInfo(0), ot=session_->GetOutputTypeInfo(0);
         in_=spec(it.GetTensorTypeAndShapeInfo(),in_name_,m.input); out_=spec(ot.GetTensorTypeAndShapeInfo(),out_name_,m.output);
+    }
+    std::unique_ptr<PreparedInferenceBinding> createBinding() override {
+        return std::make_unique<OnnxBinding>(this);
     }
     TensorSpec inputSpec() const override { return in_; }
     TensorSpec outputSpec() const override { return out_; }
@@ -53,6 +107,12 @@ public:
         profile={};
         return runIntoImpl<true,false>(input,output,output_elements,&profile);
     }
+    CompactExecutionStatus runBound(const TensorBuffer &input,float *output,std::size_t output_elements,
+                                    PreparedInferenceBinding *binding,
+                                    std::string *error_detail=nullptr,
+                                    SampledTelemetry *telemetry=nullptr) override {
+        return runBoundImpl<false,false>(input,output,output_elements,binding,nullptr,error_detail,telemetry);
+    }
     InferenceResult runApplicationValidated(const TensorBuffer &input,const ApplicationValidatedInput &) override {
         return runImpl<false,true>(input,nullptr);
     }
@@ -71,7 +131,164 @@ public:
         profile={};
         return runIntoImpl<true,true>(input,output,output_elements,&profile);
     }
+    CompactExecutionStatus runApplicationValidatedBound(const TensorBuffer &input,const ApplicationValidatedInput &,
+                                                        float *output,std::size_t output_elements,
+                                                        PreparedInferenceBinding *binding,
+                                                        std::string *error_detail=nullptr,
+                                                        SampledTelemetry *telemetry=nullptr) override {
+        return runBoundImpl<false,true>(input,output,output_elements,binding,nullptr,error_detail,telemetry);
+    }
+    CompactExecutionStatus runApplicationValidatedBoundProfiled(const TensorBuffer &input,const ApplicationValidatedInput &,
+                                                                float *output,std::size_t output_elements,
+                                                                PreparedInferenceBinding *binding,
+                                                                PreparedInferenceProfile &profile,
+                                                                std::string *error_detail=nullptr,
+                                                                SampledTelemetry *telemetry=nullptr) override {
+        profile={};
+        return runBoundImpl<true,true>(input,output,output_elements,binding,&profile,error_detail,telemetry);
+    }
 private:
+    void validateOutputTensor(const Ort::Value &output_tensor) const {
+        if (!output_tensor.IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
+        auto info=output_tensor.GetTensorTypeAndShapeInfo();
+        if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+            !matchesOutputShape(info) || info.GetElementCount()!=out_.element_count)
+            throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+    }
+
+    template<bool Profiled,bool ApplicationValidated>
+    CompactExecutionStatus runBoundImpl(const TensorBuffer &input,float *output,std::size_t output_elements,
+                                        PreparedInferenceBinding *binding,
+                                        PreparedInferenceProfile *profile,
+                                        std::string *error_detail,
+                                        SampledTelemetry *telemetry) {
+        using Clock=std::chrono::steady_clock;
+        Clock::time_point begin{},validation{},tensor_setup{},invoke{},copy{},telemetry_tp{};
+        const bool sample_latency = !Profiled && telemetry != nullptr && telemetry->shouldTimeNext();
+        if constexpr (Profiled) begin=Clock::now();
+        else if (sample_latency) begin=Clock::now();
+
+        CompactExecutionStatus status;
+        status.backend=BackendKind::OnnxRuntimeCPU;
+        status.status=InferenceStatus::RuntimeError;
+        status.reason_code="runtime_error";
+        const float *input_ptr=input.f32Data();
+        const std::size_t input_count=input.f32Size();
+        status.input_elements=input_count;
+        if (error_detail) error_detail->clear();
+
+        OnnxBinding *onnx_binding =
+            (binding && binding->ownerTag() == static_cast<const void *>(this))
+                ? static_cast<OnnxBinding *>(binding)
+                : nullptr;
+
+        try {
+            if constexpr (Profiled) validation=Clock::now();
+            if (!output || output_elements!=out_.element_count)
+                throw std::runtime_error("invalid_preallocated_output");
+            if (input_ptr==nullptr || input.spec.element_type!=ElementType::Float32 ||
+                input.spec.shape!=in_.shape || input_count!=in_.element_count)
+                throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+            if constexpr (!ApplicationValidated)
+                for (std::size_t i=0;i<input_count;++i)
+                    if (!std::isfinite(input_ptr[i])) throw std::runtime_error("nonfinite_prepared_input");
+
+            if constexpr (Profiled) tensor_setup=Clock::now();
+            const char *inputs[]={in_name_.c_str()}, *outputs[]={out_name_.c_str()};
+            if (onnx_binding) {
+                if (!onnx_binding->input_bound_ || onnx_binding->input_ptr_!=input_ptr ||
+                    onnx_binding->input_count_!=input_count) {
+                    onnx_binding->input_tensor_=Ort::Value::CreateTensor<float>(
+                        memory_,const_cast<float *>(input_ptr),input_count,
+                        in_.shape.data(),in_.shape.size());
+                    onnx_binding->input_ptr_=input_ptr;
+                    onnx_binding->input_count_=input_count;
+                    onnx_binding->input_bound_=true;
+                    ++onnx_binding->bind_count_;
+                }
+                if (!onnx_binding->output_bound_ || onnx_binding->output_ptr_!=output ||
+                    onnx_binding->output_count_!=output_elements || !onnx_binding->output_descriptor_validated_) {
+                    auto candidate=Ort::Value::CreateTensor<float>(
+                        memory_,output,output_elements,out_.shape.data(),out_.shape.size());
+                    validateOutputTensor(candidate);
+                    onnx_binding->output_tensor_=std::move(candidate);
+                    onnx_binding->output_ptr_=output;
+                    onnx_binding->output_count_=output_elements;
+                    onnx_binding->output_bound_=true;
+                    onnx_binding->output_descriptor_validated_=true;
+                    ++onnx_binding->bind_count_;
+                }
+                if constexpr (Profiled) invoke=Clock::now();
+                {
+                    SHORTHAND_PHASE_SCOPE(ort_run);
+                    session_->Run(Ort::RunOptions{nullptr},inputs,&onnx_binding->input_tensor_,1,
+                                  outputs,&onnx_binding->output_tensor_,1);
+                }
+                if constexpr (Profiled) copy=Clock::now();
+                // Output descriptor was validated at bind time on this fixed-shape pre-bound tensor.
+            } else {
+                auto input_tensor=Ort::Value::CreateTensor<float>(
+                    memory_,const_cast<float *>(input_ptr),input_count,
+                    in_.shape.data(),in_.shape.size());
+                auto output_tensor=Ort::Value::CreateTensor<float>(
+                    memory_,output,output_elements,out_.shape.data(),out_.shape.size());
+                if constexpr (Profiled) invoke=Clock::now();
+                {
+                    SHORTHAND_PHASE_SCOPE(ort_run);
+                    session_->Run(Ort::RunOptions{nullptr},inputs,&input_tensor,1,outputs,&output_tensor,1);
+                }
+                if constexpr (Profiled) copy=Clock::now();
+                validateOutputTensor(output_tensor);
+            }
+
+            status.status=InferenceStatus::Success;
+            status.reason_code="executed";
+            status.output_elements=output_elements;
+
+            if constexpr (Profiled) {
+                telemetry_tp=Clock::now();
+                const auto end=Clock::now();
+                auto ns=[](Clock::time_point a,Clock::time_point b) {
+                    return static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(b-a).count());
+                };
+                profile->setup_ns=ns(begin,validation);
+                profile->input_validation_ns=ns(validation,tensor_setup);
+                profile->tensor_setup_ns=ns(tensor_setup,invoke);
+                profile->session_run_ns=ns(invoke,copy);
+                profile->output_copy_ns=ns(copy,telemetry_tp);
+                profile->telemetry_ns=ns(telemetry_tp,end);
+                profile->total_ns=ns(begin,end);
+                profile->success=true;
+                status.latency_ns=static_cast<long long>(profile->total_ns);
+                status.latency_sampled=true;
+                if (telemetry) telemetry->record(true,input_count,output_elements,status.latency_ns,true);
+            } else if (telemetry) {
+                if (sample_latency) {
+                    const auto end=Clock::now();
+                    status.latency_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin).count();
+                    status.latency_sampled=true;
+                }
+                telemetry->record(true,input_count,output_elements,status.latency_ns,sample_latency);
+            }
+        } catch (const std::exception &e) {
+            if (onnx_binding) onnx_binding->reset();
+            status.status=InferenceStatus::RuntimeError;
+            status.reason_code="runtime_error";
+            status.output_elements=0;
+            if (error_detail) *error_detail=e.what();
+            if (telemetry) {
+                if (sample_latency) {
+                    const auto end=Clock::now();
+                    status.latency_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin).count();
+                    status.latency_sampled=true;
+                }
+                telemetry->record(false,input_count,0,status.latency_ns,sample_latency);
+            }
+        }
+        return status;
+    }
+
     template<bool Profiled,bool ApplicationValidated>
     InferenceResult runIntoImpl(const TensorBuffer &input,float *output,std::size_t output_elements,
                                 PreparedInferenceProfile *profile) {

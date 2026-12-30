@@ -94,6 +94,27 @@ TelemetryRecord TelemetryTimer::finish(std::string status, std::string reason, s
     return record;
 }
 
+TelemetryRecord toTelemetryRecord(const SampledTelemetry &sampled,
+                                  const CompactExecutionStatus &status,
+                                  const std::string &backend,
+                                  const std::string &model,
+                                  const std::string &error_detail) {
+    TelemetryRecord record;
+    record.component = "shorthand.ai_runtime";
+    record.backend = backend;
+    record.model = model;
+    record.status = inferenceStatusToString(status.status);
+    record.reason = !error_detail.empty()
+        ? error_detail
+        : (status.reason_code ? std::string(status.reason_code) : std::string());
+    record.latency_ns = status.latency_sampled ? status.latency_ns : sampled.last_latency_ns;
+    record.input_elements = status.input_elements;
+    record.output_elements = status.output_elements;
+    record.measured_energy_kwh = 0.0;
+    record.measured_energy_available = false;
+    return record;
+}
+
 std::string telemetryToJson(const TelemetryRecord &record) {
     std::string out;
     // Typical prepared-inference telemetry is ~250 bytes. Reserving once avoids
