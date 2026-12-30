@@ -61,6 +61,7 @@ struct InferenceResult {
     std::string provider_name = "none";
     std::string reason = "backend_not_available";
     std::vector<float> output_f32;
+    std::vector<int64_t> output_shape;
     std::string evidence_json_fragment;
     std::string telemetry_json_fragment;
     std::string hardware_inventory_json = "{}";

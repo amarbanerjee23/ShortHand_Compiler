@@ -186,6 +186,10 @@ SemanticIRBuilder::Stmt SemanticIRBuilder::statement(AST_STATEMENT_RULE *node) {
         result_.tensors.back().values=d.values;
     } else if (auto *n=dynamic_cast<AST_INFER_STATEMENT *>(node)) {
         s.kind=Stmt::Kind::Infer; s.declaration=result_.inferences.size(); result_.inferences.emplace_back(n->model_name,n->input_name,n->output_name,s.source_range);
+    } else if (auto *n=dynamic_cast<AST_LOAD_TENSOR_STATEMENT *>(node)) {
+        s.kind=Stmt::Kind::LoadTensor; s.name=n->tensor_name;
+        s.expressions.push_back(expression(n->path_expr));
+        if(n->format_expr) s.expressions.push_back(expression(n->format_expr));
     } else if (auto *n=dynamic_cast<AST_GREENAI_CONTRACT *>(node)) {
         s.kind=Stmt::Kind::Contract; s.declaration=result_.contracts.size(); const auto &d=n->data;
         sir::GreenAIContractOp op(d.name,s.source_range); op.functional_unit=unquote(d.functional_unit); op.success_criteria=unquote(d.success_criteria);

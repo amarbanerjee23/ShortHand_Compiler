@@ -213,7 +213,7 @@ struct Expression {
 struct Statement {
     enum class Kind { Block, Declare, Assign, Expression, If, While, For,
         Break, Continue, Return, Goto, Label, Read, Print, Model, Tensor,
-        Infer, Contract, Measurement, LegacyInfer, GreenReport, Evidence, Update };
+        Infer, LoadTensor, Contract, Measurement, LegacyInfer, GreenReport, Evidence, Update };
     Kind kind = Kind::Block;
     std::string name;
     std::vector<std::string> strings;

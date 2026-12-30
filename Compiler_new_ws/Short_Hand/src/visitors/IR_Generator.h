@@ -82,6 +82,10 @@ private:
     std::set<const AST_ARRAY_VARIABLE *> loop_versioned_safe_arrays;
     std::map<std::string, std::vector<double>> immutable_float_arrays;
     std::set<std::string> library_poisoned_arrays;
+    std::map<std::string, std::int64_t> tensor_element_counts;
+    std::set<std::string> heap_tensors;
+
+    llvm::Value *emitTensorDataPointer(const std::string &name);
 
     void emitRuntimeFailureIf(llvm::Value *condition,
                               const std::string &code,
@@ -231,6 +235,7 @@ public:
     int visit(AST_GREENAI_MEASUREMENT *);
     int visit(AST_C3ECO_DECLARATION *);
     int visit(AST_INFER_STATEMENT *);
+    int visit(AST_LOAD_TENSOR_STATEMENT *);
     int visit(AST_CONTINUE *);
     int visit(AST_RETURN_STATEMENT *);
 

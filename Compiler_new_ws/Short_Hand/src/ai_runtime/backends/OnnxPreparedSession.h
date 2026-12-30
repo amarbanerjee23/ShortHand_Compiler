@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -299,34 +300,48 @@ private:
         r.selected_device_class="cpu"; r.selected_device_id="cpu:0"; TelemetryTimer timer("onnxruntime_cpu","prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
-            if (!output || output_elements!=out_.element_count)
+            if (!output || !output_elements || (!out_.dynamic && output_elements!=out_.element_count))
                 throw std::runtime_error("invalid_preallocated_output");
-            if (input.f32Data()==nullptr || input.spec.element_type!=ElementType::Float32 || input.spec.shape!=in_.shape ||
-                input.f32Size()!=in_.element_count)
-                throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+            validateRuntimeInput(input);
             if constexpr (!ApplicationValidated)
                 for (std::size_t i=0;i<input.f32Size();++i) if (!std::isfinite(input.f32Data()[i])) throw std::runtime_error("nonfinite_prepared_input");
             if constexpr (Profiled) tensor_setup=Clock::now();
             auto input_tensor=Ort::Value::CreateTensor<float>(
                 memory_,const_cast<float *>(input.f32Data()),input.f32Size(),
-                in_.shape.data(),in_.shape.size());
-            auto output_tensor=Ort::Value::CreateTensor<float>(
-                memory_,output,output_elements,out_.shape.data(),out_.shape.size());
+                input.spec.shape.data(),input.spec.shape.size());
             const char *inputs[]={in_name_.c_str()}, *outputs[]={out_name_.c_str()};
-            if constexpr (Profiled) invoke=Clock::now();
-            {
-                SHORTHAND_PHASE_SCOPE(ort_run);
-                session_->Run(Ort::RunOptions{nullptr},inputs,&input_tensor,1,outputs,&output_tensor,1);
+            std::vector<int64_t> actual_shape;
+            std::size_t actual_count=0;
+            if (!out_.dynamic) {
+                auto output_tensor=Ort::Value::CreateTensor<float>(
+                    memory_,output,output_elements,out_.shape.data(),out_.shape.size());
+                if constexpr (Profiled) invoke=Clock::now();
+                {
+                    SHORTHAND_PHASE_SCOPE(ort_run);
+                    session_->Run(Ort::RunOptions{nullptr},inputs,&input_tensor,1,outputs,&output_tensor,1);
+                }
+                if constexpr (Profiled) copy=Clock::now();
+                if (!output_tensor.IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
+                auto info=output_tensor.GetTensorTypeAndShapeInfo();
+                validateRuntimeOutput(info,actual_shape,actual_count);
+            } else {
+                if constexpr (Profiled) invoke=Clock::now();
+                std::vector<Ort::Value> values=[&]() -> std::vector<Ort::Value> {
+                    SHORTHAND_PHASE_SCOPE(ort_run);
+                    return session_->Run(Ort::RunOptions{nullptr},inputs,&input_tensor,1,outputs,1);
+                }();
+                if constexpr (Profiled) copy=Clock::now();
+                if (values.size()!=1 || !values.front().IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
+                auto info=values.front().GetTensorTypeAndShapeInfo();
+                validateRuntimeOutput(info,actual_shape,actual_count);
+                if (actual_count>output_elements) throw std::runtime_error("invalid_preallocated_output");
+                const auto *data=values.front().GetTensorData<float>();
+                std::memcpy(output,data,actual_count*sizeof(float));
             }
-            if constexpr (Profiled) copy=Clock::now();
-            if (!output_tensor.IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
-            auto info=output_tensor.GetTensorTypeAndShapeInfo();
-            if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-                !matchesOutputShape(info) || info.GetElementCount()!=out_.element_count)
-                throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
-            r.status=InferenceStatus::Success; r.reason="executed"; r.output_elements=output_elements;
+            r.status=InferenceStatus::Success; r.reason="executed";
+            r.output_elements=actual_count; r.output_shape=std::move(actual_shape);
             if constexpr (Profiled) telemetry=Clock::now();
-            const auto record=timer.finish("success",r.reason,input.f32Size(),output_elements);
+            const auto record=timer.finish("success",r.reason,input.f32Size(),actual_count);
             if constexpr (ApplicationValidated) attachTelemetryScalars(r,record);
             else attachTelemetry(r,record);
             if constexpr (Profiled) {
@@ -347,7 +362,7 @@ private:
                 profile->success=true;
             }
         } catch (const std::exception &e) {
-            r.status=InferenceStatus::RuntimeError; r.reason=e.what(); r.output_f32.clear();
+            r.status=InferenceStatus::RuntimeError; r.reason=e.what(); r.output_f32.clear(); r.output_shape.clear();
             const auto record=timer.finish("runtime_error",r.reason,input.f32Size(),0);
             if constexpr (ApplicationValidated) attachTelemetryScalars(r,record);
             else attachTelemetry(r,record);
@@ -364,12 +379,11 @@ private:
         r.selected_device_class="cpu"; r.selected_device_id="cpu:0"; TelemetryTimer timer("onnxruntime_cpu","prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
-            if (input.f32Data()==nullptr || input.spec.element_type!=ElementType::Float32 || input.spec.shape!=in_.shape || input.f32Size()!=in_.element_count)
-                throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+            validateRuntimeInput(input);
             if constexpr (!ApplicationValidated)
                 for (std::size_t i=0;i<input.f32Size();++i) if (!std::isfinite(input.f32Data()[i])) throw std::runtime_error("nonfinite_prepared_input");
             if constexpr (Profiled) tensor_setup=Clock::now();
-            auto tensor=Ort::Value::CreateTensor<float>(memory_,const_cast<float *>(input.f32Data()),input.f32Size(),in_.shape.data(),in_.shape.size());
+            auto tensor=Ort::Value::CreateTensor<float>(memory_,const_cast<float *>(input.f32Data()),input.f32Size(),input.spec.shape.data(),input.spec.shape.size());
             const char *inputs[]={in_name_.c_str()}, *outputs[]={out_name_.c_str()};
             if constexpr (Profiled) invoke=Clock::now();
             std::vector<Ort::Value> values=[&]() -> std::vector<Ort::Value> {
@@ -379,9 +393,11 @@ private:
             if constexpr (Profiled) copy=Clock::now();
             if (values.size()!=1 || !values.front().IsTensor()) throw std::runtime_error("prepared_output_not_tensor");
             auto info=values.front().GetTensorTypeAndShapeInfo();
-            if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || !matchesOutputShape(info) || info.GetElementCount()!=out_.element_count)
-                throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
-            const auto *data=values.front().GetTensorData<float>(); r.output_f32.assign(data,data+out_.element_count);
+            std::vector<int64_t> actual_shape;
+            std::size_t actual_count=0;
+            validateRuntimeOutput(info,actual_shape,actual_count);
+            const auto *data=values.front().GetTensorData<float>(); r.output_f32.assign(data,data+actual_count);
+            r.output_elements=actual_count; r.output_shape=std::move(actual_shape);
             r.status=InferenceStatus::Success; r.reason="executed";
             if constexpr (Profiled) telemetry=Clock::now();
             const auto record=timer.finish("success",r.reason,input.f32Size(),r.output_f32.size());
@@ -402,7 +418,7 @@ private:
                 profile->success=true;
             }
         } catch (const std::exception &e) {
-            r.status=InferenceStatus::RuntimeError; r.reason=e.what(); r.output_f32.clear();
+            r.status=InferenceStatus::RuntimeError; r.reason=e.what(); r.output_f32.clear(); r.output_shape.clear();
             const auto record=timer.finish("runtime_error",r.reason,input.f32Size(),0);
             if constexpr (ApplicationValidated) attachTelemetryScalars(r,record);
             else attachTelemetry(r,record);
@@ -410,6 +426,52 @@ private:
         return r;
     }
 private:
+    void validateRuntimeInput(const TensorBuffer &input) const {
+        if (input.f32Data()==nullptr || input.spec.element_type!=ElementType::Float32 ||
+            input.spec.shape.size()!=in_.shape.size())
+            throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+        std::size_t count=1;
+        for (std::size_t i=0;i<in_.shape.size();++i) {
+            const int64_t dim=input.spec.shape[i];
+            if (dim<=0 || (in_.shape[i]>0 && dim!=in_.shape[i]))
+                throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+            if (static_cast<std::uint64_t>(dim)>maximum_/count)
+                throw std::runtime_error("prepared_tensor_size_limit");
+            count*=static_cast<std::size_t>(dim);
+        }
+        if (input.f32Size()!=count)
+            throw std::runtime_error("prepared_input_shape_or_dtype_mismatch");
+    }
+
+    void validateRuntimeOutput(const Ort::TensorTypeAndShapeInfo &info,
+                               std::vector<int64_t> &actual_shape,
+                               std::size_t &actual_count) const {
+        if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+            throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+        if (!out_.dynamic) {
+            if (!matchesOutputShape(info) || info.GetElementCount()!=out_.element_count)
+                throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+            actual_shape=out_.shape;
+            actual_count=out_.element_count;
+            return;
+        }
+        actual_shape=info.GetShape();
+        if (actual_shape.size()!=out_.shape.size())
+            throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+        std::size_t count=1;
+        for (std::size_t i=0;i<out_.shape.size();++i) {
+            const int64_t dim=actual_shape[i];
+            if (dim<=0 || (out_.shape[i]>0 && dim!=out_.shape[i]))
+                throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+            if (static_cast<std::uint64_t>(dim)>maximum_/count)
+                throw std::runtime_error("prepared_tensor_size_limit");
+            count*=static_cast<std::size_t>(dim);
+        }
+        if (info.GetElementCount()!=count)
+            throw std::runtime_error("prepared_output_shape_or_dtype_mismatch");
+        actual_count=count;
+    }
+
     // Avoid a temporary vector for each inference on common tensor ranks.
     // Storage is local to the call, including for concurrent session users.
     bool matchesOutputShape(const Ort::TensorTypeAndShapeInfo &info) const {
@@ -427,14 +489,20 @@ private:
         if (s.shape.empty() || (!declared.shape.empty() && declared.shape.size()!=s.shape.size())) throw std::runtime_error("declared_model_rank_mismatch");
         for (std::size_t i=0;i<s.shape.size();++i) {
             if (s.shape[i]<=0) {
-                if (declared.shape.size()!=s.shape.size() || declared.shape[i]<=0) throw std::runtime_error("dynamic_shape_requires_concrete_workload");
-                s.shape[i]=declared.shape[i];
+                if (!declared.shape.empty() && declared.shape[i]>0) {
+                    s.shape[i]=declared.shape[i];
+                } else {
+                    s.shape[i]=-1;
+                    s.dynamic=true;
+                    continue;
+                }
+            } else if (!declared.shape.empty() && declared.shape[i]>0 && declared.shape[i]!=s.shape[i]) {
+                throw std::runtime_error("declared_model_shape_mismatch");
             }
-            if (!declared.shape.empty() && declared.shape[i]!=s.shape[i]) throw std::runtime_error("declared_model_shape_mismatch");
             if (static_cast<std::uint64_t>(s.shape[i])>maximum_/count) throw std::runtime_error("prepared_tensor_size_limit");
             count*=static_cast<std::size_t>(s.shape[i]);
         }
-        s.element_count=count; return s;
+        s.element_count=s.dynamic?0:count; return s;
     }
     // Declare env_ first so reverse member destruction releases session_ and memory_ before Ort::Env.
     std::shared_ptr<Ort::Env> env_;
