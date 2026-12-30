@@ -20,6 +20,19 @@ require_text() {
 }
 
 workflow_text="$(cat "${WORKFLOW}")"
+top_permissions_block="$(awk '
+  /^permissions:/ { capture=1 }
+  capture && /^[A-Za-z0-9_-]+:/ && !/^permissions:/ { exit }
+  capture { print }
+' "${WORKFLOW}")"
+ubuntu_permissions_block="$(awk '
+  /^  ubuntu:/ { in_ubuntu=1; next }
+  in_ubuntu && /^  [A-Za-z0-9_-]+:/ { exit }
+  in_ubuntu && /^    steps:/ { exit }
+  in_ubuntu && /^    permissions:/ { capture=1 }
+  capture && /^    [A-Za-z0-9_-]+:/ && !/^    permissions:/ { exit }
+  capture { print }
+' "${WORKFLOW}")"
 concurrency_block="$(awk '
   /^concurrency:/ { capture=1 }
   capture && /^jobs:/ { exit }
@@ -29,6 +42,15 @@ publish_block="$(awk '
   /- name: Publish event-specific CI status/ { capture=1 }
   capture { print }
 ' "${WORKFLOW}")"
+
+require_text "${top_permissions_block}" 'contents: read' \
+  "CI workflow top-level permissions must retain contents: read"
+if grep -Eq '^[[:space:]]*statuses:[[:space:]]*write\b' <<<"${top_permissions_block}"; then
+  echo "error: CI workflow top-level permissions must not grant statuses: write; scope it to the ubuntu job" >&2
+  exit 1
+fi
+require_text "${ubuntu_permissions_block}" 'statuses: write' \
+  "ubuntu aggregator job must declare statuses: write to publish commit statuses"
 
 require_text "${concurrency_block}" 'group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}' \
   "CI concurrency must remain isolated by event and ref"

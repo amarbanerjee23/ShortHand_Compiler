@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  statuses: write
 
 # Keep one live CI revision per event/ref. Push and pull_request remain
 # independent evidence lanes, but a newer commit supersedes stale work in the
@@ -30,6 +29,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Test Ubuntu package mirror failover
         run: bash tests/ci/test_install_ci_ubuntu_packages.sh
@@ -240,6 +241,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install matrix build dependencies
         run: |
@@ -278,6 +281,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install Linux arm64 dependencies
         run: |
@@ -333,6 +338,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install macOS build dependencies
         run: |
@@ -403,6 +410,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install Windows UCRT64 compiler dependencies
         run: |
@@ -508,6 +517,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install CTest parity dependencies
         run: |
@@ -529,6 +540,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install reproducibility dependencies
         run: |
@@ -555,6 +568,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install security build dependencies
         run: |
@@ -670,6 +684,8 @@ jobs:
             sanitizers: 'ON'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Install required MLIR 18 toolchain
         run: |
           bash scripts/install_ci_ubuntu_packages.sh build-essential clang-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv flex bison libfl-dev libssl-dev curl binutils
@@ -707,6 +723,8 @@ jobs:
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      statuses: write
 
     steps:
       - name: Verify mandatory CI DAG results
