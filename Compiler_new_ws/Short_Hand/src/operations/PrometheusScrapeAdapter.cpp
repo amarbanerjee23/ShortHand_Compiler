@@ -11,21 +11,29 @@ int main() {
 
 #else
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <iostream>
 #include <limits>
+#include <poll.h>
 #include <sstream>
 #include <string>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr std::size_t kMaxConcurrentConnections = 32;
 
 volatile std::sig_atomic_t stop_requested = 0;
 
@@ -96,7 +104,21 @@ bool parseArguments(int argc, char **argv, Config &config) {
     return true;
 }
 
-bool sendAll(int fd, const std::string &data) {
+bool setNonBlocking(int fd) {
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0) return false;
+    return ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
+int remainingMillis(Clock::time_point deadline, Clock::time_point now) {
+    if (now >= deadline) return 0;
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+    if (remaining.count() <= 0) return 1;
+    const auto max_int = static_cast<long long>(std::numeric_limits<int>::max());
+    return static_cast<int>(std::min<long long>(remaining.count(), max_int));
+}
+
+void sendBestEffort(int fd, const std::string &data) {
     std::size_t offset = 0;
     while (offset < data.size()) {
 #ifdef MSG_NOSIGNAL
@@ -105,10 +127,9 @@ bool sendAll(int fd, const std::string &data) {
         const ssize_t sent = ::send(fd, data.data() + offset, data.size() - offset, 0);
 #endif
         if (sent < 0 && errno == EINTR) continue;
-        if (sent <= 0) return false;
+        if (sent <= 0) break;
         offset += static_cast<std::size_t>(sent);
     }
-    return true;
 }
 
 std::string response(int status, const std::string &reason, const std::string &content_type,
@@ -126,27 +147,81 @@ std::string response(int status, const std::string &reason, const std::string &c
     return out.str();
 }
 
-std::string readRequest(int client, std::size_t limit, bool &too_large) {
+enum class IoStatus { InProgress, Complete, Error };
+
+struct Connection {
+    enum class Phase { Reading, Writing };
+
+    int fd = -1;
+    Phase phase = Phase::Reading;
     std::string request;
+    std::string reply;
+    std::size_t write_offset = 0;
+    Clock::time_point deadline{};
+    bool too_large = false;
+    bool timed_out = false;
+    bool closed = false;
+};
+
+IoStatus readStep(Connection &conn, std::size_t limit) {
     char buffer[2048];
-    too_large = false;
-    while (request.find("\r\n\r\n") == std::string::npos) {
-        const ssize_t count = ::recv(client, buffer, sizeof(buffer), 0);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) break;
-        if (request.size() + static_cast<std::size_t>(count) > limit) {
-            too_large = true;
-            break;
+    while (conn.request.find("\r\n\r\n") == std::string::npos) {
+        const ssize_t count = ::recv(conn.fd, buffer, sizeof(buffer), 0);
+        if (count > 0) {
+            if (conn.request.size() + static_cast<std::size_t>(count) > limit) {
+                conn.too_large = true;
+                return IoStatus::Complete;
+            }
+            conn.request.append(buffer, static_cast<std::size_t>(count));
+            continue;
         }
-        request.append(buffer, static_cast<std::size_t>(count));
+        if (count == 0) {
+            return IoStatus::Complete;
+        }
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return IoStatus::InProgress;
+        return IoStatus::Error;
     }
-    return request;
+    return IoStatus::Complete;
 }
 
-std::string handleRequest(const std::string &request, bool too_large) {
+IoStatus writeStep(Connection &conn) {
+    while (conn.write_offset < conn.reply.size()) {
+        const char *ptr = conn.reply.data() + conn.write_offset;
+        const std::size_t remaining = conn.reply.size() - conn.write_offset;
+#ifdef MSG_NOSIGNAL
+        const ssize_t sent = ::send(conn.fd, ptr, remaining, MSG_NOSIGNAL);
+#else
+        const ssize_t sent = ::send(conn.fd, ptr, remaining, 0);
+#endif
+        if (sent > 0) {
+            conn.write_offset += static_cast<std::size_t>(sent);
+            continue;
+        }
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return IoStatus::InProgress;
+        return IoStatus::Error;
+    }
+    return IoStatus::Complete;
+}
+
+void closeConnection(Connection &conn, std::size_t &served) {
+    if (conn.closed) return;
+    ::shutdown(conn.fd, SHUT_RDWR);
+    ::close(conn.fd);
+    conn.fd = -1;
+    conn.closed = true;
+    ++served;
+}
+
+std::string handleRequest(const std::string &request, bool too_large, bool timed_out) {
     if (too_large) {
         return response(431, "Request Header Fields Too Large", "text/plain; charset=utf-8",
                         "request headers too large\n");
+    }
+    if (timed_out) {
+        return response(408, "Request Timeout", "text/plain; charset=utf-8",
+                        "request timeout\n");
     }
 
     const std::size_t line_end = request.find("\r\n");
@@ -183,6 +258,20 @@ std::string handleRequest(const std::string &request, bool too_large) {
     return response(404, "Not Found", "text/plain; charset=utf-8", "not found\n");
 }
 
+void beginWrite(Connection &conn, const Config &config, Clock::time_point now, std::size_t &served) {
+    conn.reply = handleRequest(conn.request, conn.too_large, conn.timed_out);
+    conn.phase = Connection::Phase::Writing;
+    conn.write_offset = 0;
+    conn.deadline = now + std::chrono::milliseconds(config.read_timeout_ms);
+    const IoStatus write_status = writeStep(conn);
+    if (write_status == IoStatus::Complete) {
+        closeConnection(conn, served);
+    } else if (write_status == IoStatus::Error) {
+        std::cerr << "warning: response write failed\n";
+        closeConnection(conn, served);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -197,6 +286,8 @@ int main(int argc, char **argv) {
         std::cerr << "invalid IPv4 listen address: " << config.listen_address << "\n";
         return 2;
     }
+
+    std::signal(SIGPIPE, SIG_IGN);
 
     struct sigaction action {};
     action.sa_handler = requestStop;
@@ -232,6 +323,11 @@ int main(int argc, char **argv) {
         ::close(server);
         return 1;
     }
+    if (!setNonBlocking(server)) {
+        std::cerr << "fcntl failed: " << std::strerror(errno) << "\n";
+        ::close(server);
+        return 1;
+    }
 
     socklen_t address_length = sizeof(address);
     if (::getsockname(server, reinterpret_cast<sockaddr *>(&address), &address_length) != 0) {
@@ -249,35 +345,149 @@ int main(int argc, char **argv) {
               << " metrics_path=/metrics health_path=/healthz\n";
     std::cout.flush();
 
+    std::size_t accepted_requests = 0;
     std::size_t served = 0;
+    std::vector<Connection> connections;
+    connections.reserve(kMaxConcurrentConnections);
+
+    auto cleanupOpenSockets = [&]() {
+        for (Connection &conn : connections) {
+            if (!conn.closed && conn.fd >= 0) {
+                ::shutdown(conn.fd, SHUT_RDWR);
+                ::close(conn.fd);
+                conn.fd = -1;
+                conn.closed = true;
+            }
+        }
+        connections.clear();
+        ::close(server);
+    };
+
     while (!stop_requested && (config.max_requests == 0 || served < config.max_requests)) {
-        const int client = ::accept(server, nullptr, nullptr);
-        if (client < 0) {
-            if (errno == EINTR && stop_requested) break;
-            if (errno == EINTR) continue;
-            std::cerr << "accept failed: " << std::strerror(errno) << "\n";
-            ::close(server);
+        const bool accept_enabled =
+            (config.max_requests == 0 || accepted_requests < config.max_requests);
+
+        int poll_timeout_ms = -1;
+        if (!connections.empty()) {
+            const Clock::time_point now = Clock::now();
+            poll_timeout_ms = std::numeric_limits<int>::max();
+            for (const Connection &conn : connections) {
+                poll_timeout_ms = std::min(poll_timeout_ms, remainingMillis(conn.deadline, now));
+            }
+        }
+
+        std::vector<pollfd> pollfds;
+        pollfds.reserve((accept_enabled ? 1 : 0) + connections.size());
+        if (accept_enabled) {
+            pollfds.push_back(pollfd{server, POLLIN, 0});
+        }
+        for (const Connection &conn : connections) {
+            const short events =
+                conn.phase == Connection::Phase::Reading ? POLLIN : POLLOUT;
+            pollfds.push_back(pollfd{conn.fd, events, 0});
+        }
+
+        const int ready = ::poll(pollfds.data(), pollfds.size(), poll_timeout_ms);
+        if (ready < 0) {
+            if (errno == EINTR) {
+                if (stop_requested) break;
+                continue;
+            }
+            std::cerr << "poll failed: " << std::strerror(errno) << "\n";
+            cleanupOpenSockets();
             return 1;
         }
 
-        timeval timeout{};
-        timeout.tv_sec = config.read_timeout_ms / 1000;
-        timeout.tv_usec = (config.read_timeout_ms % 1000) * 1000;
-        ::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        ::setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        const Clock::time_point now = Clock::now();
+        const std::size_t conn_offset = accept_enabled ? 1 : 0;
 
-        bool too_large = false;
-        const std::string request = readRequest(client, config.request_limit_bytes, too_large);
-        const std::string reply = handleRequest(request, too_large);
-        if (!sendAll(client, reply)) {
-            std::cerr << "warning: response write failed\n";
+        for (std::size_t i = 0; i < connections.size(); ++i) {
+            Connection &conn = connections[i];
+            const short revents = pollfds[conn_offset + i].revents;
+
+            if (conn.phase == Connection::Phase::Reading) {
+                if ((revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                    const IoStatus read_status = readStep(conn, config.request_limit_bytes);
+                    if (read_status == IoStatus::Complete) {
+                        beginWrite(conn, config, now, served);
+                    } else if (read_status == IoStatus::Error) {
+                        closeConnection(conn, served);
+                    }
+                }
+                if (!conn.closed && conn.phase == Connection::Phase::Reading &&
+                    now >= conn.deadline) {
+                    conn.timed_out = true;
+                    beginWrite(conn, config, now, served);
+                }
+            } else {
+                if ((revents & (POLLOUT | POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                    const IoStatus write_status = writeStep(conn);
+                    if (write_status == IoStatus::Complete) {
+                        closeConnection(conn, served);
+                    } else if (write_status == IoStatus::Error) {
+                        std::cerr << "warning: response write failed\n";
+                        closeConnection(conn, served);
+                    }
+                }
+                if (!conn.closed && now >= conn.deadline) {
+                    std::cerr << "warning: response write failed\n";
+                    closeConnection(conn, served);
+                }
+            }
         }
-        ::shutdown(client, SHUT_RDWR);
-        ::close(client);
-        ++served;
+
+        connections.erase(
+            std::remove_if(connections.begin(), connections.end(),
+                           [](const Connection &conn) { return conn.closed; }),
+            connections.end());
+
+        if (accept_enabled && (pollfds[0].revents & POLLIN) != 0) {
+            while (!stop_requested &&
+                   (config.max_requests == 0 || accepted_requests < config.max_requests)) {
+                const int client = ::accept(server, nullptr, nullptr);
+                if (client < 0) {
+                    if (errno == EINTR) {
+                        if (stop_requested) break;
+                        continue;
+                    }
+                    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EMFILE ||
+                        errno == ENFILE) {
+                        break;
+                    }
+                    if (errno == ECONNABORTED || errno == EPROTO) {
+                        continue;
+                    }
+                    std::cerr << "accept failed: " << std::strerror(errno) << "\n";
+                    cleanupOpenSockets();
+                    return 1;
+                }
+
+                if (!setNonBlocking(client)) {
+                    ::close(client);
+                    continue;
+                }
+
+                if (connections.size() >= kMaxConcurrentConnections) {
+                    const std::string busy =
+                        response(503, "Service Unavailable", "text/plain; charset=utf-8",
+                                 "too many concurrent connections\n");
+                    sendBestEffort(client, busy);
+                    ::shutdown(client, SHUT_RDWR);
+                    ::close(client);
+                    continue;
+                }
+
+                Connection conn;
+                conn.fd = client;
+                conn.phase = Connection::Phase::Reading;
+                conn.deadline = now + std::chrono::milliseconds(config.read_timeout_ms);
+                connections.push_back(std::move(conn));
+                ++accepted_requests;
+            }
+        }
     }
 
-    ::close(server);
+    cleanupOpenSockets();
     std::cout << "PROMETHEUS_ADAPTER_STOPPED requests=" << served << "\n";
     return 0;
 }
