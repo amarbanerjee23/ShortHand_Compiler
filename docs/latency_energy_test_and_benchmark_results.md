@@ -1,8 +1,27 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Shared operations adapter helper extraction
+
+This PR consolidates duplicated CLI unsigned integer parsing (`parseUnsigned`), POSIX socket write retry (`sendAll`), and `SO_RCVTIMEO`/`SO_SNDTIMEO` socket timeout setup (`setSocketTimeouts`) from `Compiler_new_ws/Short_Hand/src/operations/PrometheusScrapeAdapter.cpp` and `Compiler_new_ws/Short_Hand/src/operations/OtlpExporterAdapter.cpp` into a single internal header `Compiler_new_ws/Short_Hand/src/operations/AdapterUtils.h` under `namespace shorthand::operations` with `#ifndef _WIN32` guards around the POSIX socket helpers.
+
+This internal header-only refactor does not touch the compiler frontend, IR generator, or `shorthand_runtime` library (frozen ABI v1 remains unchanged with 25 exported symbols). It adds no latency, energy, or power measurements and changes no compiler behavior, runtime performance claim, or production claim (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`).
+
+The following local verification checks passed:
+
+```bash
+bash scripts/check_prometheus_scrape_adapter.sh
+bash scripts/check_otlp_exporter_adapter.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
