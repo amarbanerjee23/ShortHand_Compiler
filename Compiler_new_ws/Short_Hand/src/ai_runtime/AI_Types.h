@@ -10,6 +10,21 @@ enum class ElementType { Float32, Float16, BFloat16, Int8, Int4, Int32, Unknown 
 enum class ModelFormat { Onnx, TensorRTEngine, TorchScript, OpenVINOIR, GGUF, Unknown };
 enum class BackendKind { TensorRT, OnnxRuntimeTensorRT, OnnxRuntimeCUDA, OnnxRuntimeCPU, OpenVINO, LibTorch, LlamaCpp, Fallback };
 enum class InferenceStatus { Success, NotExecuted, BackendUnavailable, InvalidInput, RuntimeError };
+enum class GraphOptimizationPolicy : std::uint8_t { Basic = 0, Extended = 1, All = 2 };
+enum class TelemetryMode : std::uint8_t { Disabled = 0, Sampled = 1, Full = 2 };
+
+// Lightweight POD execution status for steady-state pre-bound inference calls.
+// Avoids per-call std::string and std::vector allocations while preserving
+// status, backend identity, element counts, and optional sampled latency.
+struct CompactExecutionStatus {
+    InferenceStatus status = InferenceStatus::NotExecuted;
+    BackendKind backend = BackendKind::Fallback;
+    const char *reason_code = "backend_not_available";
+    std::size_t input_elements = 0;
+    std::size_t output_elements = 0;
+    long long latency_ns = 0;
+    bool latency_sampled = false;
+};
 
 struct TensorSpec { std::string name; ElementType element_type = ElementType::Unknown; std::vector<int64_t> shape; bool dynamic = false; size_t element_count = 0; };
 struct TensorBuffer {

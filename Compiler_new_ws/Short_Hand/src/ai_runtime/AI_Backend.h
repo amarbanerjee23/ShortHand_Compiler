@@ -1,6 +1,8 @@
 #pragma once
+#include "AI_Telemetry.h"
 #include "AI_Types.h"
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,9 +20,22 @@ private:
 struct InferenceConfiguration {
     unsigned threads=1;
     std::size_t maximum_tensor_elements=16U*1024U*1024U;
+    GraphOptimizationPolicy graph_optimization=GraphOptimizationPolicy::Basic;
+    TelemetryMode telemetry_mode=TelemetryMode::Disabled;
+    std::uint64_t telemetry_sample_every=1;
     // Optional immutable, self-contained ONNX snapshot. Session construction
     // consumes these exact bytes; it must not reopen a potentially changed path.
     std::vector<unsigned char> model_bytes;
+};
+// Caller-owned opaque binding workspace for reusing backend tensor wrappers
+// across repeated fixed-shape invocations. Never shared concurrently across
+// threads; automatically rebinds when input/output addresses or sizes change.
+class PreparedInferenceBinding {
+public:
+    virtual ~PreparedInferenceBinding() = default;
+    virtual void reset() noexcept = 0;
+    virtual std::uint64_t bindCount() const noexcept { return 0; }
+    virtual const void *ownerTag() const noexcept { return nullptr; }
 };
 // Opt-in diagnostics. These clocks never authorize latency or energy claims.
 struct PreparedInferenceProfile {
@@ -31,6 +46,7 @@ struct PreparedInferenceProfile {
 class PreparedInference {
 public:
     virtual ~PreparedInference() = default;
+    virtual std::unique_ptr<PreparedInferenceBinding> createBinding() { return nullptr; }
     virtual InferenceResult run(const TensorBuffer &) = 0;
     virtual InferenceResult runProfiled(const TensorBuffer &,PreparedInferenceProfile &profile) {
         profile={};
@@ -72,6 +88,32 @@ public:
                                             PreparedInferenceProfile &profile) {
         profile={};
         return runInto(input,output,output_elements);
+    }
+
+    // Generic pre-bound output path returning lightweight status without
+    // per-call InferenceResult/TelemetryTimer string churn. Retains all public
+    // input validation performed by runInto().
+    virtual CompactExecutionStatus runBound(const TensorBuffer &input,float *output,std::size_t output_elements,
+                                            PreparedInferenceBinding *binding,
+                                            std::string *error_detail=nullptr,
+                                            SampledTelemetry *telemetry=nullptr) {
+        (void)binding;
+        if (error_detail) error_detail->clear();
+        const auto result=runInto(input,output,output_elements);
+        CompactExecutionStatus status;
+        status.status=result.status;
+        status.backend=result.backend;
+        status.reason_code=result.status==InferenceStatus::Success?"executed":"runtime_error";
+        status.input_elements=input.f32Size();
+        status.output_elements=result.output_f32.empty()?result.output_elements:0;
+        status.latency_ns=result.latency_ns;
+        status.latency_sampled=result.latency_ns>0;
+        if (result.status!=InferenceStatus::Success && error_detail) *error_detail=result.reason;
+        if (telemetry) {
+            telemetry->record(status.status==InferenceStatus::Success,status.input_elements,
+                              status.output_elements,status.latency_ns,status.latency_sampled);
+        }
+        return status;
     }
 
     virtual InferenceResult runApplicationValidated(const TensorBuffer &input,const ApplicationValidatedInput &) {
@@ -119,6 +161,55 @@ public:
         result.output_f32.clear();
         result.output_elements=output_elements;
         return result;
+    }
+    virtual CompactExecutionStatus runApplicationValidatedBound(const TensorBuffer &input,
+                                                                const ApplicationValidatedInput &validated,
+                                                                float *output,std::size_t output_elements,
+                                                                PreparedInferenceBinding *binding,
+                                                                std::string *error_detail=nullptr,
+                                                                SampledTelemetry *telemetry=nullptr) {
+        (void)binding;
+        if (error_detail) error_detail->clear();
+        const auto result=runApplicationValidatedInto(input,validated,output,output_elements);
+        CompactExecutionStatus status;
+        status.status=result.status;
+        status.backend=result.backend;
+        status.reason_code=result.status==InferenceStatus::Success?"executed":"runtime_error";
+        status.input_elements=input.f32Size();
+        status.output_elements=result.output_f32.empty()?result.output_elements:0;
+        status.latency_ns=result.latency_ns;
+        status.latency_sampled=result.latency_ns>0;
+        if (result.status!=InferenceStatus::Success && error_detail) *error_detail=result.reason;
+        if (telemetry) {
+            telemetry->record(status.status==InferenceStatus::Success,status.input_elements,
+                              status.output_elements,status.latency_ns,status.latency_sampled);
+        }
+        return status;
+    }
+    virtual CompactExecutionStatus runApplicationValidatedBoundProfiled(const TensorBuffer &input,
+                                                                        const ApplicationValidatedInput &validated,
+                                                                        float *output,std::size_t output_elements,
+                                                                        PreparedInferenceBinding *binding,
+                                                                        PreparedInferenceProfile &profile,
+                                                                        std::string *error_detail=nullptr,
+                                                                        SampledTelemetry *telemetry=nullptr) {
+        (void)binding;
+        if (error_detail) error_detail->clear();
+        const auto result=runApplicationValidatedIntoProfiled(input,validated,output,output_elements,profile);
+        CompactExecutionStatus status;
+        status.status=result.status;
+        status.backend=result.backend;
+        status.reason_code=result.status==InferenceStatus::Success?"executed":"runtime_error";
+        status.input_elements=input.f32Size();
+        status.output_elements=result.output_f32.empty()?result.output_elements:0;
+        status.latency_ns=result.latency_ns;
+        status.latency_sampled=result.latency_ns>0;
+        if (result.status!=InferenceStatus::Success && error_detail) *error_detail=result.reason;
+        if (telemetry) {
+            telemetry->record(status.status==InferenceStatus::Success,status.input_elements,
+                              status.output_elements,status.latency_ns,status.latency_sampled);
+        }
+        return status;
     }
     virtual TensorSpec inputSpec() const = 0;
     virtual TensorSpec outputSpec() const = 0;

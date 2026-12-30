@@ -1,29 +1,96 @@
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/ApplicationQualification.h"
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <future>
 #include <iostream>
 #include <limits>
+#include <new>
+#include <numeric>
 #include <stdexcept>
 using namespace shorthand::ai;
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SHORTHAND_TEST_COUNT_ALLOCS 0
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define SHORTHAND_TEST_COUNT_ALLOCS 0
+#else
+#define SHORTHAND_TEST_COUNT_ALLOCS 1
+#endif
+#else
+#define SHORTHAND_TEST_COUNT_ALLOCS 1
+#endif
+
+#if SHORTHAND_TEST_COUNT_ALLOCS
+namespace {
+std::atomic<bool> g_count_allocs{false};
+std::atomic<std::uint64_t> g_alloc_count{0};
+}
+void *operator new(std::size_t sz) {
+    if (g_count_allocs.load(std::memory_order_relaxed))
+        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+    if (void *p = std::malloc(sz ? sz : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+#endif
+
 thread_local int fault=0;
 thread_local const float *input_address=nullptr;
 thread_local std::vector<float> observed_input;
+thread_local std::vector<float> custom_output_scores;
+thread_local unsigned session_classes=3;
 namespace shorthand::c3eco {
 void require(bool ok,const std::string &message) { if (!ok) throw std::runtime_error(message); }
 }
 class Session final: public PreparedInference {
 public:
 TensorSpec inputSpec() const override { TensorSpec s; s.shape={2,2}; s.element_count=4; s.element_type=ElementType::Float32; return s; }
-TensorSpec outputSpec() const override { TensorSpec s; s.shape={2,3}; s.element_count=6; return s; }
+TensorSpec outputSpec() const override { TensorSpec s; s.shape={2,session_classes}; s.element_count=2*session_classes; s.element_type=ElementType::Float32; return s; }
 std::string runtimeVersion() const override { return "test-double"; }
 InferenceResult run(const TensorBuffer &input) override {
     input_address=input.f32_data.data(); observed_input=input.f32_data;
     InferenceResult r; r.status=InferenceStatus::Success;
-    r.output_f32={input.f32_data[0],1,1,input.f32_data[2],1,1};
+    if (!custom_output_scores.empty()) {
+        r.output_f32=custom_output_scores;
+    } else {
+        r.output_f32={input.f32_data[0],1,1,input.f32_data[2],1,1};
+    }
     if(fault==1) r.output_f32.back()=std::numeric_limits<float>::quiet_NaN();
     if(fault==2) r.output_f32.pop_back();
     if(fault==3) {r.status=InferenceStatus::RuntimeError; r.reason="test_failure";}
     return r;
+}
+CompactExecutionStatus runApplicationValidatedBound(const TensorBuffer &input,
+                                                    const ApplicationValidatedInput &validated,
+                                                    float *output,std::size_t output_elements,
+                                                    PreparedInferenceBinding *binding,
+                                                    std::string *error_detail=nullptr,
+                                                    SampledTelemetry *telemetry=nullptr) override {
+    if (fault!=0 || !custom_output_scores.empty()) {
+        return PreparedInference::runApplicationValidatedBound(
+            input,validated,output,output_elements,binding,error_detail,telemetry);
+    }
+    input_address=input.f32_data.data();
+#if SHORTHAND_TEST_COUNT_ALLOCS
+    if (!g_count_allocs.load(std::memory_order_relaxed)) observed_input=input.f32_data;
+#else
+    observed_input=input.f32_data;
+#endif
+    const float *in=input.f32Data();
+    output[0]=in[0]; output[1]=1.0f; output[2]=1.0f;
+    output[3]=in[2]; output[4]=1.0f; output[5]=1.0f;
+    CompactExecutionStatus status;
+    status.status=InferenceStatus::Success;
+    status.backend=BackendKind::Fallback;
+    status.reason_code="executed";
+    status.input_elements=input.f32Size();
+    status.output_elements=output_elements;
+    if (telemetry) telemetry->record(true,status.input_elements,output_elements,0,false);
+    return status;
 }
 InferenceResult runProfiled(const TensorBuffer &input,PreparedInferenceProfile &p) override {
     if (fault==4) return PreparedInference::runProfiled(input,p);
@@ -144,6 +211,61 @@ int main() {
         }
     }
     std::cout<<"PASS workspace soak: 2000 alternating full/tail calls, 80 rejected-input rollbacks\n";
+    // Verify zero steady-state heap allocations in classifyAppend after warmup.
+    {
+        ClassificationWorkspace zero_alloc_ws;
+        std::vector<float> zraw={4,0,8,0};
+        std::vector<float> zscores; std::vector<unsigned> zpreds, ztop;
+        zscores.reserve(6); zpreds.reserve(2); ztop.reserve(6);
+        app.classifyAppend(zraw.data(),zraw.size(),zero_alloc_ws,zscores,zpreds,ztop); // warmup
+#if SHORTHAND_TEST_COUNT_ALLOCS
+        g_alloc_count.store(0, std::memory_order_relaxed);
+        g_count_allocs.store(true, std::memory_order_relaxed);
+        for (int iter=0; iter<50; ++iter) {
+            zscores.clear(); zpreds.clear(); ztop.clear();
+            app.classifyAppend(zraw.data(),zraw.size(),zero_alloc_ws,zscores,zpreds,ztop);
+        }
+        g_count_allocs.store(false, std::memory_order_relaxed);
+        check(g_alloc_count.load(std::memory_order_relaxed)==0);
+#endif
+    }
+    // Verify specialized top-k matches std::partial_sort bit-for-bit across
+    // boundary k values (1, 2, 3, 4, 5, 8, classes), ties, negative scores, and -0.0/+0.0.
+    {
+        const unsigned test_classes=10;
+        session_classes=test_classes;
+        const std::vector<std::vector<float>> score_cases={
+            {-0.0f, 0.0f, -0.0f, 0.0f, -1.0f, -1.0f, -2.0f, -2.0f, -3.0f, -3.0f,
+             -10.f, -5.f, -5.f, -1.f, -20.f, -1.f, -5.f, -0.5f, -0.5f, -100.f},
+            {1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f,
+             0.f, 1.f, 2.f, 3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f},
+            {9.f, 8.f, 7.f, 6.f, 5.f, 4.f, 3.f, 2.f, 1.f, 0.f,
+             3.f, 7.f, 7.f, 2.f, 9.f, 9.f, 1.f, 7.f, 4.f, 9.f}
+        };
+        for (unsigned k : {1U, 2U, 3U, 4U, 5U, 8U, test_classes}) {
+            ApplicationConfiguration tk_cfg=c;
+            tk_cfg.classes=test_classes; tk_cfg.top_k=k;
+            tk_cfg.qualification.model.output.shape={2,test_classes};
+            ClassificationApplication tk_app(tk_cfg);
+            for (const auto &sc : score_cases) {
+                custom_output_scores=sc;
+                auto res=tk_app.classify({0,0,0,0});
+                for (unsigned row=0;row<2;++row) {
+                    std::vector<unsigned> ref(test_classes);
+                    std::iota(ref.begin(),ref.end(),0U);
+                    std::partial_sort(ref.begin(),ref.begin()+k,ref.end(),[&](unsigned a,unsigned b_lbl){
+                        const float x=sc[row*test_classes+a];
+                        const float y=sc[row*test_classes+b_lbl];
+                        return x==y?a<b_lbl:x>y;
+                    });
+                    check(res.predictions[row]==ref[0]);
+                    for (unsigned m=0;m<k;++m) check(res.top_k[row*k+m]==ref[m]);
+                }
+            }
+        }
+        custom_output_scores.clear();
+        session_classes=3;
+    }
     std::vector<std::future<void>> workers;
     for(int i=0;i<4;++i) workers.push_back(std::async(std::launch::async,[&]{ClassificationWorkspace own;for(int n=0;n<100;++n) {ClassificationProfile local;check(app.classifyProfiled({4,0,0,0},local,own).scores==full.scores && local.success);}}));
     for(auto &worker:workers) worker.get();
