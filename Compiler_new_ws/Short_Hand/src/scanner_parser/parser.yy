@@ -95,7 +95,7 @@ shorthand_pending_int32_min_literals() {
 }
 
 static bool shorthand_reject_int32_overflow(const AST_INTEGER_TOKEN &token, const YYLTYPE &loc) {
-    if (!token.exceeds_int32_max) return false;
+    if (!token.exceeds_int32_max && !token.overflows_int32) return false;
     const char *path = shorthand_source_path == nullptr ? "<input>" : shorthand_source_path;
     fprintf(stderr, "----------------ERROR----------------\n");
     fprintf(stderr,
@@ -590,6 +590,10 @@ EXPRESSION_RULE:
     | IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_FUNCTION_CALL_EXPRESSION(string($1),*$3), @$); }
     | VARIABLE_RULE { $$=$1; }
     | INT_LITERAL {
+        if ($1.overflows_int32) {
+            shorthand_reject_int32_overflow($1, @1);
+            YYERROR;
+        }
         AST_LITERAL *lit = located(new AST_LITERAL($1), @$);
         if ($1.exceeds_int32_max) {
             shorthand_pending_int32_min_literals().push_back({lit, @$});

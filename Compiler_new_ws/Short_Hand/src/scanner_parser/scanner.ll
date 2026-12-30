@@ -287,18 +287,23 @@ C3OPTGAP [ \t\r\n]*
     const bool tensor_range_error =
         (errno == ERANGE || tensor_end != yytext + yyleng || !std::isfinite(tensor_val));
 
-    constexpr long long kInt32Max = std::numeric_limits<std::int32_t>::max();
-    constexpr long long kInt32MinMagnitude = kInt32Max + 1LL;
-    if (int_range_error || tensor_range_error || parsed_int < 0 || parsed_int > kInt32MinMagnitude) {
+    if (tensor_range_error) {
         return shorthand_scanner_failure(
             shorthand::diagnostics::ScannerNumericLiteralOverflow,
             "integer literal out of 32-bit signed range");
     }
-    const bool exceeds_int32_max = (parsed_int > kInt32Max);
-    const int legacy_val = exceeds_int32_max
-        ? std::numeric_limits<std::int32_t>::min()
-        : static_cast<int>(parsed_int);
-    yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max};
+
+    constexpr long long kInt32Max = std::numeric_limits<std::int32_t>::max();
+    constexpr long long kInt32MinMagnitude = kInt32Max + 1LL;
+    const bool overflows_int32 =
+        (int_range_error || parsed_int < 0 || parsed_int > kInt32MinMagnitude);
+    const bool exceeds_int32_max = (!overflows_int32 && parsed_int > kInt32Max);
+    const int legacy_val = overflows_int32
+        ? 0
+        : (exceeds_int32_max
+            ? std::numeric_limits<std::int32_t>::min()
+            : static_cast<int>(parsed_int));
+    yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max, overflows_int32};
     fprintf(flex_output, "integer literal: %s\n", yytext);
     return INT_LITERAL;
 }

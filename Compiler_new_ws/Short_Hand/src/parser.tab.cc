@@ -395,7 +395,7 @@ shorthand_pending_int32_min_literals() {
 }
 
 static bool shorthand_reject_int32_overflow(const AST_INTEGER_TOKEN &token, const YYLTYPE &loc) {
-    if (!token.exceeds_int32_max) return false;
+    if (!token.exceeds_int32_max && !token.overflows_int32) return false;
     const char *path = shorthand_source_path == nullptr ? "<input>" : shorthand_source_path;
     fprintf(stderr, "----------------ERROR----------------\n");
     fprintf(stderr,
@@ -937,8 +937,8 @@ static const yytype_int16 yyrline[] =
      536,   536,   537,   537,   537,   537,   538,   538,   538,   538,
      539,   539,   539,   539,   539,   539,   541,   550,   560,   561,
      562,   563,   564,   565,   566,   567,   568,   569,   570,   571,
-     572,   573,   589,   590,   591,   592,   599,   600,   601,   602,
-     605,   606,   609,   610,   613,   614,   617,   618,   621,   622
+     572,   573,   589,   590,   591,   592,   603,   604,   605,   606,
+     609,   610,   613,   614,   617,   618,   621,   622,   625,   626
 };
 #endif
 
@@ -3336,101 +3336,105 @@ yyreduce:
   case 215: /* EXPRESSION_RULE: INT_LITERAL  */
 #line 592 "scanner_parser/parser.yy"
                   {
+        if ((yyvsp[0].integer_token).overflows_int32) {
+            shorthand_reject_int32_overflow((yyvsp[0].integer_token), (yylsp[0]));
+            YYERROR;
+        }
         AST_LITERAL *lit = located(new AST_LITERAL((yyvsp[0].integer_token)), (yyloc));
         if ((yyvsp[0].integer_token).exceeds_int32_max) {
             shorthand_pending_int32_min_literals().push_back({lit, (yyloc)});
         }
         (yyval.expression) = lit;
     }
-#line 3346 "parser.tab.cc"
+#line 3350 "parser.tab.cc"
     break;
 
   case 216: /* EXPRESSION_RULE: FLOAT_LITERAL  */
-#line 599 "scanner_parser/parser.yy"
+#line 603 "scanner_parser/parser.yy"
                     { (yyval.expression)=located(new AST_FLOAT_LITERAL((yyvsp[0].float_val)), (yyloc)); }
-#line 3352 "parser.tab.cc"
+#line 3356 "parser.tab.cc"
     break;
 
   case 217: /* EXPRESSION_RULE: STRING_LITERAL  */
-#line 600 "scanner_parser/parser.yy"
+#line 604 "scanner_parser/parser.yy"
                      { (yyval.expression)=located(new AST_STRING_LITERAL(string((yyvsp[0].string_val))), (yyloc)); }
-#line 3358 "parser.tab.cc"
+#line 3362 "parser.tab.cc"
     break;
 
   case 218: /* EXPRESSION_RULE: TRUE  */
-#line 601 "scanner_parser/parser.yy"
+#line 605 "scanner_parser/parser.yy"
            { (yyval.expression)=located(new AST_BOOL_LITERAL(true), (yyloc)); }
-#line 3364 "parser.tab.cc"
+#line 3368 "parser.tab.cc"
     break;
 
   case 219: /* EXPRESSION_RULE: FALSE  */
-#line 602 "scanner_parser/parser.yy"
+#line 606 "scanner_parser/parser.yy"
             { (yyval.expression)=located(new AST_BOOL_LITERAL(false), (yyloc)); }
-#line 3370 "parser.tab.cc"
+#line 3374 "parser.tab.cc"
     break;
 
   case 220: /* EXPRESSION_LIST_OPT: EXPRESSION_LIST_RULE  */
-#line 605 "scanner_parser/parser.yy"
+#line 609 "scanner_parser/parser.yy"
                            { (yyval.expression_list)=(yyvsp[0].expression_list); }
-#line 3376 "parser.tab.cc"
+#line 3380 "parser.tab.cc"
     break;
 
   case 221: /* EXPRESSION_LIST_OPT: %empty  */
-#line 606 "scanner_parser/parser.yy"
+#line 610 "scanner_parser/parser.yy"
              { (yyval.expression_list)=shorthand_track_parser_node(new vector<AST_EXPRESSION_RULE*>()); }
-#line 3382 "parser.tab.cc"
+#line 3386 "parser.tab.cc"
     break;
 
   case 222: /* EXPRESSION_LIST_RULE: EXPRESSION_LIST_RULE ',' EXPRESSION_RULE  */
-#line 609 "scanner_parser/parser.yy"
+#line 613 "scanner_parser/parser.yy"
                                                { (yyval.expression_list)=(yyvsp[-2].expression_list); (yyval.expression_list)->push_back((yyvsp[0].expression)); }
-#line 3388 "parser.tab.cc"
+#line 3392 "parser.tab.cc"
     break;
 
   case 223: /* EXPRESSION_LIST_RULE: EXPRESSION_RULE  */
-#line 610 "scanner_parser/parser.yy"
+#line 614 "scanner_parser/parser.yy"
                       { (yyval.expression_list)=shorthand_track_parser_node(new vector<AST_EXPRESSION_RULE*>()); (yyval.expression_list)->push_back((yyvsp[0].expression)); }
-#line 3394 "parser.tab.cc"
+#line 3398 "parser.tab.cc"
     break;
 
   case 224: /* VARIABLE_RULE: IDENTIFIER  */
-#line 613 "scanner_parser/parser.yy"
+#line 617 "scanner_parser/parser.yy"
                  { (yyval.variable)=located(new AST_SIMPLE_VARIABLE(string((yyvsp[0].string_val))), (yyloc)); }
-#line 3400 "parser.tab.cc"
+#line 3404 "parser.tab.cc"
     break;
 
   case 225: /* VARIABLE_RULE: IDENTIFIER '[' EXPRESSION_RULE ']'  */
-#line 614 "scanner_parser/parser.yy"
+#line 618 "scanner_parser/parser.yy"
                                          { (yyval.variable)=located(new AST_ARRAY_VARIABLE(string((yyvsp[-3].string_val)),(yyvsp[-1].expression)), (yyloc)); }
-#line 3406 "parser.tab.cc"
+#line 3410 "parser.tab.cc"
     break;
 
   case 226: /* READ_VARIABLE_LIST_RULE: READ_VARIABLE_LIST_RULE ',' VARIABLE_RULE  */
-#line 617 "scanner_parser/parser.yy"
+#line 621 "scanner_parser/parser.yy"
                                                 { (yyval.read_statement)=(yyvsp[-2].read_statement); (yyval.read_statement)->push_back((yyvsp[0].variable)); located((yyval.read_statement), (yyloc)); }
-#line 3412 "parser.tab.cc"
+#line 3416 "parser.tab.cc"
     break;
 
   case 227: /* READ_VARIABLE_LIST_RULE: VARIABLE_RULE  */
-#line 618 "scanner_parser/parser.yy"
+#line 622 "scanner_parser/parser.yy"
                     { (yyval.read_statement)=located(new AST_READ_RULE(), (yyloc)); (yyval.read_statement)->push_back((yyvsp[0].variable)); }
-#line 3418 "parser.tab.cc"
+#line 3422 "parser.tab.cc"
     break;
 
   case 228: /* PRINT_VARIABLE_LIST_RULE: PRINT_VARIABLE_LIST_RULE ',' EXPRESSION_RULE  */
-#line 621 "scanner_parser/parser.yy"
+#line 625 "scanner_parser/parser.yy"
                                                    { (yyval.print_statement)=(yyvsp[-2].print_statement); (yyval.print_statement)->push_back((yyvsp[0].expression)); located((yyval.print_statement), (yyloc)); }
-#line 3424 "parser.tab.cc"
+#line 3428 "parser.tab.cc"
     break;
 
   case 229: /* PRINT_VARIABLE_LIST_RULE: EXPRESSION_RULE  */
-#line 622 "scanner_parser/parser.yy"
+#line 626 "scanner_parser/parser.yy"
                       { (yyval.print_statement)=located(new AST_PRINT_RULE(), (yyloc)); (yyval.print_statement)->push_back((yyvsp[0].expression)); }
-#line 3430 "parser.tab.cc"
+#line 3434 "parser.tab.cc"
     break;
 
 
-#line 3434 "parser.tab.cc"
+#line 3438 "parser.tab.cc"
 
       default: break;
     }
@@ -3628,7 +3632,7 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 624 "scanner_parser/parser.yy"
+#line 628 "scanner_parser/parser.yy"
 
 
 void yyerror(char const *s) {

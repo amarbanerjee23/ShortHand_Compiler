@@ -1975,25 +1975,30 @@ YY_RULE_SETUP
     const bool tensor_range_error =
         (errno == ERANGE || tensor_end != yytext + yyleng || !std::isfinite(tensor_val));
 
-    constexpr long long kInt32Max = std::numeric_limits<std::int32_t>::max();
-    constexpr long long kInt32MinMagnitude = kInt32Max + 1LL;
-    if (int_range_error || tensor_range_error || parsed_int < 0 || parsed_int > kInt32MinMagnitude) {
+    if (tensor_range_error) {
         return shorthand_scanner_failure(
             shorthand::diagnostics::ScannerNumericLiteralOverflow,
             "integer literal out of 32-bit signed range");
     }
-    const bool exceeds_int32_max = (parsed_int > kInt32Max);
-    const int legacy_val = exceeds_int32_max
-        ? std::numeric_limits<std::int32_t>::min()
-        : static_cast<int>(parsed_int);
-    yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max};
+
+    constexpr long long kInt32Max = std::numeric_limits<std::int32_t>::max();
+    constexpr long long kInt32MinMagnitude = kInt32Max + 1LL;
+    const bool overflows_int32 =
+        (int_range_error || parsed_int < 0 || parsed_int > kInt32MinMagnitude);
+    const bool exceeds_int32_max = (!overflows_int32 && parsed_int > kInt32Max);
+    const int legacy_val = overflows_int32
+        ? 0
+        : (exceeds_int32_max
+            ? std::numeric_limits<std::int32_t>::min()
+            : static_cast<int>(parsed_int));
+    yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max, overflows_int32};
     fprintf(flex_output, "integer literal: %s\n", yytext);
     return INT_LITERAL;
 }
 	YY_BREAK
 case 125:
 YY_RULE_SETUP
-#line 305 "scanner_parser/scanner.ll"
+#line 310 "scanner_parser/scanner.ll"
 {
     if (!shorthand_accept_token_size()) return ETOK;
     yylval.string_val = shorthand_strdup_token(yytext);
@@ -2003,7 +2008,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 126:
 YY_RULE_SETUP
-#line 311 "scanner_parser/scanner.ll"
+#line 316 "scanner_parser/scanner.ll"
 {
     if (!shorthand_accept_token_size()) return ETOK;
     yylval.string_val = shorthand_strdup_token(yytext);
@@ -2013,7 +2018,7 @@ YY_RULE_SETUP
 	YY_BREAK
 case 127:
 YY_RULE_SETUP
-#line 317 "scanner_parser/scanner.ll"
+#line 322 "scanner_parser/scanner.ll"
 {
     if (!shorthand_accept_token_size()) return ETOK;
     return shorthand_scanner_failure(
@@ -2024,12 +2029,12 @@ YY_RULE_SETUP
 case 128:
 /* rule 128 can match eol */
 YY_RULE_SETUP
-#line 323 "scanner_parser/scanner.ll"
+#line 328 "scanner_parser/scanner.ll"
 { }
 	YY_BREAK
 case 129:
 YY_RULE_SETUP
-#line 324 "scanner_parser/scanner.ll"
+#line 329 "scanner_parser/scanner.ll"
 {
     const unsigned int value = static_cast<unsigned char>(yytext[0]);
     char message[64];
@@ -2042,10 +2047,10 @@ YY_RULE_SETUP
 	YY_BREAK
 case 130:
 YY_RULE_SETUP
-#line 334 "scanner_parser/scanner.ll"
+#line 339 "scanner_parser/scanner.ll"
 ECHO;
 	YY_BREAK
-#line 2049 "lex.yy.c"
+#line 2054 "lex.yy.c"
 case YY_STATE_EOF(INITIAL):
 	yyterminate();
 
@@ -3050,6 +3055,6 @@ void yyfree (void * ptr )
 
 #define YYTABLES_NAME "yytables"
 
-#line 334 "scanner_parser/scanner.ll"
+#line 339 "scanner_parser/scanner.ll"
 
 
