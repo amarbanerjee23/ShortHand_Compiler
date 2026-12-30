@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="100%" height="100%">
-  <title>Tier 3: Compiled Phase Attribution &amp; Immutable Model Envelope</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="100%" height="100%" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">Tier 3: Compiled Phase Attribution &amp; Immutable Model Envelope</title>
+  <desc id="fig-desc">Two-panel Tier 3 chart. Panel A shows b16-t1 compiled bridge warm-call phase attribution: snapshot 16562.0 ns, hardware_probe 7417.2 ns, ort_run 2758.2 ns, backend_other 2286.1 ns, and cached session_prepare 0.0 ns. Panel B compares ImmutableOnnxEnvelope vs. mutable median warm call latency: 88 B: immutable 10.62 us vs. mutable 30.06 us (0.3553x); 65,536 B: immutable 10.44 us vs. mutable 33.04 us (0.3174x); 1,048,576 B: immutable 10.71 us vs. mutable 148.83 us (0.0721x). strace warm I/O verification: immutable 0 syscalls (0 opens, 0 reads) vs. mutable 48 syscalls (16 opens, 32 reads).</desc>
   <style>
     .bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
     .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.2; rx: 8; }

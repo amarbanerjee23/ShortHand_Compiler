@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="100%" height="100%">
-  <title>Tier 2: Resident FP32 ONNX Runtime 1.30.0 Host Comparison</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="100%" height="100%" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">Tier 2: Resident FP32 ONNX Runtime 1.30.0 Host Comparison</title>
+  <desc id="fig-desc">Two-panel chart comparing Tier 2 resident FP32 ONNX Runtime 1.30.0 inner-trial latency across 5 batch/thread cells (b1-t1, b16-t1, b16-t2, b32-t1, and 4vCPU reference b16-t4). At b1-t1, latencies are C++ ORT 1.647 us, ShortHand 2.700 us, and Python ORT 21.729 us/image; at b32-t1, C++ ORT 0.271 us, ShortHand 0.509 us, and Python ORT 1.047 us/image. ShortHand reduces latency vs. Python ORT by 51.3% to 87.6%, while trailing direct C++ ORT by 1.62x to 1.86x.</desc>
   <style>
     .bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
     .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.2; rx: 8; }
