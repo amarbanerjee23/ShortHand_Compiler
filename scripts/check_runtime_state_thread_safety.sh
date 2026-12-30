@@ -6,6 +6,7 @@ cd "${ROOT_DIR}"
 
 DOC="docs/runtime_state_and_thread_safety.md"
 FACADE="Compiler_new_ws/Short_Hand/src/runtime/RuntimeThreadSafeFacade.cpp"
+RUNTIME_IMPL="Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.cpp"
 HEADER="Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.h"
 MAKEFILE="Compiler_new_ws/Short_Hand/src/Makefile"
 TEST="tests/runtime/test_runtime_state_thread_safety.sh"
@@ -29,7 +30,7 @@ require_contains() {
   fi
 }
 
-for file in "${DOC}" "${FACADE}" "${HEADER}" "${MAKEFILE}" CMakeLists.txt "${TEST}" "${MANIFEST}"; do
+for file in "${DOC}" "${FACADE}" "${RUNTIME_IMPL}" "${HEADER}" "${MAKEFILE}" CMakeLists.txt "${TEST}" "${MANIFEST}"; do
   require_file "${file}"
 done
 
@@ -38,18 +39,24 @@ require_contains "${DOC}" 'runtime_state_model: single_process_wide_default_cont
 require_contains "${DOC}" 'runtime_thread_safety_status: serialized_public_abi'
 require_contains "${DOC}" 'runtime_multi_tenant_isolation: process_boundary_required'
 require_contains "${DOC}" 'production_claim_boundary: thread_safe_does_not_mean_multi_tenant_isolated'
-require_contains "${DOC}" 'one process-wide recursive mutex'
+require_contains "${DOC}" 'dedicated lock domains'
 require_contains "${DOC}" 'thread-local snapshot storage'
 require_contains "${DOC}" 'independent tenants must use separate processes'
 require_contains "${DOC}" 'It does not mean:'
 
-require_contains "${FACADE}" 'std::recursive_mutex &runtimeMutex()'
-require_contains "${FACADE}" 'std::lock_guard<std::recursive_mutex>'
-require_contains "${FACADE}" 'thread_local std::string snapshot'
+if grep -Fq -- 'std::recursive_mutex &runtimeMutex()' "${FACADE}"; then
+  echo "error: ${FACADE} must not reintroduce a single process-wide runtimeMutex" >&2
+  exit 1
+fi
+require_contains "${FACADE}" 'immutableSlotMutex()'
 require_contains "${FACADE}" 'shimpl_runtime_reset'
 require_contains "${FACADE}" 'extern "C" int short_runtime_reset(void)'
 require_contains "${FACADE}" 'extern "C" int short_ai_infer_f32'
 require_contains "${FACADE}" 'extern "C" const char *short_runtime_observability_json'
+require_contains "${RUNTIME_IMPL}" 'std::shared_mutex registry_mutex'
+require_contains "${RUNTIME_IMPL}" 'std::mutex telemetry_mutex'
+require_contains "${RUNTIME_IMPL}" 'std::atomic<int>'
+require_contains "${RUNTIME_IMPL}" 'thread_local std::string'
 
 require_contains "${MAKEFILE}" 'RUNTIME_ABI_RENAME_DEFS'
 require_contains "${MAKEFILE}" '-Dshort_runtime_reset=shimpl_runtime_reset'

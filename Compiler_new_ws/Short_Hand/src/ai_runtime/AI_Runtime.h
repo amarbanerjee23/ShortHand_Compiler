@@ -13,7 +13,7 @@
 struct TensorData { std::vector<int64_t> shape; std::vector<float> data; };
 
 namespace shorthand::ai {
-// Caller-owned, single-entry cache. Access must be serialized by the caller.
+// Thread-safe single-entry prepared session cache.
 // Only self-contained ONNX FP32 models <=16 MiB are cached. Warm calls validate
 // file identity and timestamps via stat metadata without rereading model bytes
 // or retaining duplicate model buffers in memory.
@@ -31,13 +31,37 @@ public:
                    size==other.size && mtime_ns==other.mtime_ns && ctime_ns==other.ctime_ns;
         }
     };
-    void clear() { session_.reset(); fingerprint_=FileFingerprint{}; model_=ModelSpec{}; }
-    std::uint64_t preparations() const { return preparations_; }
+    void clear() {
+        std::shared_ptr<PreparedInference> stale;
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            stale = std::move(session_);
+            fingerprint_ = FileFingerprint{};
+            model_ = ModelSpec{};
+        }
+        stale.reset();
+    }
+    void reset() {
+        std::shared_ptr<PreparedInference> stale;
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            stale = std::move(session_);
+            fingerprint_ = FileFingerprint{};
+            model_ = ModelSpec{};
+            preparations_ = 0;
+        }
+        stale.reset();
+    }
+    std::uint64_t preparations() const {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return preparations_;
+    }
 private:
     friend class AIRuntime;
+    mutable std::mutex mutex_;
     ModelSpec model_;
     FileFingerprint fingerprint_;
-    std::unique_ptr<PreparedInference> session_;
+    std::shared_ptr<PreparedInference> session_;
     std::uint64_t preparations_=0;
 };
 class AIRuntime {

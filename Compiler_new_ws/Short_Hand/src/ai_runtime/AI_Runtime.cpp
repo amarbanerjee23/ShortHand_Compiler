@@ -254,34 +254,75 @@ InferenceResult AIRuntime::inferImpl(const ModelSpec &model,const TensorBuffer &
                 SHORTHAND_PHASE_NEXT(snapshot);
                 PreparedInferenceCache::FileFingerprint fingerprint;
                 if (statCacheableModel(routed_model,fingerprint)) {
-                    const bool hit=cache->session_ && sameModel(cache->model_,routed_model) &&
-                                   cache->fingerprint_==fingerprint;
+                    std::shared_ptr<PreparedInference> session;
+                    bool hit=false;
+                    std::uint64_t preparations=0;
+                    {
+                        std::lock_guard<std::mutex> guard(cache->mutex_);
+                        if (cache->session_ && sameModel(cache->model_,routed_model) &&
+                            cache->fingerprint_==fingerprint) {
+                            session=cache->session_;
+                            preparations=cache->preparations_;
+                            hit=true;
+                        }
+                    }
                     if (!hit) {
-                        cache->clear();
                         InferenceConfiguration configuration;
+                        std::shared_ptr<PreparedInference> prepared;
                         if (readCacheableSnapshot(routed_model,configuration.model_bytes)) {
                             SHORTHAND_PHASE_SCOPE(session_prepare);
                             std::string error;
-                            cache->session_=backend->prepare(routed_model,configuration,error);
-                            if (cache->session_) {
-                                cache->model_=routed_model;
-                                cache->fingerprint_=fingerprint;
-                                ++cache->preparations_;
+                            prepared.reset(backend->prepare(routed_model,configuration,error).release());
+                        }
+                        std::shared_ptr<PreparedInference> stale;
+                        {
+                            std::lock_guard<std::mutex> guard(cache->mutex_);
+                            if (prepared) {
+                                if (cache->session_ && sameModel(cache->model_,routed_model) &&
+                                    cache->fingerprint_==fingerprint) {
+                                    session=cache->session_;
+                                    preparations=cache->preparations_;
+                                    hit=true;
+                                    stale=std::move(prepared);
+                                } else {
+                                    stale=std::move(cache->session_);
+                                    cache->session_=prepared;
+                                    cache->model_=routed_model;
+                                    cache->fingerprint_=fingerprint;
+                                    preparations=++cache->preparations_;
+                                    session=std::move(prepared);
+                                }
+                            } else {
+                                stale=std::move(cache->session_);
+                                cache->fingerprint_=PreparedInferenceCache::FileFingerprint{};
+                                cache->model_=ModelSpec{};
                             }
                         }
+                        stale.reset();
                     }
-                    if (cache->session_) {
+                    if (session) {
                         SHORTHAND_PHASE_NEXT(backend_other);
                         auto result=output
-                            ? cache->session_->runInto(input,output,output_elements)
-                            : cache->session_->run(input); // Public finite/shape checks remain mandatory.
+                            ? session->runInto(input,output,output_elements)
+                            : session->run(input); // Public finite/shape checks remain mandatory.
                         SHORTHAND_PHASE_NEXT(runtime_telemetry);
                         result.evidence_json_fragment=std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":")+
-                            (hit?"true":"false")+",\"preparations\":"+std::to_string(cache->preparations_)+
+                            (hit?"true":"false")+",\"preparations\":"+std::to_string(preparations)+
                             ",\"route_cache_hit\":"+(resolved.cache_hit?"true":"false")+
                             ",\"hardware_probes\":"+std::to_string(resolved.hardware_probes)+
                             ",\"preallocated_output\":"+(output?"true":"false")+"}";
-                        if (result.status!=InferenceStatus::Success) cache->clear();
+                        if (result.status!=InferenceStatus::Success) {
+                            std::shared_ptr<PreparedInference> stale;
+                            {
+                                std::lock_guard<std::mutex> guard(cache->mutex_);
+                                if (cache->session_==session) {
+                                    stale=std::move(cache->session_);
+                                    cache->snapshot_.clear();
+                                    cache->model_=ModelSpec{};
+                                }
+                            }
+                            stale.reset();
+                        }
                         return attachHardwareEvidence(std::move(result),route);
                     }
                     // Memory loading rejects external-data models. They retain
