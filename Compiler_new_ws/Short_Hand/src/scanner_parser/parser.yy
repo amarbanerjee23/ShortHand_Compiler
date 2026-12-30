@@ -583,7 +583,7 @@ EXPRESSION_RULE:
         if (consumed_int32_min) {
             $$ = located($2, @$);
         } else {
-            $$ = located(new AST_UNARY_EXPRESSION_RULE($2, "-"), @$);
+            $$ = located(new AST_UNARY_EXPRESSION_RULE($2,"-"), @$);
         }
     }
     | '(' EXPRESSION_RULE ')' { $$=$2; located($$, @$); }

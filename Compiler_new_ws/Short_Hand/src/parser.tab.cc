@@ -3309,7 +3309,7 @@ yyreduce:
         if (consumed_int32_min) {
             (yyval.expression) = located((yyvsp[0].expression), (yyloc));
         } else {
-            (yyval.expression) = located(new AST_UNARY_EXPRESSION_RULE((yyvsp[0].expression), "-"), (yyloc));
+            (yyval.expression) = located(new AST_UNARY_EXPRESSION_RULE((yyvsp[0].expression),"-"), (yyloc));
         }
     }
 #line 3316 "parser.tab.cc"
