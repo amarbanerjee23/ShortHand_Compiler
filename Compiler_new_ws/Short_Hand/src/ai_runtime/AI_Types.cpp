@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cctype>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
 
 namespace shorthand::ai {
@@ -18,9 +19,9 @@ BackendKind parseBackendKind(const std::string &v){ auto s=norm(v); if(s=="tenso
 std::string backendKindToString(BackendKind k){ switch(k){ case BackendKind::TensorRT:return "tensorrt"; case BackendKind::OnnxRuntimeTensorRT:return "onnxruntime_tensorrt"; case BackendKind::OnnxRuntimeCUDA:return "onnxruntime_cuda"; case BackendKind::OnnxRuntimeCPU:return "onnxruntime_cpu"; case BackendKind::OpenVINO:return "openvino"; case BackendKind::LibTorch:return "libtorch"; case BackendKind::LlamaCpp:return "llamacpp"; case BackendKind::Fallback:return "fallback";} return "fallback"; }
 std::string modelFormatToString(ModelFormat f){ switch(f){ case ModelFormat::Onnx:return "onnx"; case ModelFormat::TensorRTEngine:return "engine"; case ModelFormat::TorchScript:return "torchscript"; case ModelFormat::OpenVINOIR:return "openvino_ir"; case ModelFormat::GGUF:return "gguf"; case ModelFormat::Unknown:return "unknown";} return "unknown"; }
 std::string inferenceStatusToString(InferenceStatus s){ switch(s){ case InferenceStatus::Success:return "success"; case InferenceStatus::NotExecuted:return "not_executed"; case InferenceStatus::BackendUnavailable:return "backend_unavailable"; case InferenceStatus::InvalidInput:return "invalid_input"; case InferenceStatus::RuntimeError:return "runtime_error";} return "runtime_error"; }
-std::vector<int64_t> parseShapeCsv(const std::string &csv){ std::vector<int64_t> r; if(norm(trim(csv))=="dynamic") return r; std::stringstream ss(csv); std::string t; while(std::getline(ss,t,',')){ int64_t value=0; if(!parseInt64NoThrow(t,value)) return {}; r.push_back(value); } return r; }
+std::vector<int64_t> parseShapeCsv(const std::string &csv){ std::vector<int64_t> r; const std::string trimmed=trim(csv); if(trimmed.empty()||norm(trimmed)=="dynamic"||trimmed.back()==',') return r; std::stringstream ss(csv); std::string t; while(std::getline(ss,t,',')){ int64_t value=0; if(!parseInt64NoThrow(t,value)) return {}; r.push_back(value); } return r; }
 std::vector<float> parseFloatCsv(const std::string &csv){ std::vector<float> r; std::stringstream ss(csv); std::string t; while(std::getline(ss,t,',')){ float value=0.0f; if(!parseFloatNoThrow(t,value)) return {}; r.push_back(value); } return r; }
-size_t productOfShape(const std::vector<int64_t> &s){ size_t p=1; for(auto d:s){ if(d<=0) return 0; p*=static_cast<size_t>(d); } return s.empty()?0:p; }
+size_t productOfShape(const std::vector<int64_t> &s){ if(s.empty()) return 0; size_t p=1; for(auto d:s){ if(d<=0 || static_cast<uint64_t>(d)>std::numeric_limits<size_t>::max()/p) return 0; p*=static_cast<size_t>(d); } return p; }
 bool validateShape(const std::vector<int64_t> &s){ return !s.empty() && productOfShape(s)>0; }
 bool validateInputMatchesShape(const TensorBuffer &i){ const auto n=productOfShape(i.spec.shape); if(n==0) return false; if(i.hasF32()) return i.f32Data()!=nullptr && i.f32Size()==n; if(!i.i8_data.empty()) return i.i8_data.size()==n; return true; }
 bool backendSupportsFormat(const BackendCapabilities &c, ModelFormat f){ switch(f){ case ModelFormat::Onnx:return c.supports_onnx; case ModelFormat::TensorRTEngine:return c.supports_engine; case ModelFormat::TorchScript:return c.supports_torchscript; case ModelFormat::OpenVINOIR:return c.supports_openvino_ir; case ModelFormat::GGUF:return c.supports_gguf; case ModelFormat::Unknown:return false;} return false; }

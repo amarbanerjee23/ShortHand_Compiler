@@ -1,3 +1,6 @@
+#ifndef SHORTHAND_RUNTIME_PRIVATE_IMPLEMENTATION
+#define SHORTHAND_RUNTIME_PRIVATE_IMPLEMENTATION 1
+#endif
 #include "ShorthandRuntime.h"
 #include "RuntimePhaseProfile.h"
 
@@ -10,9 +13,11 @@
 #include "ai_runtime/AI_Runtime.h"
 #endif
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -162,21 +167,27 @@ std::string prometheus_label_escape(const std::string &value) {
     return out;
 }
 
+bool parse_positive_ll(const std::string &token, long long &out) {
+    if (token.empty()) return false;
+    errno = 0;
+    char *end = nullptr;
+    long long value = std::strtoll(token.c_str(), &end, 10);
+    if (errno != 0 || end == token.c_str() || *end != '\0' || value <= 0) return false;
+    out = value;
+    return true;
+}
+
 std::vector<long long> parse_shape(const std::string &csv) {
+    if (csv.empty() || csv.back() == ',') return {};
     std::vector<long long> out;
     std::stringstream ss(csv);
     std::string token;
     while (std::getline(ss, token, ',')) {
-        char *end = nullptr;
-        long long value = std::strtoll(token.c_str(), &end, 10);
-        if (end == token.c_str() || value <= 0) return {};
+        long long value = 0;
+        if (!parse_positive_ll(token, value)) return {};
         out.push_back(value);
     }
     return out;
-}
-
-bool shape_is_valid(const std::string &csv) {
-    return !parse_shape(csv).empty();
 }
 
 long long shape_product(const std::vector<long long> &shape) {
@@ -184,16 +195,21 @@ long long shape_product(const std::vector<long long> &shape) {
     long long product = 1;
     for (long long dim : shape) {
         if (dim <= 0) return 0;
+        if (dim > std::numeric_limits<long long>::max() / product) return 0;
         product *= dim;
     }
     return product;
 }
 
+bool shape_is_valid(const std::string &csv) {
+    return shape_product(parse_shape(csv)) > 0;
+}
+
 long long declared_element_count(const TensorRecord &tensor) {
     if (!tensor.total_elements.empty()) {
-        char *end = nullptr;
-        long long value = std::strtoll(tensor.total_elements.c_str(), &end, 10);
-        if (end != tensor.total_elements.c_str() && value > 0) return value;
+        long long value = 0;
+        if (!parse_positive_ll(tensor.total_elements, value)) return 0;
+        return value;
     }
     return shape_product(parse_shape(tensor.shape));
 }
