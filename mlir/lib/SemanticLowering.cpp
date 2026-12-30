@@ -355,7 +355,7 @@ struct Generator {
             auto aot=aotModels.find(i.model_name);
             if(aot!=aotModels.end()) {
                 const auto &a=*aot->second;
-                auto status=c.call(aotSymbol(a),b.getI32Type(),{input,c.integer(a.batch*a.inputs,64),output,c.integer(a.batch*a.outputs,64),aotWorkspace,c.integer(a.batch*a.outputs,64)}).getResult();
+                auto status=c.call(aotSymbol(a),b.getI32Type(),{input,c.integer(a.inputElements(),64),output,c.integer(a.outputElements(),64),aotWorkspace,c.integer(a.workspaceElements(),64)}).getResult();
                 failureIf(boolValue(status),"SHD7030","AOT inference rejected buffers, data, CPU policy or FP environment");
             } else inferTensorBuffers(c,models.at(i.model_name),input,output,
                 [&](Value bad,StringRef reason){failureIf(bad,"SHD7030",reason);});
@@ -407,9 +407,32 @@ struct Generator {
                 models[m.name]->setAttr("shorthand.execution",b.getStringAttr("experimental_aot_f32_v1"));
                 models[m.name]->setAttr("shorthand.snapshot_sha256",b.getStringAttr(m.aot->sha256));
                 models[m.name]->setAttr("shorthand.artifact_symbol",b.getStringAttr(aotSymbol(*m.aot)));
-                models[m.name]->setAttr("shorthand.workspace_elements",b.getI64IntegerAttr(m.aot->batch*m.aot->outputs));
+                models[m.name]->setAttr("shorthand.workspace_elements",b.getI64IntegerAttr(m.aot->workspaceElements()));
+                models[m.name]->setAttr("shorthand.aot_layers",b.getI64IntegerAttr(m.aot->layers.empty()?1:m.aot->layers.size()));
+                if(m.aot_dispatch) {
+                    models[m.name]->setAttr("shorthand.dispatch_backend",b.getStringAttr(m.aot_dispatch->backend));
+                    models[m.name]->setAttr("shorthand.dispatch_reason",b.getStringAttr(m.aot_dispatch->reason));
+                    if(m.aot_dispatch->has_cost_estimate) {
+                        models[m.name]->setAttr("shorthand.estimated_aot_us",b.getF64FloatAttr(m.aot_dispatch->estimated_aot_us));
+                        models[m.name]->setAttr("shorthand.estimated_ort_us",b.getF64FloatAttr(m.aot_dispatch->estimated_ort_us));
+                        models[m.name]->setAttr("shorthand.cost_threshold",b.getF64FloatAttr(m.aot_dispatch->cost_threshold));
+                    }
+                }
                 emitAffineKernel(c,*m.aot);
-            } else if(p.aot_mode==sir::AotMode::Hybrid) models[m.name]->setAttr("shorthand.execution",b.getStringAttr("requires_real_backend_validation"));
+            } else if(p.aot_mode==sir::AotMode::Hybrid) {
+                if(m.aot_dispatch) {
+                    models[m.name]->setAttr("shorthand.execution",b.getStringAttr(m.aot_dispatch->has_cost_estimate?"onnxruntime_cpu_cost_dispatch":"requires_real_backend_validation"));
+                    models[m.name]->setAttr("shorthand.dispatch_backend",b.getStringAttr(m.aot_dispatch->backend));
+                    models[m.name]->setAttr("shorthand.dispatch_reason",b.getStringAttr(m.aot_dispatch->reason));
+                    if(m.aot_dispatch->has_cost_estimate) {
+                        models[m.name]->setAttr("shorthand.estimated_aot_us",b.getF64FloatAttr(m.aot_dispatch->estimated_aot_us));
+                        models[m.name]->setAttr("shorthand.estimated_ort_us",b.getF64FloatAttr(m.aot_dispatch->estimated_ort_us));
+                        models[m.name]->setAttr("shorthand.cost_threshold",b.getF64FloatAttr(m.aot_dispatch->cost_threshold));
+                    }
+                } else {
+                    models[m.name]->setAttr("shorthand.execution",b.getStringAttr("requires_real_backend_validation"));
+                }
+            }
         }
         for(const auto &t:p.tensors) { auto ty=tensorType(t.shape,t.element_type); if(!ty) return failure(); tensors[t.name]=ty; global("__sh_tensor_"+t.name,tensorStorage(ty)); global("__sh_tensor_ready_"+t.name,b.getI1Type()); }
         for(const auto &d:p.contracts) {
@@ -450,7 +473,7 @@ struct Generator {
                 std::size_t size=0;
                 if(s.kind==S::Kind::Infer) {
                     auto a=aotModels.find(p.inferences[s.declaration].model_name);
-                    if(a!=aotModels.end()) size=a->second->batch*a->second->outputs;
+                    if(a!=aotModels.end()) size=a->second->workspaceElements();
                 }
                 for(const auto &v:s.body) size=std::max(size,workspaceSize(v));
                 for(const auto &v:s.alternative) size=std::max(size,workspaceSize(v));

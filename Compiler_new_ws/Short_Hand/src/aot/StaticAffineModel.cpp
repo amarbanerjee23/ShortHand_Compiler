@@ -1,6 +1,7 @@
 #include "StaticAffineModel.h"
 #include "../module/Sha256.h"
 #include "../runtime/ImmutableOnnxEnvelope.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -11,7 +12,7 @@
 
 namespace shorthand::aot {
 namespace {
-constexpr std::size_t maxBytes=16*1024*1024,maxElements=65536,maxWeights=1024*1024;
+constexpr std::size_t maxBytes=16*1024*1024,maxElements=65536,maxWeights=1024*1024,maxTotalWeights=4*1024*1024,maxLayers=64;
 void require(bool value,const char *reason) { if(!value) throw std::runtime_error(reason); }
 struct Budget { std::size_t fields=0,weights=0; };
 struct Field { unsigned number=0,wire=0; std::uint64_t integer=0; std::string_view bytes; };
@@ -162,14 +163,45 @@ Constant constant(std::string_view data,Budget &budget) {
         }
     }
     name(c.name); require(element==1,"FP32 constant required"); const auto count=product(c.dims,maxWeights);
-    require(count<=maxWeights+1024-budget.weights,"aggregate constant element limit exceeded"); budget.weights+=count;
+    require(count<=maxTotalWeights-budget.weights,"aggregate constant element limit exceeded"); budget.weights+=count;
     require(raw.empty()!=c.values.empty(),"exactly one FP32 constant encoding required");
     if(!raw.empty()) { require(raw.size()==count*4,"raw constant length mismatch"); floats(raw); }
     require(c.values.size()==count,"constant element count mismatch"); return c;
 }
-struct Node { std::string op; std::vector<std::string> input,output; bool attributes=false; };
+struct Attr {
+    std::string name;
+    std::uint64_t type=0;
+    float f=0.0f;
+    std::int64_t i=0;
+    std::string s;
+    bool has_f=false,has_i=false,has_s=false,unsupported=false;
+};
+Attr attribute(std::string_view data,Budget &budget) {
+    Message m(data,budget); Attr a;
+    while(m.more()) {
+        auto f=m.next();
+        if(f.number!=7 && f.number!=8 && f.number!=9 && f.number!=10 && f.number!=11 && f.number!=14 && f.number!=15 && f.number!=23) m.one(f);
+        switch(f.number) {
+        case 1: a.name=text(f); break;
+        case 2: wire(f,5); a.f=fp32(f.bytes); a.has_f=true; break;
+        case 3: wire(f,0); a.i=static_cast<std::int64_t>(f.integer); a.has_i=true; break;
+        case 4: wire(f,2); a.s=std::string(f.bytes); a.has_s=true; break;
+        case 13: (void)text(f); break;
+        case 20: wire(f,0); a.type=f.integer; break;
+        default: a.unsupported=true; break; // Envelope already validated closed dependency containers.
+        }
+    }
+    name(a.name);
+    return a;
+}
+struct Node {
+    std::string op;
+    std::vector<std::string> input,output;
+    std::vector<Attr> attrs;
+    bool attributes=false,has_unsupported_attr=false;
+};
 Node node(std::string_view data,Budget &budget) {
-    Message m(data,budget); Node result; std::set<std::string> keys;
+    Message m(data,budget); Node result; std::set<std::string> keys,attrNames;
     while(m.more()) {
         auto f=m.next(); if(f.number!=1 && f.number!=2 && f.number!=5 && f.number!=9) m.one(f);
         switch(f.number) {
@@ -177,7 +209,15 @@ Node node(std::string_view data,Budget &budget) {
         case 2: require(result.output.size()<16,"node output bound exceeded"); result.output.push_back(text(f)); break;
         case 3: case 6: (void)text(f); break;
         case 4: result.op=text(f); break;
-        case 5: wire(f,2); result.attributes=true; break; // Envelope checks nested dependencies; a backend must validate semantics.
+        case 5: {
+            wire(f,2); result.attributes=true;
+            require(result.attrs.size()<32,"node attribute bound exceeded");
+            auto parsed=attribute(f.bytes,budget);
+            require(attrNames.insert(parsed.name).second,"duplicate node attribute");
+            if(parsed.unsupported) result.has_unsupported_attr=true;
+            result.attrs.push_back(std::move(parsed));
+            break;
+        }
         case 7: require(text(f).empty(),"custom operator domains are forbidden"); break;
         case 9: metadata(f,budget,keys); break;
         default: require(false,"unknown node field or device configuration");
@@ -230,7 +270,7 @@ Graph model(std::string_view bytes,Budget &budget) {
             while(opset.more()) {
                 auto o=opset.next(); opset.one(o);
                 if(o.number==1) require(text(o).empty(),"standard ONNX domain required");
-                else if(o.number==2) { wire(o,0); require(o.integer==13,"opset 13 required"); version=true; }
+                else if(o.number==2) { wire(o,0); require(o.integer>=13 && o.integer<=21,"opset 13 through 21 required"); version=true; }
                 else require(false,"unknown opset field");
             }
             require(version,"missing opset version"); foundOpset=true; break;
@@ -252,28 +292,157 @@ ImportResult inspectStaticAffine(std::vector<unsigned char> snapshot) {
         Budget budget; const std::string_view bytes(reinterpret_cast<const char *>(snapshot.data()),snapshot.size());
         auto g=model(bytes,budget); const auto &input=g.input[0],&output=g.output[0];
         result.model.batch_=input.dims[0]; result.model.inputs_=input.dims[1]; result.model.outputs_=output.dims[1];
+        result.model.input_rows_=input.dims[0]; result.model.input_cols_=input.dims[1];
+        result.model.output_rows_=output.dims[0]; result.model.output_cols_=output.dims[1];
         result.model.sha256_=crypto::sha256(std::string(bytes));
         result.model.snapshot_=std::move(snapshot);
-        if(g.nodes.size()!=2 || g.constants.size()!=2 || g.nodes[0].op!="MatMul" || g.nodes[1].op!="Add" ||
-           g.nodes[0].attributes || g.nodes[1].attributes || g.nodes[0].input.size()!=2 || g.nodes[1].input.size()!=2 ||
-           g.nodes[0].output.size()!=1 || g.nodes[1].output.size()!=1) {
+        auto delegate=[&](const std::string &why) {
             result.disposition=ImportDisposition::RequiresBackendValidation;
-            result.reason="outside bounded MatMul+Add subset; real backend validation required"; return result;
-        }
-        const auto &mm=g.nodes[0],&add=g.nodes[1];
-        require(input.dims[0]==output.dims[0],"affine batch shape mismatch");
+            result.reason=why;
+            return result;
+        };
         std::map<std::string,const Constant *> constants;
         for(const auto &c:g.constants) constants.emplace(c.name,&c);
-        require(mm.input[0]==input.name && constants.count(mm.input[1]),"unsupported MatMul wiring");
-        const auto *weights=constants.at(mm.input[1]);
-        const auto *bias=g.constants[0].name==weights->name?&g.constants[1]:&g.constants[0];
-        require(((add.input[0]==mm.output[0] && add.input[1]==bias->name) ||
-                 (add.input[1]==mm.output[0] && add.input[0]==bias->name)) && add.output[0]==output.name,"unsupported Add wiring");
-        require(weights->dims==std::vector<std::size_t>{input.dims[1],output.dims[1]} &&
-                bias->dims==std::vector<std::size_t>{output.dims[1]},"affine constant shape mismatch");
-        for(const auto &v:g.intermediate) require(v.name==mm.output[0] && v.dims==output.dims,"affine intermediate signature mismatch");
-        result.model.weights_=weights->values; result.model.bias_=bias->values;
-        result.disposition=ImportDisposition::Supported; result.reason="bounded static FP32 MatMul+Add";
+        std::set<std::string> used_constants;
+        std::map<std::string,std::vector<std::size_t>> produced_shapes;
+        std::string current_name=input.name;
+        std::vector<std::size_t> current_dims=input.dims;
+        produced_shapes[current_name]=current_dims;
+        std::vector<StaticAffineLayer> layers;
+        auto consumeOptionalBiasAdd=[&](std::size_t &idx,StaticAffineLayer &layer)->bool {
+            if(idx>=g.nodes.size() || g.nodes[idx].op!="Add") return true;
+            const auto &add=g.nodes[idx];
+            if(add.attributes || add.input.size()!=2 || add.output.size()!=1) return false;
+            const Constant *bias=nullptr;
+            if(add.input[0]==current_name && constants.count(add.input[1])) bias=constants.at(add.input[1]);
+            else if(add.input[1]==current_name && constants.count(add.input[0])) bias=constants.at(add.input[0]);
+            else require(false,"unsupported Add wiring");
+            require(bias->dims==std::vector<std::size_t>{layer.outputs} ||
+                    bias->dims==std::vector<std::size_t>{1,layer.outputs},"affine constant shape mismatch");
+            layer.bias=bias->values; layer.beta=1.0f;
+            used_constants.insert(bias->name);
+            current_name=add.output[0];
+            produced_shapes[current_name]=current_dims;
+            ++idx;
+            return true;
+        };
+        std::size_t idx=0;
+        while(idx<g.nodes.size()) {
+            if(layers.size()>=maxLayers) return delegate("layer count exceeds bounded MLP limit; real backend validation required");
+            const auto &n=g.nodes[idx];
+            StaticAffineLayer layer;
+            if(n.op=="MatMul") {
+                if(n.attributes || n.input.size()!=2 || n.output.size()!=1)
+                    return delegate("unsupported MatMul attributes or arity; real backend validation required");
+                require(n.input[0]==current_name && constants.count(n.input[1]),"unsupported MatMul wiring");
+                const auto *weights=constants.at(n.input[1]);
+                require(weights->dims.size()==2 && weights->dims[0]==current_dims[1],"affine constant shape mismatch");
+                const std::size_t m_dim=current_dims[0],k_dim=current_dims[1],n_dim=weights->dims[1];
+                require(m_dim>0 && m_dim<=1024 && n_dim>0 && n_dim<=1024 && m_dim*n_dim<=maxElements,"layer output shape limit exceeded");
+                layer.m=m_dim; layer.inputs=k_dim; layer.outputs=n_dim;
+                layer.weights=weights->values;
+                used_constants.insert(weights->name);
+                current_name=n.output[0]; current_dims={m_dim,n_dim}; produced_shapes[current_name]=current_dims;
+                ++idx;
+                if(!consumeOptionalBiasAdd(idx,layer))
+                    return delegate("unsupported Add attributes or arity; real backend validation required");
+            } else if(n.op=="Gemm") {
+                if(n.has_unsupported_attr || (n.input.size()!=2 && n.input.size()!=3) || n.output.size()!=1)
+                    return delegate("unsupported Gemm attributes or arity; real backend validation required");
+                for(const auto &a:n.attrs) {
+                    if(a.unsupported) return delegate("unsupported Gemm attribute '"+a.name+"'; real backend validation required");
+                    if(a.name=="alpha") {
+                        if((a.type!=0 && a.type!=1) || a.has_i || a.has_s) return delegate("unsupported Gemm alpha attribute type; real backend validation required");
+                        layer.alpha=a.has_f?a.f:0.0f;
+                    } else if(a.name=="beta") {
+                        if((a.type!=0 && a.type!=1) || a.has_i || a.has_s) return delegate("unsupported Gemm beta attribute type; real backend validation required");
+                        layer.beta=a.has_f?a.f:0.0f;
+                    } else if(a.name=="transA") {
+                        if((a.type!=0 && a.type!=2) || a.has_f || a.has_s) return delegate("unsupported Gemm transA attribute type; real backend validation required");
+                        const auto v=a.has_i?a.i:0; require(v==0 || v==1,"invalid Gemm transA attribute"); layer.trans_a=(v==1);
+                    } else if(a.name=="transB") {
+                        if((a.type!=0 && a.type!=2) || a.has_f || a.has_s) return delegate("unsupported Gemm transB attribute type; real backend validation required");
+                        const auto v=a.has_i?a.i:0; require(v==0 || v==1,"invalid Gemm transB attribute"); layer.trans_b=(v==1);
+                    } else {
+                        return delegate("unsupported Gemm attribute '"+a.name+"'; real backend validation required");
+                    }
+                }
+                require(n.input[0]==current_name && constants.count(n.input[1]),"unsupported Gemm wiring");
+                const std::size_t m_dim=layer.trans_a?current_dims[1]:current_dims[0];
+                const std::size_t k_dim=layer.trans_a?current_dims[0]:current_dims[1];
+                const auto *weights=constants.at(n.input[1]);
+                require(weights->dims.size()==2,"affine constant shape mismatch");
+                std::size_t n_dim=0;
+                if(!layer.trans_b) { require(weights->dims[0]==k_dim,"affine constant shape mismatch"); n_dim=weights->dims[1]; }
+                else { require(weights->dims[1]==k_dim,"affine constant shape mismatch"); n_dim=weights->dims[0]; }
+                require(m_dim>0 && m_dim<=1024 && n_dim>0 && n_dim<=1024 && m_dim*n_dim<=maxElements,"layer output shape limit exceeded");
+                layer.m=m_dim; layer.inputs=k_dim; layer.outputs=n_dim;
+                layer.weights=weights->values;
+                used_constants.insert(weights->name);
+                if(n.input.size()==3 && !n.input[2].empty()) {
+                    require(constants.count(n.input[2]),"unsupported Gemm bias wiring");
+                    const auto *bias=constants.at(n.input[2]);
+                    require(bias->dims==std::vector<std::size_t>{n_dim} ||
+                            bias->dims==std::vector<std::size_t>{1,n_dim},"affine constant shape mismatch");
+                    layer.bias=bias->values;
+                    used_constants.insert(bias->name);
+                }
+                current_name=n.output[0]; current_dims={m_dim,n_dim}; produced_shapes[current_name]=current_dims;
+                ++idx;
+                if(layer.bias.empty() && !consumeOptionalBiasAdd(idx,layer))
+                    return delegate("unsupported Add attributes or arity; real backend validation required");
+            } else {
+                return delegate("unsupported operator '"+n.op+"'; outside bounded FP32 MLP subset; real backend validation required");
+            }
+            if(idx<g.nodes.size() && (g.nodes[idx].op=="Relu" || g.nodes[idx].op=="Sigmoid" || g.nodes[idx].op=="Gelu")) {
+                const auto &act=g.nodes[idx];
+                if(act.input.size()!=1 || act.output.size()!=1 || act.input[0]!=current_name)
+                    return delegate("unsupported "+act.op+" wiring; real backend validation required");
+                if(act.op=="Relu") {
+                    if(act.attributes) return delegate("unsupported Relu attributes; real backend validation required");
+                    layer.activation=ActivationKind::Relu;
+                } else if(act.op=="Sigmoid") {
+                    if(act.attributes) return delegate("unsupported Sigmoid attributes; real backend validation required");
+                    layer.activation=ActivationKind::Sigmoid;
+                } else {
+                    if(act.has_unsupported_attr) return delegate("unsupported Gelu attributes; real backend validation required");
+                    layer.activation=ActivationKind::Gelu;
+                    for(const auto &a:act.attrs) {
+                        if(a.name=="approximate" && !a.unsupported && (a.type==0 || a.type==3) && !a.has_f && !a.has_i) {
+                            if(a.s.empty() || a.s=="none") layer.activation=ActivationKind::Gelu;
+                            else if(a.s=="tanh") layer.activation=ActivationKind::GeluTanh;
+                            else return delegate("unsupported Gelu approximate mode '"+a.s+"'; real backend validation required");
+                        } else {
+                            return delegate("unsupported Gelu attribute '"+a.name+"'; real backend validation required");
+                        }
+                    }
+                }
+                current_name=act.output[0];
+                produced_shapes[current_name]=current_dims;
+                ++idx;
+            }
+            layers.push_back(std::move(layer));
+        }
+        require(!layers.empty(),"empty MLP graph");
+        require(current_name==output.name,"unsupported graph output wiring");
+        require(current_dims==output.dims,"affine batch shape mismatch");
+        require(used_constants.size()==g.constants.size(),"unused graph initializer");
+        for(const auto &v:g.intermediate) {
+            auto found=produced_shapes.find(v.name);
+            require(found!=produced_shapes.end() && found->second==v.dims,"affine intermediate signature mismatch");
+        }
+        const std::size_t out_elems=output.dims[0]*output.dims[1];
+        std::size_t max_intermediate=0;
+        for(std::size_t i=0;i+1<layers.size();++i) max_intermediate=std::max(max_intermediate,layers[i].m*layers[i].outputs);
+        const std::size_t scratch=layers.size()==1?out_elems:(out_elems+(layers.size()==2?max_intermediate:2*max_intermediate));
+        result.model.scratch_elements_=scratch;
+        result.model.layers_=std::move(layers);
+        if(result.model.layers_.size()==1) {
+            result.model.weights_=result.model.layers_[0].weights;
+            result.model.bias_=result.model.layers_[0].bias;
+        }
+        result.disposition=ImportDisposition::Supported;
+        result.reason=result.model.layers_.size()==1?"bounded static FP32 affine":("bounded static FP32 "+std::to_string(result.model.layers_.size())+"-layer MLP");
     } catch(const std::runtime_error &error) {
         result=ImportResult{}; result.reason=error.what();
     }

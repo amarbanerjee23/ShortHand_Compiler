@@ -7,8 +7,10 @@
 #include "aot/PrepareAot.h"
 #endif
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <optional>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,11 +60,30 @@ struct ParsedSourceUnit {
 };
 
 static void print_usage() {
-    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file]\n");
+    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file] [--aot-cost-threshold ratio]\n");
 }
 
-static bool has_output_arg(int argc, char *argv[]) {
-    return argc == 5 && !strcmp(argv[3], "--output");
+static bool parse_cli_options(int argc, char *argv[], std::string &output_path, std::optional<double> &aot_cost_threshold) {
+    bool seen_output = false, seen_threshold = false;
+    for (int i = 3; i < argc; ) {
+        if (!strcmp(argv[i], "--output")) {
+            if (seen_output || i + 1 >= argc) return false;
+            output_path = argv[i + 1];
+            seen_output = true;
+            i += 2;
+        } else if (!strcmp(argv[i], "--aot-cost-threshold")) {
+            if (seen_threshold || i + 1 >= argc) return false;
+            char *end = nullptr;
+            const double val = std::strtod(argv[i + 1], &end);
+            if (!end || *end != '\0' || !std::isfinite(val) || val < 0.0) return false;
+            aot_cost_threshold = val;
+            seen_threshold = true;
+            i += 2;
+        } else {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool supported_mode(const std::string &mode) {
@@ -302,7 +323,9 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (argc != 3 && !has_output_arg(argc, argv)) {
+    std::string output_path;
+    std::optional<double> aot_cost_threshold;
+    if (!parse_cli_options(argc, argv, output_path, aot_cost_threshold)) {
         fprintf(stderr, "Invalid arguments.\n");
         print_usage();
         return 1;
@@ -311,6 +334,11 @@ int main(int argc, char *argv[])
     std::string mode(argv[2]);
     if (!supported_mode(mode)) {
         fprintf(stderr, "Unsupported mode: %s\n", argv[2]);
+        print_usage();
+        return 1;
+    }
+    if (aot_cost_threshold && mode != "compile-aot" && mode != "compile-hybrid") {
+        fprintf(stderr, "--aot-cost-threshold is only valid with compile-aot or compile-hybrid.\n");
         print_usage();
         return 1;
     }
@@ -332,13 +360,13 @@ int main(int argc, char *argv[])
             unsigned line = 1;
             std::ostringstream generated;
             if (!shorthand::enterprise::lowerValueSource(argv[1], program, error, line) ||
-                ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error)) ||
+                ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error, aot_cost_threshold)) ||
                 !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
                 std::cerr << argv[1] << ':' << line << ":1: error: [SHD6002] " << error << '\n';
                 return 1;
             }
-            if (has_output_arg(argc, argv)) {
-                std::ofstream out(argv[4], std::ios::binary);
+            if (!output_path.empty()) {
+                std::ofstream out(output_path, std::ios::binary);
                 out << generated.str();
                 if (!out.good()) { std::cerr << "Could not write MLIR compilation output\n"; return 1; }
             } else std::cout << generated.str();
@@ -360,16 +388,16 @@ int main(int argc, char *argv[])
                     argv[1], line, code.c_str(), message.c_str(), line, line);
             return 1;
         }
-        if (has_output_arg(argc, argv)) {
-            std::ofstream out(argv[4]);
+        if (!output_path.empty()) {
+            std::ofstream out(output_path);
             if (!out) {
-                fprintf(stderr, "Could not open output file: %s\n", argv[4]);
+                fprintf(stderr, "Could not open output file: %s\n", output_path.c_str());
                 return 1;
             }
             shorthand::enterprise::writeSummaryJson(summary, out);
             out << '\n';
             if (!out.good()) {
-                fprintf(stderr, "Could not write output file: %s\n", argv[4]);
+                fprintf(stderr, "Could not write output file: %s\n", output_path.c_str());
                 return 1;
             }
         } else {
@@ -471,16 +499,16 @@ int main(int argc, char *argv[])
                                   "package-sbom requires a valid non-negative SOURCE_DATE_EPOCH");
                 return finish_with(1);
             }
-            if (has_output_arg(argc, argv)) {
-                std::ofstream out(argv[4]);
+            if (!output_path.empty()) {
+                std::ofstream out(output_path);
                 if (!out) {
-                    fprintf(stderr, "Could not open output file: %s\n", argv[4]);
+                    fprintf(stderr, "Could not open output file: %s\n", output_path.c_str());
                     return finish_with(1);
                 }
                 resolver.writePackageSbom(created_timestamp, out);
                 out << '\n';
                 if (!out.good()) {
-                    fprintf(stderr, "Could not write output file: %s\n", argv[4]);
+                    fprintf(stderr, "Could not write output file: %s\n", output_path.c_str());
                     return finish_with(1);
                 }
             } else {
@@ -514,15 +542,15 @@ int main(int argc, char *argv[])
         std::string error;
         std::ostringstream generated;
         if (!bridge.build(libraries, entry.program, path, program, error) ||
-            ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error)) ||
+            ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error, aot_cost_threshold)) ||
                 !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
             std::cerr << path << ":1:1: error: [SHD6002] " << error << " [range 1:1-1:1]\n";
             return finish_with(1);
         }
-        if (has_output_arg(argc, argv)) {
-            std::ofstream out(argv[4], std::ios::binary);
+        if (!output_path.empty()) {
+            std::ofstream out(output_path, std::ios::binary);
             out << generated.str();
-            if (!out.good()) { std::cerr << "Could not write MLIR compilation output: " << argv[4] << '\n'; return finish_with(1); }
+            if (!out.good()) { std::cerr << "Could not write MLIR compilation output: " << output_path << '\n'; return finish_with(1); }
         } else std::cout << generated.str();
         return finish_with(0);
     }
@@ -532,10 +560,10 @@ int main(int argc, char *argv[])
        mode == "c3eco-workbook" || mode == "c3eco-migrate")
     {
         EvidenceEmitter emitter(path);
-        if (has_output_arg(argc, argv)) {
-            std::ofstream out(argv[4]);
+        if (!output_path.empty()) {
+            std::ofstream out(output_path);
             if (!out) {
-                fprintf(stderr, "Could not open output file: %s\n", argv[4]);
+                fprintf(stderr, "Could not open output file: %s\n", output_path.c_str());
                 return finish_with(1);
             }
             if (mode == "c3eco-check") emitter.writeCheck(entry.program, out);
