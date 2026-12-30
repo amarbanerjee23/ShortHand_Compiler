@@ -1,5 +1,6 @@
 #include "C3EcoAssessment.h"
 #include "C3EcoEvidenceIO.h"
+#include "../util/JsonEscape.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

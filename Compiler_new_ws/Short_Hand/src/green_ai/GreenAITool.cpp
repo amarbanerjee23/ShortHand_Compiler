@@ -1,3 +1,5 @@
+#include "../util/JsonEscape.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -44,23 +46,8 @@ static std::string toString(double v) {
     return os.str();
 }
 
-static std::string escapeJson(const std::string &in) {
-    std::ostringstream os;
-    for (size_t i = 0; i < in.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(in[i]);
-        if (c == '"') os << "\\\"";
-        else if (c == '\\') os << "\\\\";
-        else if (c == '\n') os << "\\n";
-        else if (c == '\r') os << "\\r";
-        else if (c == '\t') os << "\\t";
-        else if (c < 32) os << "\\u00" << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(c) << std::dec;
-        else os << in[i];
-    }
-    return os.str();
-}
-
 static void writeJsonKey(std::ostringstream &os, const std::string &key, bool prettyMode) {
-    os << '"' << escapeJson(key) << '"' << (prettyMode ? ": " : ":");
+    os << '"' << shorthand::util::jsonEscape(key) << '"' << (prettyMode ? ": " : ":");
 }
 
 static std::string json(const Value &v) {
@@ -69,7 +56,7 @@ static std::string json(const Value &v) {
         case Value::NIL: os << "null"; break;
         case Value::BOOL: os << (v.b ? "true" : "false"); break;
         case Value::NUMBER: os << toString(v.n); break;
-        case Value::STRING: os << '"' << escapeJson(v.s) << '"'; break;
+        case Value::STRING: os << '"' << shorthand::util::jsonEscape(v.s) << '"'; break;
         case Value::ARRAY:
             os << "[";
             for (size_t i = 0; i < v.a.size(); ++i) { if (i) os << ","; os << json(v.a[i]); }

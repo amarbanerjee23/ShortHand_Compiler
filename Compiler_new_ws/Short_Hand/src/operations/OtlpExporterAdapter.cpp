@@ -11,6 +11,7 @@ int main() {
 
 #else
 
+#include "../util/JsonEscape.h"
 #include <operations/AdapterUtils.h>
 
 #include <cerrno>
@@ -236,26 +237,6 @@ bool loadSnapshot(const Config &config, std::string &snapshot, std::string &sour
     return true;
 }
 
-std::string jsonEscape(const std::string &value) {
-    std::ostringstream out;
-    out << std::hex << std::setfill('0');
-    for (unsigned char c : value) {
-        switch (c) {
-            case '"': out << "\\\""; break;
-            case '\\': out << "\\\\"; break;
-            case '\b': out << "\\b"; break;
-            case '\f': out << "\\f"; break;
-            case '\n': out << "\\n"; break;
-            case '\r': out << "\\r"; break;
-            case '\t': out << "\\t"; break;
-            default:
-                if (c < 0x20) out << "\\u" << std::setw(4) << static_cast<unsigned>(c);
-                else out << static_cast<char>(c);
-        }
-    }
-    return out.str();
-}
-
 std::uint64_t fnv1a(const std::string &value, std::uint64_t seed) {
     std::uint64_t hash = seed;
     for (unsigned char c : value) {
@@ -282,7 +263,7 @@ std::string buildOtlpPayload(const Config &config, const std::string &snapshot, 
 
     std::ostringstream out;
     out << "{\"resourceSpans\":[{\"resource\":{\"attributes\":["
-        << "{\"key\":\"service.name\",\"value\":{\"stringValue\":\"" << jsonEscape(config.service_name) << "\"}},"
+        << "{\"key\":\"service.name\",\"value\":{\"stringValue\":\"" << shorthand::util::jsonEscape(config.service_name) << "\"}},"
         << "{\"key\":\"service.version\",\"value\":{\"stringValue\":\"1.0.0\"}},"
         << "{\"key\":\"telemetry.sdk.name\",\"value\":{\"stringValue\":\"shorthand-otlp-exporter\"}}"
         << "]},\"scopeSpans\":[{\"scope\":{\"name\":\"shorthand.runtime.otlp_exporter\",\"version\":\"1.0.0\"},"
@@ -294,7 +275,7 @@ std::string buildOtlpPayload(const Config &config, const std::string &snapshot, 
         << ",\"attributes\":["
         << "{\"key\":\"shorthand.runtime.snapshot.schema\",\"value\":{\"stringValue\":\"" << kSnapshotSchema << "\"}},"
         << "{\"key\":\"shorthand.runtime.snapshot.source\",\"value\":{\"stringValue\":\"" << source << "\"}},"
-        << "{\"key\":\"shorthand.runtime.snapshot\",\"value\":{\"stringValue\":\"" << jsonEscape(snapshot) << "\"}}"
+        << "{\"key\":\"shorthand.runtime.snapshot\",\"value\":{\"stringValue\":\"" << shorthand::util::jsonEscape(snapshot) << "\"}}"
         << "],\"status\":{\"code\":1}}]}]}]}";
     return out.str();
 }

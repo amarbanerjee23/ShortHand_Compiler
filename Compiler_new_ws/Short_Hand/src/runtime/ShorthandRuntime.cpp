@@ -1,5 +1,6 @@
 #include "ShorthandRuntime.h"
 #include "RuntimePhaseProfile.h"
+#include "../util/JsonEscape.h"
 
 #ifndef SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
 #define SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE 0
@@ -142,16 +143,6 @@ bool blank(const char *value) { return s(value).empty(); }
     return enabled!="0" && enabled!="false" && enabled!="no" && enabled!="off";
 }
 
-std::string json_escape(const std::string &value) {
-    std::string out;
-    for (char c : value) {
-        if (c == '"' || c == '\\') { out += '\\'; out += c; }
-        else if (c == '\n') out += "\\n";
-        else out += c;
-    }
-    return out;
-}
-
 std::string prometheus_label_escape(const std::string &value) {
     std::string out;
     for (char c : value) {
@@ -241,30 +232,30 @@ std::string build_compiled_infer_bridge_request(const ModelRecord &model,
                                                 const std::string &reason) {
     std::ostringstream out;
     out << "{\"schema\":\"shorthand.runtime.compiled_infer_bridge_request.v1\""
-        << ",\"status\":\"" << json_escape(status_name(status)) << "\""
+        << ",\"status\":\"" << shorthand::util::jsonEscape(status_name(status)) << "\""
         << ",\"bridge_status\":\"candidate_request_only\""
         << ",\"execution_ready\":false"
-        << ",\"reason\":\"" << json_escape(reason) << "\""
+        << ",\"reason\":\"" << shorthand::util::jsonEscape(reason) << "\""
         << ",\"runtime_target\":\"AI_Runtime\""
         << ",\"input_buffer_required\":true"
-        << ",\"model\":{\"name\":\"" << json_escape(model.name)
-        << "\",\"format\":\"" << json_escape(model.format)
-        << "\",\"path\":\"" << json_escape(model.path)
-        << "\",\"task\":\"" << json_escape(model.task)
-        << "\",\"precision\":\"" << json_escape(model.precision)
-        << "\",\"input_shape\":\"" << json_escape(model.input_shape)
-        << "\",\"output_shape\":\"" << json_escape(model.output_shape)
-        << "\",\"backend_preference\":\"" << json_escape(backend) << "\"}"
-        << ",\"input\":{\"name\":\"" << json_escape(input.name)
-        << "\",\"element_type\":\"" << json_escape(input.element_type)
-        << "\",\"shape\":\"" << json_escape(input.shape)
-        << "\",\"rank\":\"" << json_escape(input.rank)
-        << "\",\"total_elements\":\"" << json_escape(input.total_elements) << "\"}"
-        << ",\"output\":{\"name\":\"" << json_escape(output.name)
-        << "\",\"element_type\":\"" << json_escape(output.element_type)
-        << "\",\"shape\":\"" << json_escape(output.shape)
-        << "\",\"rank\":\"" << json_escape(output.rank)
-        << "\",\"total_elements\":\"" << json_escape(output.total_elements) << "\"}}";
+        << ",\"model\":{\"name\":\"" << shorthand::util::jsonEscape(model.name)
+        << "\",\"format\":\"" << shorthand::util::jsonEscape(model.format)
+        << "\",\"path\":\"" << shorthand::util::jsonEscape(model.path)
+        << "\",\"task\":\"" << shorthand::util::jsonEscape(model.task)
+        << "\",\"precision\":\"" << shorthand::util::jsonEscape(model.precision)
+        << "\",\"input_shape\":\"" << shorthand::util::jsonEscape(model.input_shape)
+        << "\",\"output_shape\":\"" << shorthand::util::jsonEscape(model.output_shape)
+        << "\",\"backend_preference\":\"" << shorthand::util::jsonEscape(backend) << "\"}"
+        << ",\"input\":{\"name\":\"" << shorthand::util::jsonEscape(input.name)
+        << "\",\"element_type\":\"" << shorthand::util::jsonEscape(input.element_type)
+        << "\",\"shape\":\"" << shorthand::util::jsonEscape(input.shape)
+        << "\",\"rank\":\"" << shorthand::util::jsonEscape(input.rank)
+        << "\",\"total_elements\":\"" << shorthand::util::jsonEscape(input.total_elements) << "\"}"
+        << ",\"output\":{\"name\":\"" << shorthand::util::jsonEscape(output.name)
+        << "\",\"element_type\":\"" << shorthand::util::jsonEscape(output.element_type)
+        << "\",\"shape\":\"" << shorthand::util::jsonEscape(output.shape)
+        << "\",\"rank\":\"" << shorthand::util::jsonEscape(output.rank)
+        << "\",\"total_elements\":\"" << shorthand::util::jsonEscape(output.total_elements) << "\"}}";
     return out.str();
 }
 
@@ -289,7 +280,7 @@ std::string build_typed_buffer_bridge_request(const ModelRecord &model,
     std::ostringstream out;
     out << "{\"schema\":\"shorthand.runtime.typed_infer_buffer_bridge_request.v1\""
         << ",\"parent_schema\":\"shorthand.runtime.compiled_infer_bridge_request.v1\""
-        << ",\"status\":\"" << json_escape(status_name(status)) << "\""
+        << ",\"status\":\"" << shorthand::util::jsonEscape(status_name(status)) << "\""
         << ",\"bridge_status\":\"" << bridge_status << "\""
         << ",\"execution_ready\":" << (execution_ready ? "true" : "false")
         << ",\"runtime_target\":\"AI_Runtime\""
@@ -299,19 +290,19 @@ std::string build_typed_buffer_bridge_request(const ModelRecord &model,
         << ",\"output_capacity\":" << output_capacity
         << ",\"expected_output_elements\":" << expected_output_elements
         << ",\"output_count\":" << output_count
-        << ",\"reason\":\"" << json_escape(reason) << "\""
-        << ",\"model\":{\"name\":\"" << json_escape(model.name)
-        << "\",\"format\":\"" << json_escape(model.format)
-        << "\",\"path\":\"" << json_escape(model.path)
-        << "\",\"task\":\"" << json_escape(model.task)
-        << "\",\"precision\":\"" << json_escape(model.precision)
-        << "\",\"backend_preference\":\"" << json_escape(backend) << "\"}"
-        << ",\"input\":{\"name\":\"" << json_escape(input.name)
-        << "\",\"element_type\":\"" << json_escape(input.element_type)
-        << "\",\"shape\":\"" << json_escape(input.shape) << "\"}"
-        << ",\"output\":{\"name\":\"" << json_escape(output.name)
-        << "\",\"element_type\":\"" << json_escape(output.element_type)
-        << "\",\"shape\":\"" << json_escape(output.shape) << "\"}}";
+        << ",\"reason\":\"" << shorthand::util::jsonEscape(reason) << "\""
+        << ",\"model\":{\"name\":\"" << shorthand::util::jsonEscape(model.name)
+        << "\",\"format\":\"" << shorthand::util::jsonEscape(model.format)
+        << "\",\"path\":\"" << shorthand::util::jsonEscape(model.path)
+        << "\",\"task\":\"" << shorthand::util::jsonEscape(model.task)
+        << "\",\"precision\":\"" << shorthand::util::jsonEscape(model.precision)
+        << "\",\"backend_preference\":\"" << shorthand::util::jsonEscape(backend) << "\"}"
+        << ",\"input\":{\"name\":\"" << shorthand::util::jsonEscape(input.name)
+        << "\",\"element_type\":\"" << shorthand::util::jsonEscape(input.element_type)
+        << "\",\"shape\":\"" << shorthand::util::jsonEscape(input.shape) << "\"}"
+        << ",\"output\":{\"name\":\"" << shorthand::util::jsonEscape(output.name)
+        << "\",\"element_type\":\"" << shorthand::util::jsonEscape(output.element_type)
+        << "\",\"shape\":\"" << shorthand::util::jsonEscape(output.shape) << "\"}}";
     return out.str();
 }
 
@@ -320,11 +311,11 @@ const std::string &materialize_last_infer_telemetry_json() {
         last_infer_telemetry_json.clear();
         last_infer_telemetry_json.reserve(128 + last_infer_ai_telemetry_fragment.size());
         last_infer_telemetry_json += "{\"schema\":\"shorthand.runtime.infer_telemetry.v1\",\"status\":\"";
-        last_infer_telemetry_json += json_escape(status_name(last_infer_status));
+        last_infer_telemetry_json += shorthand::util::jsonEscape(status_name(last_infer_status));
         last_infer_telemetry_json += "\",\"backend\":\"";
-        last_infer_telemetry_json += json_escape(last_infer_backend);
+        last_infer_telemetry_json += shorthand::util::jsonEscape(last_infer_backend);
         last_infer_telemetry_json += "\",\"reason\":\"";
-        last_infer_telemetry_json += json_escape(last_infer_reason);
+        last_infer_telemetry_json += shorthand::util::jsonEscape(last_infer_reason);
         if (!last_infer_ai_telemetry_fragment.empty()) {
             last_infer_telemetry_json += "\",\"ai_runtime_telemetry\":";
             last_infer_telemetry_json += last_infer_ai_telemetry_fragment;
@@ -544,9 +535,9 @@ extern "C" const char *short_runtime_observability_json(void) {
         << ",\"infer_not_executed\":" << stats.infer_not_executed
         << ",\"infer_backend_unavailable\":" << stats.infer_backend_unavailable
         << ",\"infer_invalid_input\":" << stats.infer_invalid_input
-        << ",\"last_status\":\"" << json_escape(status_name(last_infer_status)) << "\""
-        << ",\"last_backend\":\"" << json_escape(last_infer_backend) << "\""
-        << ",\"last_reason\":\"" << json_escape(last_infer_reason) << "\""
+        << ",\"last_status\":\"" << shorthand::util::jsonEscape(status_name(last_infer_status)) << "\""
+        << ",\"last_backend\":\"" << shorthand::util::jsonEscape(last_infer_backend) << "\""
+        << ",\"last_reason\":\"" << shorthand::util::jsonEscape(last_infer_reason) << "\""
         << ",\"infer_bridge_request\":" << bridge_json << "}";
     observability_json_cache = out.str();
     return observability_json_cache.c_str();
@@ -590,7 +581,7 @@ extern "C" const char *short_runtime_otlp_spans_json(void) {
         << ",\"resource\":{\"service.name\":\"shorthand-runtime\"}"
         << ",\"spans\":[{\"name\":\"short_ai_infer\""
         << ",\"kind\":\"INTERNAL\""
-        << ",\"status\":\"" << json_escape(status_name(last_infer_status)) << "\""
+        << ",\"status\":\"" << shorthand::util::jsonEscape(status_name(last_infer_status)) << "\""
         << ",\"attributes\":{"
         << "\"runtime.models\":" << models.size()
         << ",\"runtime.tensors\":" << tensors.size()
@@ -601,8 +592,8 @@ extern "C" const char *short_runtime_otlp_spans_json(void) {
         << ",\"runtime.infer.not_executed\":" << stats.infer_not_executed
         << ",\"runtime.infer.backend_unavailable\":" << stats.infer_backend_unavailable
         << ",\"runtime.infer.invalid_input\":" << stats.infer_invalid_input
-        << ",\"runtime.last_backend\":\"" << json_escape(last_infer_backend) << "\""
-        << ",\"runtime.last_reason\":\"" << json_escape(last_infer_reason) << "\"}"
+        << ",\"runtime.last_backend\":\"" << shorthand::util::jsonEscape(last_infer_backend) << "\""
+        << ",\"runtime.last_reason\":\"" << shorthand::util::jsonEscape(last_infer_reason) << "\"}"
         << ",\"last_infer_telemetry\":" << telemetry_json
         << ",\"infer_bridge_request\":" << bridge_json
         << "}]}";
