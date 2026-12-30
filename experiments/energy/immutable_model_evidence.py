@@ -228,9 +228,15 @@ def replay(out, expected_digest):
         if row['available']:
             validate_run(name, mode, 'benchmark-1m', TRACE_ITERATIONS, traced=True)
             counts = trace_counts(raw)
-            require(counts['model_io_syscalls'] == 0 if mode == 'immutable' else
-                    counts['model_opens'] >= TRACE_ITERATIONS and counts['model_reads'] >= TRACE_ITERATIONS,
-                    'model-I/O trace contract or positive control failed')
+            if mode == 'immutable':
+                require(counts['model_io_syscalls'] == 0, 'model-I/O trace contract or positive control failed')
+            elif mode == 'mutable':
+                require(counts['model_io_syscalls'] >= TRACE_ITERATIONS and
+                        counts['model_opens'] == 0 and counts['model_reads'] == 0,
+                        'model-I/O trace contract or positive control failed')
+            else:
+                require(counts['model_opens'] >= TRACE_ITERATIONS and counts['model_reads'] >= TRACE_ITERATIONS,
+                        'model-I/O trace contract or positive control failed')
             trace_results.append(dict(**row, **counts))
         else:
             require(status['returncode'] != 0 and ('Operation not permitted' in error or 'Permission denied' in error), 'unqualified trace failure')

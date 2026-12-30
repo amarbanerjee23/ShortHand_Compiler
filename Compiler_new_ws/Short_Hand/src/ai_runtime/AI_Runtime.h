@@ -4,6 +4,7 @@
 #include "AI_Backend.h"
 #include "HardwareDiscovery.h"
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -13,19 +14,29 @@ struct TensorData { std::vector<int64_t> shape; std::vector<float> data; };
 
 namespace shorthand::ai {
 // Caller-owned, single-entry cache. Access must be serialized by the caller.
-// Only self-contained ONNX FP32 models <=16 MiB are cached. Each call rereads
-// and compares the complete model bytes, including in-place file replacements.
+// Only self-contained ONNX FP32 models <=16 MiB are cached. Warm calls validate
+// file identity and timestamps via stat metadata without rereading model bytes
+// or retaining duplicate model buffers in memory.
 class PreparedInferenceCache {
 public:
-    void clear() { session_.reset(); snapshot_.clear(); candidate_snapshot_.clear(); model_=ModelSpec{}; }
+    struct FileFingerprint {
+        std::uint64_t dev=0;
+        std::uint64_t ino=0;
+        std::uint64_t size=0;
+        std::int64_t mtime_ns=0;
+        std::int64_t ctime_ns=0;
+        bool valid=false;
+        bool operator==(const FileFingerprint &other) const {
+            return valid && other.valid && dev==other.dev && ino==other.ino &&
+                   size==other.size && mtime_ns==other.mtime_ns && ctime_ns==other.ctime_ns;
+        }
+    };
+    void clear() { session_.reset(); fingerprint_=FileFingerprint{}; model_=ModelSpec{}; }
     std::uint64_t preparations() const { return preparations_; }
 private:
     friend class AIRuntime;
     ModelSpec model_;
-    std::vector<unsigned char> snapshot_;
-    // Reuse comparison storage, but reread all bytes on every request. Together
-    // with snapshot_ this retains at most two 16 MiB model buffers.
-    std::vector<unsigned char> candidate_snapshot_;
+    FileFingerprint fingerprint_;
     std::unique_ptr<PreparedInference> session_;
     std::uint64_t preparations_=0;
 };

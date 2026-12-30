@@ -1,8 +1,38 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Stat-based ONNX prepared cache validation
+
+Replaced per-call full-file model rereads and persistent 32 MiB byte buffers (`snapshot_` and `candidate_snapshot_`) in `shorthand::ai::PreparedInferenceCache` (`Compiler_new_ws/Short_Hand/src/ai_runtime/AI_Runtime.h`, `AI_Runtime.cpp`) with a compact `FileFingerprint` `(dev, ino, size, mtime_ns, ctime_ns, valid)` validated via a single `stat` call on warm ONNX CPU cache hits. On cache misses, model bytes are read once into a transient local buffer inside `InferenceConfiguration::model_bytes` and freed immediately after `backend->prepare`.
+
+Measured before-and-after warm-call latency on a 16 MiB FP32 ONNX CPU model (`100` timed warm calls after cold load + 4 warmups; `strace` on `16` warm calls, `clang++ 18.1.3`, ONNX Runtime `1.30.0`, same host):
+
+| Entry point | Metric | Baseline (`4f87fc3`) | Updated (stat fingerprint) |
+|---|---|---:|---:|
+| `short_ai_infer_f32` (C ABI) | p50 latency | `4817.22 µs` | `28.25 µs` |
+| `short_ai_infer_f32` (C ABI) | p95 latency | `5434.36 µs` | `68.10 µs` |
+| `short_ai_infer_f32` (C ABI) | mean latency | `4881.92 µs` | `34.31 µs` |
+| `short_ai_infer_f32` (C ABI) | `.onnx` opens / reads / stats (16 warm calls) | `16 / 32 / 0` | `0 / 0 / 16` |
+| `AIRuntime::inferCachedInto` | p50 latency | `4623.25 µs` | `26.97 µs` |
+| `AIRuntime::inferCachedInto` | p95 latency | `5239.82 µs` | `73.50 µs` |
+| `AIRuntime::inferCachedInto` | mean latency | `4692.18 µs` | `34.90 µs` |
+| `AIRuntime::inferCachedInto` | `.onnx` opens / reads / stats (16 warm calls) | `16 / 32 / 0` | `0 / 0 / 16` |
+
+Verified locally:
+
+- `tests/ai_application/test_compiled_cache.py` (unmodified `test_compiled_cache.cpp`, including `content_change_with_preserved_mtime`, 16 MiB boundary, external weights, and concurrency)
+- `tests/ai_application/test_immutable_model.py` (unmodified `test_immutable_model.cpp`)
+- `tests/ai_application/test_runtime_phase_profile.py`
+- `tests/ai_application/test_cache_warm_no_reread.py` (new regression test verifying zero warm `.onnx` opens/reads for `short_ai_infer_f32` and `AIRuntime::inferCachedInto`, positive control detection, and preserved-`mtime` invalidation; confirmed failing against baseline)
+- `scripts/check_prepared_cache_sanitizers.sh` (ASan/UBSan/LSan on `shorthand_runtime`, compiled cache, immutable model, and workspace)
+- `experiments/energy/immutable_model_evidence.py` capture + SHA-256 replay + `experiments/energy/test_immutable_model_evidence.py`
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
