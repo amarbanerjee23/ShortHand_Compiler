@@ -7,36 +7,247 @@ inline void emitAffineKernel(CodeBuilder &c,const semantic_ir::AffineKernel &a) 
     using namespace mlir;
     auto &b=c.b;const auto name=aotSymbol(a);if(c.module.lookupSymbol(name)) return;
     OpBuilder::InsertionGuard guard(b);
+    constexpr std::size_t kVecWidth=8;
+    const std::size_t m=a.batch,kDim=a.inputs,n=a.outputs;
+    const std::size_t nPad=((n+kVecWidth-1)/kVecWidth)*kVecWidth;
+    const std::size_t fullCols=(n/kVecWidth)*kVecWidth;
+    const std::size_t remCols=n-fullCols;
+    const std::size_t mFull=(m/4)*4;
+    std::vector<float> paddedWeights(kDim*nPad,0.0f);
+    for(std::size_t ki=0;ki<kDim;++ki)
+        for(std::size_t col=0;col<n;++col) paddedWeights[ki*nPad+col]=a.weights[ki*n+col];
+    std::vector<float> paddedBias(nPad,0.0f);
+    for(std::size_t col=0;col<n;++col) paddedBias[col]=a.bias[col];
     auto constant=[&](StringRef suffix,const std::vector<float> &values){
         b.setInsertionPointToEnd(c.module.getBody());auto type=LLVM::LLVMArrayType::get(b.getF32Type(),values.size());
         auto data=DenseElementsAttr::get(RankedTensorType::get({static_cast<int64_t>(values.size())},b.getF32Type()),ArrayRef<float>(values));
         auto global=b.create<LLVM::GlobalOp>(c.loc,type,true,LLVM::Linkage::Private,name+suffix.str(),Attribute());
+        global.setAlignment(64);
         auto *block=new Block;global.getInitializerRegion().push_back(block);b.setInsertionPointToStart(block);
         auto value=b.create<LLVM::ConstantOp>(c.loc,type,data);b.create<LLVM::ReturnOp>(c.loc,value.getResult());return global;
     };
-    auto weights=constant("_weights",a.weights),bias=constant("_bias",a.bias);
+    auto weights=constant("_weights",paddedWeights),bias=constant("_bias",paddedBias);
+
+    // Internal compute kernel: sh_aot_v1_prepare proves input and workspace are disjoint.
+    auto kernelFn=c.function(name+"_kernel",c.voidTy(),{c.ptr(),c.ptr()});
+    kernelFn.setLinkage(LLVM::Linkage::Internal);
+    kernelFn.setArgAttr(0,"llvm.noalias",b.getUnitAttr());
+    kernelFn.setArgAttr(0,"llvm.readonly",b.getUnitAttr());
+    kernelFn.setArgAttr(1,"llvm.noalias",b.getUnitAttr());
+    auto *kEntry=c.entryBlock(kernelFn);
+    auto kBlock=[&](){auto *v=new Block;kernelFn.getBody().push_back(v);return v;};
+    b.setInsertionPointToStart(kEntry);
+    auto kInput=kEntry->getArgument(0),kWork=kEntry->getArgument(1);
+    auto wp=b.create<LLVM::AddressOfOp>(c.loc,weights).getResult();
+    auto bp=b.create<LLVM::AddressOfOp>(c.loc,bias).getResult();
+
+    auto emitColBlock=[&](Value rowBase,std::size_t numRows,Value colOffset,std::size_t vecWidth,std::size_t storeWidth,Block *&cur){
+        b.setInsertionPointToEnd(cur);
+        auto vecTy=VectorType::get({static_cast<int64_t>(vecWidth)},b.getF32Type());
+        auto zeroVec=b.create<LLVM::ZeroOp>(c.loc,vecTy).getResult();
+        auto poisonVec=b.create<LLVM::PoisonOp>(c.loc,vecTy).getResult();
+        llvm::SmallVector<Value,4> inRowBase,outRowBase;
+        for(std::size_t r=0;r<numRows;++r){
+            Value rIdx=r==0?rowBase:b.create<LLVM::AddOp>(c.loc,rowBase,c.integer(static_cast<int64_t>(r),64)).getResult();
+            inRowBase.push_back(b.create<LLVM::MulOp>(c.loc,rIdx,c.integer(static_cast<int64_t>(kDim),64)).getResult());
+            Value rowOut=b.create<LLVM::MulOp>(c.loc,rIdx,c.integer(static_cast<int64_t>(n),64)).getResult();
+            outRowBase.push_back(b.create<LLVM::AddOp>(c.loc,rowOut,colOffset).getResult());
+        }
+        auto *kHdr=kBlock(),*kBody=kBlock(),*kExit=kBlock();
+        kHdr->addArgument(b.getI64Type(),c.loc);
+        for(std::size_t r=0;r<numRows;++r) kHdr->addArgument(vecTy,c.loc);
+        llvm::SmallVector<Value,5> initArgs;
+        initArgs.push_back(c.integer(0,64));
+        for(std::size_t r=0;r<numRows;++r) initArgs.push_back(zeroVec);
+        b.create<LLVM::BrOp>(c.loc,initArgs,kHdr);
+
+        b.setInsertionPointToStart(kHdr);
+        auto ki=kHdr->getArgument(0);
+        auto kCond=b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ult,ki,c.integer(static_cast<int64_t>(kDim),64));
+        b.create<LLVM::CondBrOp>(c.loc,kCond,kBody,ValueRange{},kExit,ValueRange{});
+
+        b.setInsertionPointToStart(kBody);
+        auto wOff=b.create<LLVM::AddOp>(c.loc,b.create<LLVM::MulOp>(c.loc,ki,c.integer(static_cast<int64_t>(nPad),64)),colOffset).getResult();
+        auto wVec=b.create<LLVM::LoadOp>(c.loc,vecTy,c.gep(b.getF32Type(),wp,{wOff}));
+        wVec.setAlignment(32);
+        llvm::SmallVector<int32_t,8> splatMask(vecWidth,0);
+        auto idx0=c.integer(0,32);
+        llvm::SmallVector<Value,5> nextArgs;
+        nextArgs.push_back(b.create<LLVM::AddOp>(c.loc,ki,c.integer(1,64)).getResult());
+        // Strict increasing-k FP32 vector reduction; no fast-math, FMA, or reassociation.
+        for(std::size_t r=0;r<numRows;++r){
+            auto xi=b.create<LLVM::AddOp>(c.loc,inRowBase[r],ki).getResult();
+            auto xLoad=b.create<LLVM::LoadOp>(c.loc,b.getF32Type(),c.gep(b.getF32Type(),kInput,{xi}));
+            xLoad.setAlignment(4);
+            auto xIns=b.create<LLVM::InsertElementOp>(c.loc,poisonVec,xLoad.getResult(),idx0);
+            auto xVec=b.create<LLVM::ShuffleVectorOp>(c.loc,xIns.getResult(),poisonVec,splatMask);
+            auto prod=b.create<LLVM::FMulOp>(c.loc,xVec.getResult(),wVec.getResult());
+            auto acc=b.create<LLVM::FAddOp>(c.loc,kHdr->getArgument(1+r),prod.getResult());
+            nextArgs.push_back(acc.getResult());
+        }
+        b.create<LLVM::BrOp>(c.loc,nextArgs,kHdr);
+
+        b.setInsertionPointToStart(kExit);
+        auto bVec=b.create<LLVM::LoadOp>(c.loc,vecTy,c.gep(b.getF32Type(),bp,{colOffset}));
+        bVec.setAlignment(32);
+        for(std::size_t r=0;r<numRows;++r){
+            auto res=b.create<LLVM::FAddOp>(c.loc,kHdr->getArgument(1+r),bVec.getResult()).getResult();
+            if(storeWidth==vecWidth){
+                auto st=b.create<LLVM::StoreOp>(c.loc,res,c.gep(b.getF32Type(),kWork,{outRowBase[r]}));
+                st.setAlignment(4);
+            } else {
+                for(std::size_t lane=0;lane<storeWidth;++lane){
+                    auto elem=b.create<LLVM::ExtractElementOp>(c.loc,res,c.integer(static_cast<int64_t>(lane),32));
+                    Value dst=lane==0?outRowBase[r]:b.create<LLVM::AddOp>(c.loc,outRowBase[r],c.integer(static_cast<int64_t>(lane),64)).getResult();
+                    auto st=b.create<LLVM::StoreOp>(c.loc,elem.getResult(),c.gep(b.getF32Type(),kWork,{dst}));
+                    st.setAlignment(4);
+                }
+            }
+        }
+        cur=kExit;
+    };
+
+    auto emitColPair=[&](Value rowBase,std::size_t numRows,std::size_t tailWidth,std::size_t storeTail,Block *&cur){
+        b.setInsertionPointToEnd(cur);
+        auto vecTy0=VectorType::get({static_cast<int64_t>(kVecWidth)},b.getF32Type());
+        auto vecTy1=VectorType::get({static_cast<int64_t>(tailWidth)},b.getF32Type());
+        auto zero0=b.create<LLVM::ZeroOp>(c.loc,vecTy0).getResult();
+        auto zero1=b.create<LLVM::ZeroOp>(c.loc,vecTy1).getResult();
+        auto poison0=b.create<LLVM::PoisonOp>(c.loc,vecTy0).getResult();
+        auto poison1=b.create<LLVM::PoisonOp>(c.loc,vecTy1).getResult();
+        llvm::SmallVector<Value,4> inRowBase,outRowBase0,outRowBase1;
+        for(std::size_t r=0;r<numRows;++r){
+            Value rIdx=r==0?rowBase:b.create<LLVM::AddOp>(c.loc,rowBase,c.integer(static_cast<int64_t>(r),64)).getResult();
+            inRowBase.push_back(b.create<LLVM::MulOp>(c.loc,rIdx,c.integer(static_cast<int64_t>(kDim),64)).getResult());
+            Value rowOut=b.create<LLVM::MulOp>(c.loc,rIdx,c.integer(static_cast<int64_t>(n),64)).getResult();
+            outRowBase0.push_back(rowOut);
+            outRowBase1.push_back(b.create<LLVM::AddOp>(c.loc,rowOut,c.integer(static_cast<int64_t>(kVecWidth),64)).getResult());
+        }
+        auto *kHdr=kBlock(),*kBody=kBlock(),*kExit=kBlock();
+        kHdr->addArgument(b.getI64Type(),c.loc);
+        for(std::size_t r=0;r<numRows;++r) kHdr->addArgument(vecTy0,c.loc);
+        for(std::size_t r=0;r<numRows;++r) kHdr->addArgument(vecTy1,c.loc);
+        llvm::SmallVector<Value,9> initArgs;
+        initArgs.push_back(c.integer(0,64));
+        for(std::size_t r=0;r<numRows;++r) initArgs.push_back(zero0);
+        for(std::size_t r=0;r<numRows;++r) initArgs.push_back(zero1);
+        b.create<LLVM::BrOp>(c.loc,initArgs,kHdr);
+
+        b.setInsertionPointToStart(kHdr);
+        auto ki=kHdr->getArgument(0);
+        auto kCond=b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ult,ki,c.integer(static_cast<int64_t>(kDim),64));
+        b.create<LLVM::CondBrOp>(c.loc,kCond,kBody,ValueRange{},kExit,ValueRange{});
+
+        b.setInsertionPointToStart(kBody);
+        auto wOff0=b.create<LLVM::MulOp>(c.loc,ki,c.integer(static_cast<int64_t>(nPad),64)).getResult();
+        auto wOff1=b.create<LLVM::AddOp>(c.loc,wOff0,c.integer(static_cast<int64_t>(kVecWidth),64)).getResult();
+        auto wVec0=b.create<LLVM::LoadOp>(c.loc,vecTy0,c.gep(b.getF32Type(),wp,{wOff0}));
+        wVec0.setAlignment(32);
+        auto wVec1=b.create<LLVM::LoadOp>(c.loc,vecTy1,c.gep(b.getF32Type(),wp,{wOff1}));
+        wVec1.setAlignment(32);
+        llvm::SmallVector<int32_t,8> splatMask0(kVecWidth,0);
+        llvm::SmallVector<int32_t,8> splatMask1(tailWidth,0);
+        auto idx0=c.integer(0,32);
+        llvm::SmallVector<Value,4> next0,next1;
+        // Strict increasing-k FP32 vector reduction; no fast-math, FMA, or reassociation.
+        for(std::size_t r=0;r<numRows;++r){
+            auto xi=b.create<LLVM::AddOp>(c.loc,inRowBase[r],ki).getResult();
+            auto xLoad=b.create<LLVM::LoadOp>(c.loc,b.getF32Type(),c.gep(b.getF32Type(),kInput,{xi}));
+            xLoad.setAlignment(4);
+            auto xIns0=b.create<LLVM::InsertElementOp>(c.loc,poison0,xLoad.getResult(),idx0);
+            auto xVec0=b.create<LLVM::ShuffleVectorOp>(c.loc,xIns0.getResult(),poison0,splatMask0);
+            auto prod0=b.create<LLVM::FMulOp>(c.loc,xVec0.getResult(),wVec0.getResult());
+            next0.push_back(b.create<LLVM::FAddOp>(c.loc,kHdr->getArgument(1+r),prod0.getResult()).getResult());
+            auto xIns1=b.create<LLVM::InsertElementOp>(c.loc,poison1,xLoad.getResult(),idx0);
+            auto xVec1=b.create<LLVM::ShuffleVectorOp>(c.loc,xIns1.getResult(),poison1,splatMask1);
+            auto prod1=b.create<LLVM::FMulOp>(c.loc,xVec1.getResult(),wVec1.getResult());
+            next1.push_back(b.create<LLVM::FAddOp>(c.loc,kHdr->getArgument(1+numRows+r),prod1.getResult()).getResult());
+        }
+        llvm::SmallVector<Value,9> nextArgs;
+        nextArgs.push_back(b.create<LLVM::AddOp>(c.loc,ki,c.integer(1,64)).getResult());
+        for(auto v:next0) nextArgs.push_back(v);
+        for(auto v:next1) nextArgs.push_back(v);
+        b.create<LLVM::BrOp>(c.loc,nextArgs,kHdr);
+
+        b.setInsertionPointToStart(kExit);
+        auto bVec0=b.create<LLVM::LoadOp>(c.loc,vecTy0,c.gep(b.getF32Type(),bp,{c.integer(0,64)}));
+        bVec0.setAlignment(32);
+        auto bVec1=b.create<LLVM::LoadOp>(c.loc,vecTy1,c.gep(b.getF32Type(),bp,{c.integer(static_cast<int64_t>(kVecWidth),64)}));
+        bVec1.setAlignment(32);
+        for(std::size_t r=0;r<numRows;++r){
+            auto res0=b.create<LLVM::FAddOp>(c.loc,kHdr->getArgument(1+r),bVec0.getResult()).getResult();
+            auto st0=b.create<LLVM::StoreOp>(c.loc,res0,c.gep(b.getF32Type(),kWork,{outRowBase0[r]}));
+            st0.setAlignment(4);
+            auto res1=b.create<LLVM::FAddOp>(c.loc,kHdr->getArgument(1+numRows+r),bVec1.getResult()).getResult();
+            for(std::size_t lane=0;lane<storeTail;++lane){
+                auto elem=b.create<LLVM::ExtractElementOp>(c.loc,res1,c.integer(static_cast<int64_t>(lane),32));
+                Value dst=lane==0?outRowBase1[r]:b.create<LLVM::AddOp>(c.loc,outRowBase1[r],c.integer(static_cast<int64_t>(lane),64)).getResult();
+                auto st=b.create<LLVM::StoreOp>(c.loc,elem.getResult(),c.gep(b.getF32Type(),kWork,{dst}));
+                st.setAlignment(4);
+            }
+        }
+        cur=kExit;
+    };
+
+    auto emitRowGroup=[&](std::size_t rowBegin,std::size_t rowEnd,std::size_t rowStep,Block *&cur){
+        b.setInsertionPointToEnd(cur);
+        auto *rHdr=kBlock(),*rBody=kBlock(),*rExit=kBlock();
+        rHdr->addArgument(b.getI64Type(),c.loc);
+        b.create<LLVM::BrOp>(c.loc,ValueRange{c.integer(static_cast<int64_t>(rowBegin),64)},rHdr);
+        b.setInsertionPointToStart(rHdr);
+        auto row=rHdr->getArgument(0);
+        auto rCond=b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ult,row,c.integer(static_cast<int64_t>(rowEnd),64));
+        b.create<LLVM::CondBrOp>(c.loc,rCond,rBody,ValueRange{},rExit,ValueRange{});
+        Block *bodyCur=rBody;
+        b.setInsertionPointToEnd(bodyCur);
+        if(fullCols==kVecWidth && remCols>0 && remCols<=4){
+            emitColPair(row,rowStep,4,remCols,bodyCur);
+        } else {
+            if(fullCols>0){
+                if(fullCols==kVecWidth){
+                    emitColBlock(row,rowStep,c.integer(0,64),kVecWidth,kVecWidth,bodyCur);
+                } else {
+                    auto *cHdr=kBlock(),*cBody=kBlock(),*cExit=kBlock();
+                    cHdr->addArgument(b.getI64Type(),c.loc);
+                    b.create<LLVM::BrOp>(c.loc,ValueRange{c.integer(0,64)},cHdr);
+                    b.setInsertionPointToStart(cHdr);
+                    auto col=cHdr->getArgument(0);
+                    auto cCond=b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ult,col,c.integer(static_cast<int64_t>(fullCols),64));
+                    b.create<LLVM::CondBrOp>(c.loc,cCond,cBody,ValueRange{},cExit,ValueRange{});
+                    Block *colCur=cBody;
+                    emitColBlock(row,rowStep,col,kVecWidth,kVecWidth,colCur);
+                    b.setInsertionPointToEnd(colCur);
+                    b.create<LLVM::BrOp>(c.loc,ValueRange{b.create<LLVM::AddOp>(c.loc,col,c.integer(static_cast<int64_t>(kVecWidth),64)).getResult()},cHdr);
+                    bodyCur=cExit;
+                }
+            }
+            b.setInsertionPointToEnd(bodyCur);
+            if(remCols>0){
+                const std::size_t tailWidth=remCols<=4?4:kVecWidth;
+                emitColBlock(row,rowStep,c.integer(static_cast<int64_t>(fullCols),64),tailWidth,remCols,bodyCur);
+            }
+        }
+        b.setInsertionPointToEnd(bodyCur);
+        b.create<LLVM::BrOp>(c.loc,ValueRange{b.create<LLVM::AddOp>(c.loc,row,c.integer(static_cast<int64_t>(rowStep),64)).getResult()},rHdr);
+        cur=rExit;
+    };
+
+    Block *curBlock=kEntry;
+    if(mFull>0) emitRowGroup(0,mFull,4,curBlock);
+    if(mFull<m) emitRowGroup(mFull,m,1,curBlock);
+    b.setInsertionPointToEnd(curBlock);
+    b.create<LLVM::ReturnOp>(c.loc,ValueRange{});
+
     auto fn=c.function(name,b.getI32Type(),{c.ptr(),b.getI64Type(),c.ptr(),b.getI64Type(),c.ptr(),b.getI64Type()});
     auto *entry=c.entryBlock(fn);auto block=[&](){auto *v=new Block;fn.getBody().push_back(v);return v;};
-    auto *denied=block(),*outer=block(),*inner=block(),*multiply=block(),*store=block(),*commit=block();
-    outer->addArgument(b.getI64Type(),c.loc);inner->addArgument(b.getI64Type(),c.loc);inner->addArgument(b.getF32Type(),c.loc);
+    auto *denied=block(),*compute=block();
     b.setInsertionPointToStart(entry);auto input=entry->getArgument(0),output=entry->getArgument(2),workspace=entry->getArgument(4);
     auto status=c.call("sh_aot_v1_prepare",b.getI32Type(),{input,entry->getArgument(1),output,entry->getArgument(3),workspace,entry->getArgument(5),c.integer(a.batch*a.inputs,64),c.integer(a.batch*a.outputs,64)}).getResult();
-    auto wp=b.create<LLVM::AddressOfOp>(c.loc,weights),bp=b.create<LLVM::AddressOfOp>(c.loc,bias);auto zero=c.integer(0,64);
-    b.create<LLVM::CondBrOp>(c.loc,b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ne,status,c.integer(0)),denied,ValueRange{},outer,ValueRange{zero});
+    b.create<LLVM::CondBrOp>(c.loc,b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ne,status,c.integer(0)),denied,ValueRange{},compute,ValueRange{});
     b.setInsertionPointToStart(denied);b.create<LLVM::ReturnOp>(c.loc,status);
-    b.setInsertionPointToStart(outer);auto index=outer->getArgument(0);
-    auto row=b.create<LLVM::UDivOp>(c.loc,index,c.integer(a.outputs,64));auto column=b.create<LLVM::URemOp>(c.loc,index,c.integer(a.outputs,64));auto begin=b.create<LLVM::MulOp>(c.loc,row,c.integer(a.inputs,64));
-    auto fpzero=b.create<LLVM::ConstantOp>(c.loc,b.getF32Type(),b.getF32FloatAttr(0));
-    b.create<LLVM::CondBrOp>(c.loc,b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ult,index,c.integer(a.batch*a.outputs,64)),inner,ValueRange{zero,fpzero},commit,ValueRange{});
-    b.setInsertionPointToStart(inner);auto k=inner->getArgument(0),sum=inner->getArgument(1);
-    b.create<LLVM::CondBrOp>(c.loc,b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::ult,k,c.integer(a.inputs,64)),multiply,store);
-    b.setInsertionPointToStart(multiply);auto xi=b.create<LLVM::AddOp>(c.loc,begin,k);auto wi=b.create<LLVM::AddOp>(c.loc,b.create<LLVM::MulOp>(c.loc,k,c.integer(a.outputs,64)),column);
-    auto x=b.create<LLVM::LoadOp>(c.loc,b.getF32Type(),c.gep(b.getF32Type(),input,{xi.getResult()}));auto w=b.create<LLVM::LoadOp>(c.loc,b.getF32Type(),c.gep(b.getF32Type(),wp,{wi.getResult()}));
-    // Strict increasing-k FP32 reduction; no fast-math, FMA or reassociation.
-    auto product=b.create<LLVM::FMulOp>(c.loc,x,w);auto next=b.create<LLVM::FAddOp>(c.loc,sum,product);
-    b.create<LLVM::BrOp>(c.loc,ValueRange{b.create<LLVM::AddOp>(c.loc,k,c.integer(1,64)),next},inner);
-    b.setInsertionPointToStart(store);auto bv=b.create<LLVM::LoadOp>(c.loc,b.getF32Type(),c.gep(b.getF32Type(),bp,{column.getResult()}));auto result=b.create<LLVM::FAddOp>(c.loc,sum,bv);
-    b.create<LLVM::StoreOp>(c.loc,result,c.gep(b.getF32Type(),workspace,{index}));b.create<LLVM::BrOp>(c.loc,ValueRange{b.create<LLVM::AddOp>(c.loc,index,c.integer(1,64))},outer);
-    b.setInsertionPointToStart(commit);auto committed=c.call("sh_aot_v1_commit",b.getI32Type(),{output,entry->getArgument(3),workspace,entry->getArgument(5)}).getResult();b.create<LLVM::ReturnOp>(c.loc,committed);
+    b.setInsertionPointToStart(compute);
+    b.create<LLVM::CallOp>(c.loc,kernelFn,ValueRange{input,workspace});
+    auto committed=c.call("sh_aot_v1_commit",b.getI32Type(),{output,entry->getArgument(3),workspace,entry->getArgument(5)}).getResult();
+    b.create<LLVM::ReturnOp>(c.loc,committed);
 }
 }
