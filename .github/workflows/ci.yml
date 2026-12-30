@@ -48,7 +48,6 @@ jobs:
             libmlir-18-dev mlir-18-tools llvm-18-tools \
             clang \
             clang-format \
-            jq \
             cmake \
             ninja-build
 
@@ -88,6 +87,11 @@ jobs:
           bash scripts/check_toolchain_platform_contract.sh
           bash tests/ci/test_toolchain_platform_contract_negative.sh
           bash tests/ci/test_cmake_ctest_parity_negative.sh
+
+      - name: Ubuntu prerequisite parity guard
+        run: |
+          bash scripts/check_ubuntu_prerequisite_parity.sh
+          bash tests/ci/test_ubuntu_prerequisite_parity_negative.sh
 
       - name: Setup build infrastructure
         run: bash setup_build_infra.sh

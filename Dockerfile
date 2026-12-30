@@ -15,6 +15,10 @@ RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https
     clang \
     cmake \
     ninja-build \
+    libssl-dev \
+    openssl \
+    python3 \
+    jq \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 

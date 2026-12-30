@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 BUILD_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/build"
-INSTALL_HINT="sudo apt-get install -y build-essential make g++ flex bison libfl-dev llvm llvm-dev clang clang-format cmake ninja-build"
+INSTALL_HINT="sudo apt-get install -y build-essential make g++ flex bison libfl-dev llvm llvm-dev clang clang-format cmake ninja-build libssl-dev openssl python3 jq"
 
 UNAME_S="$(uname -s)"
 UNAME_M="$(uname -m)"
@@ -15,7 +15,7 @@ case "${UNAME_S}/${UNAME_M}" in
 esac
 
 missing=0
-for tool in make g++ bison flex llvm-config llc clang; do
+for tool in make g++ bison flex llvm-config llc clang cmake ninja python3 jq openssl; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "error: required tool missing: ${tool}" >&2
     missing=1
@@ -34,14 +34,44 @@ flex --version
 llvm-config --version
 llc --version | head -n 1
 clang --version | head -n 1
+cmake --version | head -n 1
+ninja --version
+python3 --version
+jq --version
+openssl version
+
+PROBE_DIR="$(mktemp -d)"
+trap 'rm -rf "${PROBE_DIR}"' EXIT
 
 echo "Checking Flex runtime linkage..."
-if ! printf 'int main(){return 0;}\n' | g++ -x c++ - -lfl -o /tmp/shorthand_check_flex_lib >/tmp/shorthand_check_flex_lib.out 2>/tmp/shorthand_check_flex_lib.err; then
+if ! printf 'int main(){return 0;}\n' | g++ -x c++ - -lfl -o "${PROBE_DIR}/check_flex_lib" >"${PROBE_DIR}/check_flex_lib.out" 2>"${PROBE_DIR}/check_flex_lib.err"; then
   echo "error: Flex runtime library is not linkable. On Ubuntu install libfl-dev." >&2
-  cat /tmp/shorthand_check_flex_lib.err >&2
+  echo "Ubuntu install hint: ${INSTALL_HINT}" >&2
+  cat "${PROBE_DIR}/check_flex_lib.err" >&2
   exit 1
 fi
-rm -f /tmp/shorthand_check_flex_lib /tmp/shorthand_check_flex_lib.out /tmp/shorthand_check_flex_lib.err
+
+echo "Checking OpenSSL 3.0 Crypto headers and linkage..."
+OPENSSL_PROBE_FLAGS=()
+if [[ -n "${OPENSSL_ROOT_DIR:-}" ]]; then
+  OPENSSL_PROBE_FLAGS+=("-I${OPENSSL_ROOT_DIR}/include" "-L${OPENSSL_ROOT_DIR}/lib")
+fi
+if ! g++ -x c++ - ${OPENSSL_PROBE_FLAGS[@]+"${OPENSSL_PROBE_FLAGS[@]}"} -lcrypto -o "${PROBE_DIR}/check_openssl_lib" >"${PROBE_DIR}/check_openssl_lib.out" 2>"${PROBE_DIR}/check_openssl_lib.err" <<'CPP'
+#include <openssl/evp.h>
+#include <openssl/opensslv.h>
+#if !defined(OPENSSL_VERSION_MAJOR) || OPENSSL_VERSION_MAJOR < 3
+#error "OpenSSL 3.0 or newer is required"
+#endif
+int main() {
+  return EVP_sha256() == nullptr ? 1 : 0;
+}
+CPP
+then
+  echo "error: OpenSSL 3.0 Crypto headers/library (-lcrypto) are missing or not linkable. On Ubuntu install libssl-dev." >&2
+  echo "Ubuntu install hint: ${INSTALL_HINT}" >&2
+  cat "${PROBE_DIR}/check_openssl_lib.err" >&2
+  exit 1
+fi
 
 # Production-supported ONNX Runtime CPU qualification is mandatory in the
 # Linux x86_64 CI lane. Provision the pinned SDK once at setup time so every

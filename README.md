@@ -62,6 +62,8 @@ The official build path requires:
 - `llc`
 - `clang`
 - CMake and Ninja for the CMake workflow
+- OpenSSL 3.0 Crypto development headers and CLI (`libssl-dev`, `openssl`)
+- Python 3 (`python3`) and `jq` for validation and qualification scripts
 
 On Ubuntu 24.04, the CI installs the expected tools with:
 
@@ -70,7 +72,8 @@ sudo apt-get update
 sudo apt-get install -y \
   build-essential make g++ flex bison libfl-dev \
   llvm llvm-dev clang clang-format \
-  cmake ninja-build
+  cmake ninja-build \
+  libssl-dev openssl python3 jq
 ```
 
 ShortHand does not commit Flex, LLVM, `llc`, compiler, or AI SDK binaries into the repository. See `docs/toolchain_policy.md` for the toolchain installation and CI caching policy.
