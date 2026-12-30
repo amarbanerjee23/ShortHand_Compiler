@@ -1,8 +1,35 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Diff-scoped C++ formatting enforcement in CI
+
+This change affects CI and local developer tooling only. It adds `scripts/check_cpp_format.sh` to enforce `.clang-format` on modified C++ lines under `Compiler_new_ws/Short_Hand/src/` (excluding generated parser/lexer files `lex.yy.c`, `parser.tab.cc`, and `parser.tab.hh`), wires it into `ubuntu-core` in `.github/workflows/ci.yml` with `fetch-depth: 0`, hardens `format-check` in `Compiler_new_ws/Short_Hand/src/Makefile` to fail when `clang-format` is missing while preserving `CLANG_FORMAT_STRICT=1`, adds `tests/ci/test_check_cpp_format.sh`, and documents local commands in `AGENTS.md`.
+
+No compiler, runtime, or performance behavior changed, and no new latency, energy, or power measurements were collected (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline checks passed locally:
+
+```bash
+bash tests/ci/test_check_cpp_format.sh
+bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+make -C Compiler_new_ws/Short_Hand/src format-check
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash scripts/check_cmake_ctest_parity.sh
+bash tests/ci/test_cmake_ctest_parity_negative.sh
+bash scripts/check_no_mandatory_test_skips.sh
+bash scripts/check_action_pinning.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
