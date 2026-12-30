@@ -116,7 +116,8 @@ RUNTIME_ABI_RENAME_DEFS := \
 	-Dshort_greenai_record_measurement=shimpl_greenai_record_measurement \
 	-Dshort_ai_infer=shimpl_ai_infer \
 	-Dshort_ai_infer_f32=shimpl_ai_infer_f32 \
-	-Dshort_ai_infer_legacy=shimpl_ai_infer_legacy
+	-Dshort_ai_infer_legacy=shimpl_ai_infer_legacy \
+	-Dshorthand_ai_infer_typed=shimpl_ai_infer_typed
 
 all: compiler
 

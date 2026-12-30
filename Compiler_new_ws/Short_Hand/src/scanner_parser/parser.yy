@@ -207,6 +207,7 @@ static std::string shorthand_decimal_text(double value) {
 %type <greenai_measure> GREENAI_MEASUREMENT
 %type <c3eco_decl> C3ECO_DECLARATION
 %type <infer_statement> INFER_STATEMENT
+%type <identifier_list> INFER_TENSOR_LIST INFER_MULTI_TENSOR_LIST INFER_OUTPUT_LIST
 %type <return_statement> RETURN_STATEMENT
 %type <string_val> BACKEND_NAME FORMAT_NAME PRECISION_NAME MQ_NAME DQ_NAME BOUNDARY_NAME C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE
 %type <expression> EXPRESSION_RULE
@@ -233,7 +234,7 @@ static std::string shorthand_decimal_text(double value) {
 %token MODEL FORMAT PATH TASK PRECISION INPUT_SHAPE OUTPUT_SHAPE BACKEND_PREFERENCE COMPACT QUALITY_GUARDRAIL
 %token GREENAI_CONTRACT_T FUNCTIONAL_UNIT SUCCESS_CRITERIA BOUNDARY MEASUREMENT_QUALITY DATA_QUALITY CARBON_FACTOR ENERGY_BUDGET_J CARBON_BUDGET_GCO2E EVIDENCE_RETENTION CLAIMS_MODE EVIDENCE_ONLY GREENAI_MEASURE INFER TENSOR
 %token CERTIFICATION_PROFILE CERTIFICATION WORKLOAD MEASUREMENT_PLAN AI_LIFECYCLE RAG_PIPELINE TOKEN_BUDGET MODEL_ROUTING GUARDRAILS
-%token INT8 FP16 FP32 BF16 INT4 FP64 ONNX ENGINE TORCHSCRIPT OPENVINO_IR GGUF TENSORRT ONNXRUNTIME_TENSORRT ONNXRUNTIME_CUDA ONNXRUNTIME_CPU OPENVINO LIBTORCH LLAMACPP FALLBACK
+%token INT8 UINT8 INT32 INT64 FP16 FP32 BF16 INT4 FP64 ONNX ENGINE TORCHSCRIPT OPENVINO_IR GGUF TENSORRT ONNXRUNTIME_TENSORRT ONNXRUNTIME_CUDA ONNXRUNTIME_CPU OPENVINO LIBTORCH LLAMACPP FALLBACK
 %token MQ1 MQ2 MQ3 MQ4 DQ1 DQ2 DQ3 DQ4 LOCATION CI_CD THIRDPARTY ACCELERATOR COMPUTE STORAGE NETWORK
 
 %%
@@ -398,7 +399,20 @@ RETURN_STATEMENT:
 
 INFER_STATEMENT:
       INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); }
-    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); };
+    | INFER IDENTIFIER '(' IDENTIFIER ')' ARROW '(' INFER_TENSOR_LIST ')' ';' { $$=located(new AST_INFER_STATEMENT(string($2),std::vector<std::string>{string($4)},*$8), @$); }
+    | INFER IDENTIFIER '(' INFER_MULTI_TENSOR_LIST ')' ARROW INFER_OUTPUT_LIST ';' { $$=located(new AST_INFER_STATEMENT(string($2),*$4,*$7), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); }
+    | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER '(' INFER_TENSOR_LIST ')' ';' { $$=located(new AST_INFER_STATEMENT(string($2),std::vector<std::string>{string($4)},*$8), @$); }
+    | INFER IDENTIFIER '(' INFER_MULTI_TENSOR_LIST ')' GREATER INFER_OUTPUT_LIST ';' { $$=located(new AST_INFER_STATEMENT(string($2),*$4,*$7), @$); };
+INFER_TENSOR_LIST:
+      IDENTIFIER { $$=shorthand_parser_allocation_registry().track(new std::vector<std::string>{string($1)}); }
+    | INFER_TENSOR_LIST ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); };
+INFER_MULTI_TENSOR_LIST:
+      IDENTIFIER ',' IDENTIFIER { $$=shorthand_parser_allocation_registry().track(new std::vector<std::string>{string($1),string($3)}); }
+    | INFER_MULTI_TENSOR_LIST ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); };
+INFER_OUTPUT_LIST:
+      IDENTIFIER { $$=shorthand_parser_allocation_registry().track(new std::vector<std::string>{string($1)}); }
+    | '(' INFER_TENSOR_LIST ')' { $$=$2; };
 
 TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';' {
     TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv=string($4).substr(1,string($4).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
@@ -431,11 +445,13 @@ TENSOR_VALUES: TENSOR_NUMBER { $$=shorthand_parser_allocation_registry().track(n
 TENSOR_NUMBER: INT_LITERAL { $$=$1.tensor; }
     | FLOAT_LITERAL { $$=$1; }
     | '-' INT_LITERAL %prec UMINUS { $$=-$2.tensor; }
-    | '-' FLOAT_LITERAL %prec UMINUS { $$=-$2; };
+    | '-' FLOAT_LITERAL %prec UMINUS { $$=-$2; }
+    | TRUE { $$=1.0; }
+    | FALSE { $$=0.0; };
 
 MODEL_DECLARATION: MODEL IDENTIFIER '{' { current_model=ModelDeclarationData(); current_model.name=$2; } MODEL_FIELD_LIST '}' ';' { $$=located(new AST_MODEL_DECLARATION(current_model), @$); };
 MODEL_FIELD_LIST: MODEL_FIELD_LIST MODEL_FIELD | %empty;
-MODEL_FIELD: FORMAT FORMAT_NAME ';' { current_model.format=$2; } | PATH STRING_LITERAL ';' { current_model.path=string($2).substr(1,string($2).size()-2); } | TASK STRING_LITERAL ';' { current_model.task=string($2).substr(1,string($2).size()-2); } | PRECISION PRECISION_NAME ';' { current_model.precision=$2; } | INPUT_SHAPE STRING_LITERAL ';' { current_model.input_shape=string($2).substr(1,string($2).size()-2); } | OUTPUT_SHAPE STRING_LITERAL ';' { current_model.output_shape=string($2).substr(1,string($2).size()-2); } | BACKEND_PREFERENCE BACKEND_LIST ';' | COMPACT TRUE ';' { current_model.compact=true; } | COMPACT FALSE ';' { current_model.compact=false; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string($2),">=",(double)$4}; };
+MODEL_FIELD: FORMAT FORMAT_NAME ';' { current_model.format=$2; } | PATH STRING_LITERAL ';' { current_model.path=string($2).substr(1,string($2).size()-2); } | TASK STRING_LITERAL ';' { current_model.task=string($2).substr(1,string($2).size()-2); } | PRECISION PRECISION_NAME ';' { current_model.precision=$2; } | INPUT_SHAPE STRING_LITERAL ';' { string shape_val=string($2).substr(1,string($2).size()-2); if(current_model.input_shape.empty()) current_model.input_shape=shape_val; current_model.input_shapes.push_back(shape_val); } | OUTPUT_SHAPE STRING_LITERAL ';' { string shape_val=string($2).substr(1,string($2).size()-2); if(current_model.output_shape.empty()) current_model.output_shape=shape_val; current_model.output_shapes.push_back(shape_val); } | BACKEND_PREFERENCE BACKEND_LIST ';' | COMPACT TRUE ';' { current_model.compact=true; } | COMPACT FALSE ';' { current_model.compact=false; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string($2),">=",(double)$4}; };
 BACKEND_LIST: BACKEND_LIST ',' BACKEND_NAME { current_model.backend_preference.push_back($3); } | BACKEND_NAME { current_model.backend_preference.push_back($1); };
 
 GREENAI_CONTRACT: GREENAI_CONTRACT_T IDENTIFIER '{' { current_contract=GreenAIContractData(); current_contract.name=$2; } CONTRACT_FIELD_LIST '}' ';' { $$=located(new AST_GREENAI_CONTRACT(current_contract), @$); };
@@ -485,7 +501,7 @@ C3ECO_IDENTIFIER_VALUE:
     | FALLBACK { $$=(char*)"fallback"; };
 
 FORMAT_NAME: ONNX {$$=(char*)"onnx";} | ENGINE {$$=(char*)"engine";} | TORCHSCRIPT {$$=(char*)"torchscript";} | OPENVINO_IR {$$=(char*)"openvino_ir";} | GGUF {$$=(char*)"gguf";};
-PRECISION_NAME: INT8 {$$=(char*)"int8";} | INT4 {$$=(char*)"int4";} | FP16 {$$=(char*)"fp16";} | FP32 {$$=(char*)"fp32";} | BF16 {$$=(char*)"bf16";} | FP64 {$$=(char*)"fp64";} | FLOAT {$$=(char*)"float";};
+PRECISION_NAME: INT8 {$$=(char*)"int8";} | UINT8 {$$=(char*)"uint8";} | INT4 {$$=(char*)"int4";} | INT32 {$$=(char*)"int32";} | INT64 {$$=(char*)"int64";} | BOOL {$$=(char*)"bool";} | FP16 {$$=(char*)"fp16";} | FP32 {$$=(char*)"fp32";} | BF16 {$$=(char*)"bf16";} | FP64 {$$=(char*)"fp64";} | FLOAT {$$=(char*)"float";};
 BACKEND_NAME: TENSORRT {$$=(char*)"tensorrt";} | ONNXRUNTIME_TENSORRT {$$=(char*)"onnxruntime_tensorrt";} | ONNXRUNTIME_CUDA {$$=(char*)"onnxruntime_cuda";} | ONNXRUNTIME_CPU {$$=(char*)"onnxruntime_cpu";} | OPENVINO {$$=(char*)"openvino";} | LIBTORCH {$$=(char*)"libtorch";} | LLAMACPP {$$=(char*)"llamacpp";} | FALLBACK {$$=(char*)"fallback";};
 MQ_NAME: MQ1 {$$=(char*)"MQ1";} | MQ2 {$$=(char*)"MQ2";} | MQ3 {$$=(char*)"MQ3";} | MQ4 {$$=(char*)"MQ4";};
 DQ_NAME: DQ1 {$$=(char*)"DQ1";} | DQ2 {$$=(char*)"DQ2";} | DQ3 {$$=(char*)"DQ3";} | DQ4 {$$=(char*)"DQ4";};

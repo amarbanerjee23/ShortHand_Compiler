@@ -35,7 +35,7 @@ struct Verifier {
     }
     bool scalar(T t) { return t==T::Int32||t==T::Bool||t==T::Float64||t==T::String; }
     bool numeric(T t) { return t==T::Int32||t==T::Float64; }
-    bool element(sir::ElementType t) { return t>=sir::ElementType::Float32&&t<=sir::ElementType::Int32; }
+    bool element(sir::ElementType t) { return t>=sir::ElementType::Float32&&t<=sir::ElementType::Bool; }
     bool backend(sir::BackendKind k) { return k>=sir::BackendKind::Fallback&&k<=sir::BackendKind::LlamaCpp; }
     bool condition(T t) { return t==T::Bool||t==T::Int32; }
     bool valueType(T t,const std::string &id) { return t==T::Composite ? composites.count(id)!=0 : scalar(t)&&id.empty(); }
@@ -257,7 +257,16 @@ struct Verifier {
                 case sir::ElementType::BFloat16: limit=3.3895313892515355e38; break;
                 case sir::ElementType::Int4: limit=8; break;
                 case sir::ElementType::Int8: limit=128; break;
+                case sir::ElementType::UInt8:
+                    if(v < 0 || v > 255 || std::trunc(v)!=v) return fail("tensor initializer is outside its exact element domain");
+                    continue;
                 case sir::ElementType::Int32: limit=2147483648.0; break;
+                case sir::ElementType::Int64:
+                    if(v < -9223372036854775808.0 || v >= 9223372036854775808.0 || std::trunc(v)!=v) return fail("tensor initializer is outside its exact element domain");
+                    continue;
+                case sir::ElementType::Bool:
+                    if(v != 0.0 && v != 1.0) return fail("tensor initializer is outside its exact element domain");
+                    continue;
                 default: return fail("unknown tensor element type");
                 }
                 bool integer=t.element_type==sir::ElementType::Int4||t.element_type==sir::ElementType::Int8||t.element_type==sir::ElementType::Int32;

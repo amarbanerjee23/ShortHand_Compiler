@@ -121,8 +121,10 @@ inline std::size_t hostMemoryMb() {
 inline bool precisionSupported(const BackendCapabilities &capability, const std::string &precision) {
     if (precision.empty() || capability.supported_precisions.empty()) return true;
     const std::string wanted = normalize(precision);
+    const ElementType wanted_type = parseElementType(wanted);
     for (const auto &candidate : capability.supported_precisions) {
         if (normalize(candidate) == wanted) return true;
+        if (wanted_type != ElementType::Unknown && parseElementType(candidate) == wanted_type) return true;
     }
     return false;
 }

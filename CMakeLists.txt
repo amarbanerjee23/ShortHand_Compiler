@@ -182,6 +182,7 @@ set(SHORTHAND_RUNTIME_ABI_RENAMES
   short_ai_infer=shimpl_ai_infer
   short_ai_infer_f32=shimpl_ai_infer_f32
   short_ai_infer_legacy=shimpl_ai_infer_legacy
+  shorthand_ai_infer_typed=shimpl_ai_infer_typed
 )
 set_source_files_properties(
   ${SRC_DIR}/runtime/ShorthandRuntime.cpp

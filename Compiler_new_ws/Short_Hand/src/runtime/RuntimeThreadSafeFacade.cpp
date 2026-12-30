@@ -77,6 +77,16 @@ int shimpl_ai_infer_f32(const char *model_name,
 int shimpl_ai_infer_legacy(const char *model_path,
                            const char *shape_csv,
                            const char *input_csv);
+int shimpl_ai_infer_typed(const char *model_name,
+                          int input_count,
+                          const char *const *input_names,
+                          const void *const *input_buffers,
+                          const int *input_element_counts,
+                          int output_count,
+                          const char *const *output_names,
+                          void *const *output_buffers,
+                          const int *output_capacities,
+                          int *output_element_counts);
 }
 
 namespace {
@@ -273,6 +283,24 @@ extern "C" int short_ai_infer_legacy(const char *model_path,
                                       const char *shape_csv,
                                       const char *input_csv) {
     return lockedInt([&] { return shimpl_ai_infer_legacy(model_path, shape_csv, input_csv); });
+}
+
+extern "C" int shorthand_ai_infer_typed(const char *model_name,
+                                        int input_count,
+                                        const char *const *input_names,
+                                        const void *const *input_buffers,
+                                        const int *input_element_counts,
+                                        int output_count,
+                                        const char *const *output_names,
+                                        void *const *output_buffers,
+                                        const int *output_capacities,
+                                        int *output_element_counts) {
+    return lockedInt([&] {
+        return shimpl_ai_infer_typed(model_name,
+                                     input_count, input_names, input_buffers, input_element_counts,
+                                     output_count, output_names, output_buffers, output_capacities,
+                                     output_element_counts);
+    });
 }
 
 namespace shorthand::runtime::immutable_v1 {

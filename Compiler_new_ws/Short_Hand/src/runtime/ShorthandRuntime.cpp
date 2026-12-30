@@ -10,6 +10,9 @@
 #include "ai_runtime/AI_Runtime.h"
 #endif
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -482,6 +485,127 @@ int execute_typed_buffer_through_ai_runtime(const ModelRecord &model,
                      model.name.c_str(), input.name.c_str(), output.name.c_str(), status_name(status).c_str(), backend.c_str(), reason.c_str(), *output_count);
     return status;
 }
+
+int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
+                                           const std::vector<const TensorRecord *> &input_records,
+                                           const void *const *input_buffers,
+                                           const int *input_element_counts,
+                                           const std::vector<const TensorRecord *> &output_records,
+                                           void *const *output_buffers,
+                                           const int *output_capacities,
+                                           int *output_element_counts,
+                                           const std::vector<long long> &expected_outputs) {
+    SHORTHAND_PHASE_SCOPE(descriptor_input);
+    std::vector<shorthand::runtime_bridge::RuntimeBridgeTensorInput> bridge_inputs;
+    std::vector<shorthand::runtime_bridge::RuntimeBridgeTensorInput> bridge_outputs;
+    bridge_inputs.reserve(input_records.size());
+    bridge_outputs.reserve(output_records.size());
+    for (const auto *rec : input_records) bridge_inputs.push_back(bridge_tensor_input(*rec));
+    for (const auto *rec : output_records) bridge_outputs.push_back(bridge_tensor_input(*rec));
+
+    auto model_spec = shorthand::runtime_bridge::buildModelSpecMulti(
+        bridge_model_input(model), bridge_inputs, bridge_outputs);
+    model_spec.allow_fallback = false;
+
+    std::vector<shorthand::ai::TensorBuffer> inputs;
+    inputs.reserve(input_records.size());
+    for (std::size_t i = 0; i < input_records.size(); ++i) {
+        inputs.push_back(shorthand::runtime_bridge::buildTypedInputTensorBuffer(
+            bridge_inputs[i], input_buffers[i], input_element_counts[i]));
+    }
+    std::vector<int> caps(output_capacities, output_capacities + output_records.size());
+    const std::string requested_backend = model.backend_preference.empty() ? "fallback" : model.backend_preference;
+
+    if (!shorthand::runtime_bridge::bridgeMultiRequestIsExecutionReady(model_spec, inputs, caps)) {
+        const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
+        const std::string reason = "ai_runtime_multi_adapter_request_not_execution_ready";
+        set_last_infer(status, requested_backend, reason);
+        return status;
+    }
+
+    SHORTHAND_PHASE_NEXT(policy_refresh);
+    if (!bridge_runtime) bridge_runtime = std::make_unique<shorthand::ai::AIRuntime>();
+    bridge_runtime->refreshPolicyFromEnvironment();
+    auto result = bridge_runtime->inferMultiCached(model_spec, inputs, prepared_cache);
+    SHORTHAND_PHASE_NEXT(bridge_output);
+
+    int status = shorthand::runtime_bridge::runtimeStatusFromInferenceStatus(result.status);
+    std::string backend = result.backend_name.empty() ? shorthand::ai::backendKindToString(result.backend) : result.backend_name;
+    std::string reason = result.reason.empty() ? shorthand::ai::inferenceStatusToString(result.status) : result.reason;
+
+    if (status == SHORTHAND_RUNTIME_OK) {
+        if (result.outputs.size() != output_records.size()) {
+            status = SHORTHAND_RUNTIME_RUNTIME_ERROR;
+            reason = "ai_runtime_multi_output_count_mismatch";
+        } else {
+            // Validate all outputs before committing any output buffer.
+            for (std::size_t i = 0; i < output_records.size(); ++i) {
+                const auto &out_buf = result.outputs[i];
+                const auto expected_et = model_spec.outputs[i].element_type;
+                const std::size_t expected_count = static_cast<std::size_t>(expected_outputs[i]);
+                if (out_buf.spec.element_type != expected_et ||
+                    out_buf.elementCount() != expected_count ||
+                    out_buf.elementCount() > static_cast<std::size_t>(output_capacities[i])) {
+                    status = SHORTHAND_RUNTIME_RUNTIME_ERROR;
+                    reason = "ai_runtime_multi_output_type_or_size_mismatch";
+                    break;
+                }
+                if (expected_et == shorthand::ai::ElementType::Float32 &&
+                    !std::all_of(out_buf.f32_data.begin(), out_buf.f32_data.end(), [](float v) { return std::isfinite(v); })) {
+                    status = SHORTHAND_RUNTIME_RUNTIME_ERROR;
+                    reason = "ai_runtime_multi_output_non_finite_f32";
+                    break;
+                }
+            }
+        }
+        if (status == SHORTHAND_RUNTIME_OK) {
+            for (std::size_t i = 0; i < output_records.size(); ++i) {
+                const auto &out_buf = result.outputs[i];
+                const std::size_t n = out_buf.elementCount();
+                switch (out_buf.spec.element_type) {
+                    case shorthand::ai::ElementType::Float32:
+                        std::memcpy(output_buffers[i], out_buf.f32_data.data(), n * sizeof(float));
+                        break;
+                    case shorthand::ai::ElementType::Int8:
+                        std::memcpy(output_buffers[i], out_buf.i8_data.data(), n * sizeof(std::int8_t));
+                        break;
+                    case shorthand::ai::ElementType::UInt8:
+                        std::memcpy(output_buffers[i], out_buf.u8_data.data(), n * sizeof(std::uint8_t));
+                        break;
+                    case shorthand::ai::ElementType::Int32:
+                        std::memcpy(output_buffers[i], out_buf.i32_data.data(), n * sizeof(std::int32_t));
+                        break;
+                    case shorthand::ai::ElementType::Int64:
+                        std::memcpy(output_buffers[i], out_buf.i64_data.data(), n * sizeof(std::int64_t));
+                        break;
+                    case shorthand::ai::ElementType::Bool:
+                        std::memcpy(output_buffers[i], out_buf.bool_data.data(), n * sizeof(std::uint8_t));
+                        break;
+                    default:
+                        break;
+                }
+                output_element_counts[i] = static_cast<int>(n);
+            }
+        }
+    }
+
+    SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
+    set_last_infer(status, backend, reason);
+    attach_ai_runtime_telemetry_if_available(result);
+    if (!input_records.empty() && !output_records.empty()) {
+        record_lazy_typed_buffer_bridge_request(
+            model, *input_records[0], *output_records[0], backend, status, reason,
+            input_element_counts[0], output_capacities[0],
+            declared_element_count(*input_records[0]), expected_outputs[0],
+            output_element_counts[0]);
+    }
+    if (infer_logging_enabled())
+        std::fprintf(stderr,
+                     "[shorthand-runtime] infer_typed model=%s inputs=%zu outputs=%zu status=%s backend=%s reason=%s\n",
+                     model.name.c_str(), input_records.size(), output_records.size(),
+                     status_name(status).c_str(), backend.c_str(), reason.c_str());
+    return status;
+}
 #endif
 
 void log_status(const char *operation, int status, const std::string &message) {
@@ -876,4 +1000,105 @@ extern "C" int short_ai_infer_legacy(const char *model_path,
                  "[shorthand-runtime] infer_legacy model_path=%s shape=%s input=%s status=not_executed reason=legacy_runtime_bridge_pending\n",
                  safe(model_path), safe(shape_csv), safe(input_csv));
     return status;
+}
+
+extern "C" int shorthand_ai_infer_typed(const char *model_name,
+                                        int input_count,
+                                        const char *const *input_names,
+                                        const void *const *input_buffers,
+                                        const int *input_element_counts,
+                                        int output_count,
+                                        const char *const *output_names,
+                                        void *const *output_buffers,
+                                        const int *output_capacities,
+                                        int *output_element_counts) {
+    SHORTHAND_PHASE_SCOPE(bridge_validation);
+    if (output_element_counts && output_count > 0) {
+        for (int i = 0; i < output_count; ++i) output_element_counts[i] = 0;
+    }
+
+    if (blank(model_name) || input_count <= 0 || output_count <= 0 ||
+        !input_names || !input_buffers || !input_element_counts ||
+        !output_names || !output_buffers || !output_capacities || !output_element_counts) {
+        const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
+        set_last_infer(status, "none", "missing_or_invalid_typed_multi_arguments");
+        log_status("infer_typed", status, "reason=missing_or_invalid_typed_multi_arguments");
+        return status;
+    }
+
+    const std::string model_key = s(model_name);
+    auto model_it = models.find(model_key);
+    if (model_it == models.end()) {
+        const int status = SHORTHAND_RUNTIME_MODEL_NOT_FOUND;
+        set_last_infer(status, "none", "model_not_registered");
+        log_status("infer_typed", status, "model=" + model_key + " reason=model_not_registered");
+        return status;
+    }
+
+    std::vector<const TensorRecord *> input_records;
+    input_records.reserve(static_cast<std::size_t>(input_count));
+    for (int i = 0; i < input_count; ++i) {
+        if (blank(input_names[i]) || !input_buffers[i] || input_element_counts[i] <= 0) {
+            const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
+            set_last_infer(status, "none", "invalid_input_buffer_entry");
+            return status;
+        }
+        auto it = tensors.find(s(input_names[i]));
+        if (it == tensors.end()) {
+            const int status = SHORTHAND_RUNTIME_TENSOR_NOT_FOUND;
+            set_last_infer(status, "none", "input_tensor_not_registered");
+            return status;
+        }
+        const long long expected = declared_element_count(it->second);
+        if (expected <= 0 || input_element_counts[i] != expected) {
+            const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
+            set_last_infer(status, "none", "typed_input_shape_or_count_mismatch");
+            return status;
+        }
+        input_records.push_back(&it->second);
+    }
+
+    std::vector<const TensorRecord *> output_records;
+    std::vector<long long> expected_outputs;
+    output_records.reserve(static_cast<std::size_t>(output_count));
+    expected_outputs.reserve(static_cast<std::size_t>(output_count));
+    for (int i = 0; i < output_count; ++i) {
+        if (blank(output_names[i]) || !output_buffers[i] || output_capacities[i] <= 0) {
+            const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
+            set_last_infer(status, "none", "invalid_output_buffer_entry");
+            return status;
+        }
+        auto it = tensors.find(s(output_names[i]));
+        if (it == tensors.end()) {
+            const int status = SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND;
+            set_last_infer(status, "none", "output_tensor_not_registered");
+            return status;
+        }
+        const long long expected = declared_element_count(it->second);
+        if (expected <= 0 || output_capacities[i] < expected) {
+            const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
+            set_last_infer(status, "none", "typed_output_capacity_mismatch");
+            return status;
+        }
+        output_records.push_back(&it->second);
+        expected_outputs.push_back(expected);
+    }
+
+#if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
+    return execute_multi_typed_through_ai_runtime(model_it->second,
+                                                  input_records,
+                                                  input_buffers,
+                                                  input_element_counts,
+                                                  output_records,
+                                                  output_buffers,
+                                                  output_capacities,
+                                                  output_element_counts,
+                                                  expected_outputs);
+#else
+    const int status = SHORTHAND_RUNTIME_NOT_EXECUTED;
+    const std::string backend = model_it->second.backend_preference.empty() ? "fallback" : model_it->second.backend_preference;
+    const std::string reason = "ai_runtime_typed_buffer_bridge_pending";
+    set_last_infer(status, backend, reason);
+    return status;
+#endif
 }

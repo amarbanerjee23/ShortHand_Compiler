@@ -28,6 +28,7 @@
 #include <typeinfo>
 #include <vector>
 
+#include "../ai_runtime/AI_Types.h"
 #include "../ast/AST.h"
 
 class IR_Generator;
@@ -47,6 +48,8 @@ private:
     llvm::Function * main_function;
     int load_variable;
     bool load_tensor = false;
+    shorthand::ai::ElementType load_tensor_element_type = shorthand::ai::ElementType::Float32;
+    std::map<std::string, shorthand::ai::ElementType> tensor_element_types;
     int is_condition;
     int is_expression;
     std::string str_;

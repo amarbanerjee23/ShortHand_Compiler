@@ -34,8 +34,11 @@ enum class ElementType {
     Float16,
     BFloat16,
     Int8,
+    UInt8,
     Int4,
-    Int32
+    Int32,
+    Int64,
+    Bool
 };
 
 enum class ModelFormat {
@@ -126,6 +129,8 @@ struct ModelOp : Operation {
     ElementType precision = ElementType::Unknown;
     TensorShape input_shape;
     TensorShape output_shape;
+    std::vector<TensorShape> input_shapes;
+    std::vector<TensorShape> output_shapes;
     std::vector<BackendKind> backend_preference;
     std::optional<AffineKernel> aot;
 
@@ -137,12 +142,24 @@ struct InferOp : Operation {
     std::string model_name;
     std::string input_tensor_name;
     std::string output_tensor_name;
+    std::vector<std::string> input_tensor_names;
+    std::vector<std::string> output_tensor_names;
 
     InferOp(std::string model, std::string input, std::string output, SourceRange r = {})
         : Operation(OperationKind::Infer, model, std::move(r)),
           model_name(std::move(model)),
           input_tensor_name(std::move(input)),
-          output_tensor_name(std::move(output)) {}
+          output_tensor_name(std::move(output)),
+          input_tensor_names({input_tensor_name}),
+          output_tensor_names({output_tensor_name}) {}
+
+    InferOp(std::string model, std::vector<std::string> inputs, std::vector<std::string> outputs, SourceRange r = {})
+        : Operation(OperationKind::Infer, model, std::move(r)),
+          model_name(std::move(model)),
+          input_tensor_name(inputs.empty() ? std::string() : inputs.front()),
+          output_tensor_name(outputs.empty() ? std::string() : outputs.front()),
+          input_tensor_names(std::move(inputs)),
+          output_tensor_names(std::move(outputs)) {}
 };
 
 struct GreenAIContractOp : Operation {

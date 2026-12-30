@@ -159,6 +159,9 @@ C3OPTGAP [ \t\r\n]*
 "infer" return INFER;
 "tensor" return TENSOR;
 "int8" return INT8;
+"uint8" return UINT8;
+"int32" return INT32;
+"int64" return INT64;
 "fp16" return FP16;
 "fp32" return FP32;
 "bf16" return BF16;
