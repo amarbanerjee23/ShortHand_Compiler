@@ -1,8 +1,24 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Unified native read helpers with strict parsing and stdout flushing
+
+This PR unifies compiled `read` execution across the interpreter, LLVM bitcode (`lli`), POSIX native binaries, and Windows native binaries so that buffered stdout is flushed before `read`, integer and floating-point reads parse strictly without silent truncation or 32-bit wraparound, non-whitespace stopping characters are preserved via one-byte pushback, `ensureFlushStdout` retries POSIX `write` on `EINTR` while preserving unwritten bytes on unrecoverable write failure, and EOF/malformed/overflow inputs trap cleanly with `SHD7004`. This correctness and portability change adds no new latency, energy, or power claims (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local checks passed on Linux x86_64 (LLVM 18):
+- `cmake -S . -B build -G Ninja && cmake --build build`
+- `bash tests/language_comprehensive/run_comprehensive_suite.sh` (99/99 pass across interpreter, `lli`, and native `-O0`/`-O2`/`-O3`, including new positive bounds/pushback/long-float and `SHD7004` runtime error tests)
+- `ctest --test-dir build --output-on-failure -R "production_type_memory_model|functions_control_error_semantics|language_comprehensive|language_differential_fuzzer"` (4/4 pass)
+- `VEDA_SOLVER=/tmp/veda-solver SHORTHAND_COMPILER="$PWD/build/short_hand" python3 -m unittest discover -s experiments/energy/physics_bench -p "test_*.py" -v` (22/22 pass, including `test_numeric_input.py` updated for strict `SHD7004` EOF trapping)
+- `python3 tests/mlir_lowering/test_step4_simd_parity.py "$PWD/build/short_hand"`
+- `python3 scripts/test_pr_benchmark_report.py` and `python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"`
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
