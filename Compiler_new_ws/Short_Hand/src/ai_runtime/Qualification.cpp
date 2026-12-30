@@ -3,6 +3,7 @@
 #include "OnnxArtifact.h"
 #include "energy/PowercapEnergyCollector.h"
 #include "energy/ExternalMeterCollector.h"
+#include "energy/NvmlEnergyCollector.h"
 #include "../module/Sha256.h"
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,7 @@ energy::Instrument instrument(const J &j) {
 }
 std::unique_ptr<energy::EnergyCollector> collector(const QualificationConfiguration &c) {
     if (c.energy_source=="rapl") return std::make_unique<energy::PowercapEnergyCollector>(c.instrument);
+    if (c.energy_source=="nvml") return std::make_unique<energy::NvmlEnergyCollector>(c.instrument);
     if (c.energy_source=="physical_meter") return std::make_unique<energy::PhysicalMeterCollector>(c.meter_csv,c.instrument);
     return std::make_unique<energy::UnavailableCollector>();
 }
@@ -182,11 +184,16 @@ QualificationConfiguration readQualificationConfiguration(const std::string &pat
     keys(j,{"schema","mode","workload","functional_unit","model_path","model_sha256","input_shape","output_shape","threads","seed",
         "batch_size","warmups","repetitions","trials","maximum_memory_bytes","absolute_tolerance","relative_tolerance","quality_metric",
         "quality_threshold","maximum_latency_ms","maximum_uncertainty_percent","require_measured_energy","guardrail_evidence_ref",
-        "precision","device_policy","energy_source","meter_csv","instrument","training","external_files"});
+        "precision","device_policy","execution_policy","energy_budget_j","carbon_budget_gco2e","carbon_factor_gco2e_per_kwh",
+        "energy_source","meter_csv","instrument","training","external_files"});
     require(jsonString(j,"schema")=="shorthand.ai.cpu_qualification.config.v1","invalid_configuration_schema");
     c.configuration_sha256=shorthand::crypto::sha256(text); c.mode=string(j,"mode","inference"); require(c.mode=="inference" || c.mode=="training","invalid_mode");
     p.workload=jsonString(j,"workload"); p.functional_unit=string(j,"functional_unit",c.mode=="training"?"training_sample":"successful_inference");
     p.precision=string(j,"precision","float32"); p.device_policy=string(j,"device_policy","cpu_first");
+    p.execution_policy=parseExecutionPolicy(string(j,"execution_policy","ECO"));
+    p.energy_budget_j=number(j,"energy_budget_j",0);
+    p.carbon_budget_gco2e=number(j,"carbon_budget_gco2e",0);
+    p.carbon_factor_gco2e_per_kwh=number(j,"carbon_factor_gco2e_per_kwh",0);
     p.batch_size=static_cast<unsigned>(integer(j,"batch_size",c.mode=="training"?8:1,1024));
     p.warmups=static_cast<unsigned>(integer(j,"warmups",2,1000)); p.repetitions=static_cast<unsigned>(integer(j,"repetitions",c.mode=="training"?1:5,10000));
     p.trials=static_cast<unsigned>(integer(j,"trials",3,100)); p.maximum_memory_bytes=integer(j,"maximum_memory_bytes",p.maximum_memory_bytes,8ULL*1024*1024*1024);
@@ -197,7 +204,7 @@ QualificationConfiguration readQualificationConfiguration(const std::string &pat
     p.require_measured_energy=boolean(j,"require_measured_energy",false); p.guardrail_evidence_ref=string(j,"guardrail_evidence_ref");
     clean(p.workload); clean(p.functional_unit); clean(p.guardrail_evidence_ref);
     c.seed=static_cast<unsigned>(integer(j,"seed",42,std::numeric_limits<std::uint32_t>::max()));
-    c.energy_source=string(j,"energy_source","rapl"); require(c.energy_source=="rapl" || c.energy_source=="unavailable" || c.energy_source=="physical_meter","unsupported_energy_source");
+    c.energy_source=string(j,"energy_source","rapl"); require(c.energy_source=="rapl" || c.energy_source=="nvml" || c.energy_source=="unavailable" || c.energy_source=="physical_meter","unsupported_energy_source");
     c.meter_csv=string(j,"meter_csv"); if (c.energy_source=="physical_meter") require(!c.meter_csv.empty(),"meter_csv_required");
     if (const auto *i=optional(j,"instrument")) c.instrument=instrument(*i);
     require(c.energy_source!="rapl" || c.instrument.boundary=="cpu_packages","rapl_package_boundary_required");
@@ -376,7 +383,7 @@ void exportQualificationWorkbook(const std::string &report,const std::string &tr
     // Export only the disjoint outer window once, never both trials and totals.
     const auto &m=jsonMember(r,"qualification_total_energy"), &i=jsonMember(m,"instrument");
     require(jsonBoolean(m,"available") && jsonBoolean(m,"claim_eligible") && jsonString(m,"evidence_class")=="measured","measured_qualified_energy_required_for_export");
-    const auto source=jsonString(m,"source_kind"); require(source=="rapl" || source=="physical_meter","unqualified_workbook_source");
+    const auto source=jsonString(m,"source_kind"); require(source=="rapl" || source=="physical_meter" || source=="accelerator_counter","unqualified_workbook_source");
     std::vector<std::string> cells;
     auto add=[&](std::string s) { clean(s); require(!s.empty(),"missing_workbook_provenance"); cells.push_back(std::move(s)); };
     auto addNumber=[&](double n) { add(qualificationJson(num(n))); };

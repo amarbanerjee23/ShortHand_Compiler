@@ -43,6 +43,7 @@ bool readCacheableSnapshot(const ModelSpec &model,std::vector<unsigned char> &by
 
 void registerBackends(BackendRegistry &registry) {
     registry.registerBackend(std::make_unique<TensorRTBackend>());
+    registry.registerBackend(std::make_unique<OnnxRuntimeCudaBackend>());
     registry.registerBackend(std::make_unique<OnnxRuntimeBackend>());
     registry.registerBackend(std::make_unique<OpenVINOBackend>());
     registry.registerBackend(std::make_unique<LibTorchBackend>());

@@ -18,6 +18,8 @@ private:
 struct InferenceConfiguration {
     unsigned threads=1;
     std::size_t maximum_tensor_elements=16U*1024U*1024U;
+    std::string graph_optimization_level="basic";
+    std::string target_device="cpu";
     // Optional immutable, self-contained ONNX snapshot. Session construction
     // consumes these exact bytes; it must not reopen a potentially changed path.
     std::vector<unsigned char> model_bytes;

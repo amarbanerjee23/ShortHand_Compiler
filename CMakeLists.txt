@@ -324,10 +324,13 @@ if(SHORTHAND_HAS_ONNXRUNTIME)
     target_sources(${runtime_target} PRIVATE ${SHORTHAND_AI_RUNTIME_SOURCES} ${SRC_DIR}/runtime/AIRuntimeBridgeAdapter.cpp
       ${SRC_DIR}/module/Sha256.cpp)
     target_compile_definitions(${runtime_target} PRIVATE SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE=1
-      SHORTHAND_HAS_ONNXRUNTIME=1 SHORTHAND_HAS_TENSORRT=0 SHORTHAND_HAS_OPENVINO=0
+      SHORTHAND_HAS_ONNXRUNTIME=1 SHORTHAND_HAS_TENSORRT=0 SHORTHAND_HAS_OPENVINO=${SHORTHAND_HAS_OPENVINO}
       SHORTHAND_HAS_LIBTORCH=0 SHORTHAND_HAS_LLAMACPP=0 SHORTHAND_HAS_OPENBLAS=0 SHORTHAND_HAS_EIGEN=0)
     target_include_directories(${runtime_target} PRIVATE "${ONNXRUNTIME_ROOT}/include")
     target_link_libraries(${runtime_target} PUBLIC ShortHand::OnnxRuntime)
+    if(SHORTHAND_HAS_OPENVINO)
+      target_include_directories(${runtime_target} PRIVATE "${OPENVINO_ROOT}/include")
+    endif()
   endforeach()
 elseif(SHORTHAND_BUILD_RUNTIME_PHASE_PROFILE)
   message(FATAL_ERROR "Runtime phase profiling requires the real ONNX Runtime SDK")
@@ -424,6 +427,7 @@ add_executable(shorthand_ai_qualify
   ${SRC_DIR}/ai_runtime/energy/EnergyMeasurement.cpp
   ${SRC_DIR}/ai_runtime/energy/PowercapEnergyCollector.cpp
   ${SRC_DIR}/ai_runtime/energy/ExternalMeterCollector.cpp
+  ${SRC_DIR}/ai_runtime/energy/NvmlEnergyCollector.cpp
   ${SRC_DIR}/ai_runtime/training/TrainingQualification.cpp
   ${SHORTHAND_AI_RUNTIME_SOURCES}
   ${SRC_DIR}/module/Sha256.cpp
@@ -435,11 +439,15 @@ execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOU
 target_compile_features(shorthand_ai_qualify PRIVATE cxx_std_17)
 target_compile_definitions(shorthand_ai_qualify PRIVATE SHORTHAND_C3ECO_ASSESS_LIBRARY
   SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME}
+  SHORTHAND_HAS_OPENVINO=${SHORTHAND_HAS_OPENVINO}
   SHORTHAND_QUALIFICATION_REVISION="${SHORTHAND_QUALIFICATION_REVISION}")
-target_link_libraries(shorthand_ai_qualify PRIVATE Threads::Threads)
+target_link_libraries(shorthand_ai_qualify PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 if(SHORTHAND_HAS_ONNXRUNTIME)
   target_include_directories(shorthand_ai_qualify PRIVATE ${ONNXRUNTIME_ROOT}/include)
   target_link_libraries(shorthand_ai_qualify PRIVATE ShortHand::OnnxRuntime)
+endif()
+if(SHORTHAND_HAS_OPENVINO)
+  target_include_directories(shorthand_ai_qualify PRIVATE ${OPENVINO_ROOT}/include)
 endif()
 
 

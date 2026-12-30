@@ -4,14 +4,64 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
+#include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 
 namespace shorthand::ai {
 
 inline constexpr const char *kProductionBackendQualificationSchema =
     "shorthand.backend_hardware_qualification.v1";
+
+struct LiveBackendQualificationRecord {
+    bool numerical_parity_passed = false;
+    std::string model_sha256;
+    std::string hardware_fingerprint;
+    std::string backend_version;
+    double maximum_absolute_error = 0.0;
+    double maximum_relative_error = 0.0;
+    double quality_score = 0.0;
+    double quality_threshold = 1.0;
+};
+
+namespace qualification_detail {
+
+inline bool acceleratorTupleEligibleForLiveQualification(BackendKind backend, DeviceClass device) {
+    if (backend == BackendKind::OnnxRuntimeCUDA) {
+        return device == DeviceClass::GPU;
+    }
+    if (backend == BackendKind::OpenVINO) {
+        return device == DeviceClass::CPU || device == DeviceClass::GPU || device == DeviceClass::NPU;
+    }
+    return false;
+}
+
+inline std::mutex &liveQualificationMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+inline std::map<std::pair<BackendKind, DeviceClass>, LiveBackendQualificationRecord> &liveQualificationRegistry() {
+    static std::map<std::pair<BackendKind, DeviceClass>, LiveBackendQualificationRecord> registry;
+    return registry;
+}
+
+inline bool recordValid(const LiveBackendQualificationRecord &record) {
+    return record.numerical_parity_passed &&
+           !record.model_sha256.empty() &&
+           !record.hardware_fingerprint.empty() &&
+           !record.backend_version.empty() &&
+           std::isfinite(record.maximum_absolute_error) && record.maximum_absolute_error >= 0.0 &&
+           std::isfinite(record.maximum_relative_error) && record.maximum_relative_error >= 0.0 &&
+           std::isfinite(record.quality_score) && std::isfinite(record.quality_threshold) &&
+           record.quality_score >= record.quality_threshold;
+}
+
+} // namespace qualification_detail
 
 inline bool productionBackendPlatformQualified() {
 #if defined(__linux__) && defined(__x86_64__)
@@ -21,15 +71,65 @@ inline bool productionBackendPlatformQualified() {
 #endif
 }
 
+inline bool recordLiveBackendQualification(BackendKind backend,
+                                           DeviceClass device,
+                                           const LiveBackendQualificationRecord &record) {
+    if (!productionBackendPlatformQualified()) return false;
+    if (!qualification_detail::acceleratorTupleEligibleForLiveQualification(backend, device)) return false;
+    if (!qualification_detail::recordValid(record)) return false;
+    std::lock_guard<std::mutex> guard(qualification_detail::liveQualificationMutex());
+    qualification_detail::liveQualificationRegistry()[{backend, device}] = record;
+    return true;
+}
+
+inline void invalidateLiveBackendQualification(BackendKind backend, DeviceClass device) {
+    std::lock_guard<std::mutex> guard(qualification_detail::liveQualificationMutex());
+    qualification_detail::liveQualificationRegistry().erase({backend, device});
+}
+
+inline void invalidateLiveBackendQualifications() {
+    std::lock_guard<std::mutex> guard(qualification_detail::liveQualificationMutex());
+    qualification_detail::liveQualificationRegistry().clear();
+}
+
+inline bool isLiveBackendQualified(BackendKind backend,
+                                   DeviceClass device,
+                                   const std::string &model_sha256,
+                                   const std::string &hardware_fingerprint,
+                                   const std::string &backend_version,
+                                   double required_quality_threshold) {
+    if (!productionBackendPlatformQualified()) return false;
+    if (backend == BackendKind::OnnxRuntimeCPU && device == DeviceClass::CPU) return true;
+    if (!qualification_detail::acceleratorTupleEligibleForLiveQualification(backend, device)) return false;
+    std::lock_guard<std::mutex> guard(qualification_detail::liveQualificationMutex());
+    const auto &registry = qualification_detail::liveQualificationRegistry();
+    const auto it = registry.find({backend, device});
+    if (it == registry.end()) return false;
+    const auto &rec = it->second;
+    if (!qualification_detail::recordValid(rec)) return false;
+    if (rec.model_sha256 != model_sha256 ||
+        rec.hardware_fingerprint != hardware_fingerprint ||
+        rec.backend_version != backend_version ||
+        rec.quality_threshold < required_quality_threshold ||
+        rec.quality_score < required_quality_threshold) {
+        return false;
+    }
+    return true;
+}
+
 inline bool productionBackendDeviceQualified(BackendKind backend, DeviceClass device) {
-    // The v1 production support contract is intentionally narrow: the only
-    // backend/device/platform tuple allowed to carry a production execution
-    // claim is ONNX Runtime CPU on a Linux x86_64 host CPU. Accelerator
-    // backends and other platforms remain usable only through the explicit
-    // experimental override until live numerical qualification exists.
-    return productionBackendPlatformQualified() &&
-           backend == BackendKind::OnnxRuntimeCPU &&
-           device == DeviceClass::CPU;
+    // ONNX Runtime CPU on Linux x86_64 is qualified by default.
+    // CUDA and OpenVINO device tuples qualify explicitly only after passing
+    // live numerical parity checks against the CPU FP32 baseline.
+    if (!productionBackendPlatformQualified()) return false;
+    if (backend == BackendKind::OnnxRuntimeCPU && device == DeviceClass::CPU) return true;
+    if (qualification_detail::acceleratorTupleEligibleForLiveQualification(backend, device)) {
+        std::lock_guard<std::mutex> guard(qualification_detail::liveQualificationMutex());
+        const auto &registry = qualification_detail::liveQualificationRegistry();
+        const auto it = registry.find({backend, device});
+        return it != registry.end() && qualification_detail::recordValid(it->second);
+    }
+    return false;
 }
 
 inline bool allowUnqualifiedBackendHardwareFromEnvironment() {

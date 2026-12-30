@@ -1,8 +1,11 @@
 #include "ExecutionPlan.h"
 #include "../module/Sha256.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
+#include <iomanip>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -21,10 +24,29 @@
 #include <windows.h>
 #endif
 namespace shorthand::ai {
+std::string executionPolicyToString(ExecutionPolicy policy) {
+    switch (policy) {
+    case ExecutionPolicy::Fast: return "FAST";
+    case ExecutionPolicy::Balanced: return "BALANCED";
+    case ExecutionPolicy::Eco: return "ECO";
+    }
+    return "ECO";
+}
+ExecutionPolicy parseExecutionPolicy(const std::string &raw) {
+    std::string upper;
+    upper.reserve(raw.size());
+    for (unsigned char ch : raw) upper.push_back(static_cast<char>(std::toupper(ch)));
+    if (upper == "FAST") return ExecutionPolicy::Fast;
+    if (upper == "BALANCED") return ExecutionPolicy::Balanced;
+    if (upper == "ECO" || upper.empty()) return ExecutionPolicy::Eco;
+    throw std::runtime_error("invalid_execution_policy");
+}
 void validateProtocol(const QualificationProtocol &p) {
     if (p.workload.empty() || p.workload.size()>256 || p.functional_unit.empty() || p.functional_unit.size()>256 ||
-        (p.device_policy!="cpu_first" && p.device_policy!="cpu_only") || p.precision!="float32" ||
-        p.math_policy!="preserve_fp32_no_quantization") throw std::runtime_error("invalid_workload_or_precision_contract");
+        (p.device_policy!="cpu_first" && p.device_policy!="cpu_only" &&
+         p.device_policy!="accelerator_first" && p.device_policy!="heterogeneous") ||
+        p.precision!="float32" || p.math_policy!="preserve_fp32_no_quantization")
+        throw std::runtime_error("invalid_workload_or_precision_contract");
     if (!p.batch_size || p.batch_size>1024 || !p.warmups || p.warmups>1000 || !p.repetitions || p.repetitions>10000 ||
         p.trials<2 || p.trials>100 || !p.units_per_trial || p.units_per_trial>10000000 ||
         !p.maximum_memory_bytes || p.maximum_memory_bytes>8ULL*1024ULL*1024ULL*1024ULL)
@@ -33,7 +55,10 @@ void validateProtocol(const QualificationProtocol &p) {
         !std::isfinite(p.relative_tolerance) || p.relative_tolerance<0 || p.relative_tolerance>1e-2 ||
         !std::isfinite(p.quality_threshold) || p.quality_threshold<0 || p.quality_threshold>1 ||
         !std::isfinite(p.maximum_latency_ms) || p.maximum_latency_ms<0 ||
-        !std::isfinite(p.maximum_uncertainty_percent) || p.maximum_uncertainty_percent<=0 || p.maximum_uncertainty_percent>100)
+        !std::isfinite(p.maximum_uncertainty_percent) || p.maximum_uncertainty_percent<=0 || p.maximum_uncertainty_percent>100 ||
+        !std::isfinite(p.energy_budget_j) || p.energy_budget_j<0 ||
+        !std::isfinite(p.carbon_budget_gco2e) || p.carbon_budget_gco2e<0 ||
+        !std::isfinite(p.carbon_factor_gco2e_per_kwh) || p.carbon_factor_gco2e_per_kwh<0)
         throw std::runtime_error("invalid_quality_or_sla_contract");
     if (p.quality_metric!="output_agreement" && p.quality_metric!="top1_agreement" && p.quality_metric!="cosine_similarity" &&
         p.quality_metric!="detector_tensor_agreement" && p.quality_metric!="validation_accuracy")
@@ -86,10 +111,40 @@ bool measured(const energy::EnergyMeasurement &m,bool simulation) {
         std::isfinite(m.joules_per_fu) && m.joules_per_fu>0 && m.instrument.uncertainty_percent &&
         std::isfinite(*m.instrument.uncertainty_percent) && *m.instrument.uncertainty_percent>=0;
 }
+bool validExecutionPath(const std::string &path) {
+    return path.empty() || path=="ort" || path=="aot";
+}
+bool validGraphOptLevel(const std::string &level) {
+    return level.empty() || level=="disable" || level=="basic" || level=="extended" || level=="all";
+}
+bool deviceAllowed(const std::string &device, const std::string &device_policy) {
+    if (device_policy=="cpu_only") return device=="cpu";
+    return true;
+}
+std::string escapePlanJson(const std::string &input) {
+    std::string out;
+    out.reserve(input.size()+8);
+    for (unsigned char c : input) {
+        if (c=='"' || c=='\\') { out.push_back('\\'); out.push_back(static_cast<char>(c)); }
+        else if (c=='\n') out+="\\n";
+        else if (c=='\r') out+="\\r";
+        else if (c=='\t') out+="\\t";
+        else if (c>=32 && c!=127) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+std::string formatJsonDouble(double v) {
+    if (!std::isfinite(v)) return "0";
+    std::ostringstream s;
+    s.imbue(std::locale::classic());
+    s<<std::setprecision(17)<<v;
+    return s.str();
+}
 void qualify(CandidateQualification &c,const QualificationProtocol &p,bool simulation) {
     c.execution_valid=c.energy_valid=false; c.reason="candidate_execution_or_quality_failed";
     if (!c.candidate.execution_ready || c.candidate.precision!=p.precision || c.candidate.math_policy!=p.math_policy ||
-        c.candidate.batch_size!=p.batch_size || c.trials.size()!=p.trials || !c.candidate.threads) return;
+        c.candidate.batch_size!=p.batch_size || c.trials.size()!=p.trials || !c.candidate.threads ||
+        !validExecutionPath(c.candidate.execution_path) || !validGraphOptLevel(c.candidate.graph_optimization_level)) return;
     std::vector<double> l,e; double uncertainty=0; std::string boundary,source,instrument;
     for (const auto &t:c.trials) {
         if (!t.success || !t.numerical.valid || !t.numerical.shape_equal || !t.numerical.dtype_equal || t.numerical.nonfinite_values ||
@@ -110,49 +165,266 @@ void qualify(CandidateQualification &c,const QualificationProtocol &p,bool simul
         c.reason="measurement_uncertainty_exceeds_contract"; return;
     }
     if (!simulation && p.guardrail_evidence_ref.empty()) { c.reason="guardrail_evidence_missing"; return; }
+    if (p.energy_budget_j>0 && c.joules_per_fu.mean>p.energy_budget_j) {
+        c.reason="energy_budget_exceeded"; return;
+    }
+    if (p.carbon_budget_gco2e>0 && p.carbon_factor_gco2e_per_kwh>0) {
+        const double carbon_gco2e=(c.joules_per_fu.mean/3600000.0)*p.carbon_factor_gco2e_per_kwh;
+        if (!std::isfinite(carbon_gco2e) || carbon_gco2e>p.carbon_budget_gco2e) {
+            c.reason="carbon_budget_exceeded"; return;
+        }
+    }
     c.energy_valid=true; c.reason=simulation?"synthetic_test_candidate":"valid_measured_candidate";
 }
+bool hasUncertaintySeparatedEnergyReduction(const CandidateQualification &selected,
+                                            const CandidateQualification &baseline,
+                                            bool simulation) {
+    if (simulation || !selected.energy_valid || !baseline.energy_valid) return false;
+    return selected.joules_per_fu.mean*(1+selected.expanded_uncertainty_percent/100)<
+           baseline.joules_per_fu.mean*(1-baseline.expanded_uncertainty_percent/100);
+}
 EnergyAwareExecutionPlan select(std::vector<CandidateQualification> candidates,const QualificationProtocol &p,bool simulation) {
-    validateProtocol(p); EnergyAwareExecutionPlan plan; plan.candidates=std::move(candidates); plan.synthetic_test=simulation;
+    validateProtocol(p);
+    EnergyAwareExecutionPlan plan;
+    plan.policy=p.execution_policy;
+    plan.quality_threshold=p.quality_threshold;
+    plan.candidates=std::move(candidates);
+    plan.synthetic_test=simulation;
     if (plan.candidates.empty() || plan.candidates.size()>16) throw std::runtime_error("invalid_candidate_count");
-    std::set<std::string> ids; std::optional<std::size_t> baseline;
+    std::set<std::string> ids;
+    std::optional<std::size_t> baseline;
     for (std::size_t i=0;i<plan.candidates.size();++i) {
         auto &c=plan.candidates[i];
         if (c.candidate.id.empty() || !ids.insert(c.candidate.id).second) throw std::runtime_error("duplicate_candidate_id");
         qualify(c,p,simulation);
-        if (c.candidate.device=="cpu" && c.candidate.threads==1 && c.execution_valid) baseline=i;
+        if (c.candidate.device=="cpu" && c.candidate.threads==1 && c.execution_valid) {
+            if (!baseline || (plan.candidates[*baseline].candidate.execution_path!="ort" && c.candidate.execution_path=="ort"))
+                baseline=i;
+        }
     }
-    if (!baseline) { plan.selection_reason="cpu_baseline_failed"; return plan; }
+    if (!baseline) {
+        plan.selection_reason="cpu_baseline_failed";
+        plan.fallback_reason="cpu_baseline_failed";
+        return plan;
+    }
     const auto &b=plan.candidates[*baseline];
+    plan.fallback_candidate_id=b.candidate.id;
+    plan.model_sha256=b.candidate.model_sha256;
+    plan.hardware_fingerprint=b.candidate.hardware_fingerprint;
+    plan.backend_version=b.candidate.backend_version;
+
+    // Enforce identical measurement boundaries across all energy-valid candidates.
+    std::size_t comparable_energy_count=0;
     for (std::size_t i=0;i<plan.candidates.size();++i) {
         auto &c=plan.candidates[i];
-        if (!c.energy_valid || (c.candidate.device!="cpu" && p.device_policy=="cpu_only")) continue;
+        if (!c.energy_valid) continue;
+        if (!deviceAllowed(c.candidate.device,p.device_policy)) continue;
         const auto &m=c.trials.front().energy, &bm=b.trials.front().energy;
         if (c.candidate.model_sha256!=b.candidate.model_sha256 || c.candidate.model_format!=b.candidate.model_format ||
-            !b.energy_valid || m.instrument.boundary!=bm.instrument.boundary || m.source_kind!=bm.source_kind || m.instrument.id!=bm.instrument.id) {
-            c.energy_valid=false; c.reason="model_or_measurement_boundary_not_comparable"; continue;
+            !b.energy_valid || m.instrument.boundary!=bm.instrument.boundary ||
+            m.source_kind!=bm.source_kind || m.instrument.id!=bm.instrument.id) {
+            c.energy_valid=false;
+            c.reason="model_or_measurement_boundary_not_comparable";
+            continue;
         }
-        if (c.candidate.device!="cpu" && c.joules_per_fu.mean>=b.joules_per_fu.mean) continue;
-        auto key=[](const CandidateQualification &x) { return std::make_tuple(x.joules_per_fu.mean,x.expanded_uncertainty_percent,
-            x.latency_ms.mean,x.candidate.device!="cpu",x.candidate.id); };
-        if (!plan.selected_candidate || key(c)<key(plan.candidates[*plan.selected_candidate])) plan.selected_candidate=i;
+        ++comparable_energy_count;
     }
+    plan.energy_telemetry_available=b.energy_valid && comparable_energy_count>0;
+
+    if (p.execution_policy==ExecutionPolicy::Fast) {
+        const bool need_energy=p.require_measured_energy || p.energy_budget_j>0 || p.carbon_budget_gco2e>0;
+        for (std::size_t i=0;i<plan.candidates.size();++i) {
+            const auto &c=plan.candidates[i];
+            if (!c.execution_valid || !deviceAllowed(c.candidate.device,p.device_policy)) continue;
+            if (need_energy && !c.energy_valid) continue;
+            auto key=[](const CandidateQualification &x) {
+                return std::make_tuple(x.latency_ms.mean,
+                                       x.energy_valid ? x.joules_per_fu.mean : std::numeric_limits<double>::infinity(),
+                                       x.candidate.device!="cpu",
+                                       x.candidate.id);
+            };
+            if (!plan.selected_candidate || key(c)<key(plan.candidates[*plan.selected_candidate]))
+                plan.selected_candidate=i;
+        }
+        if (plan.selected_candidate) {
+            const auto &s=plan.candidates[*plan.selected_candidate];
+            plan.selection_reason=simulation?"synthetic_test_fast_minimum_latency":"fast_minimum_latency";
+            if (b.energy_valid && s.energy_valid) {
+                plan.baseline_joules_per_fu=b.joules_per_fu.mean;
+                plan.selected_joules_per_fu=s.joules_per_fu.mean;
+                if (plan.baseline_joules_per_fu<=0) throw std::runtime_error("invalid_energy_baseline");
+                plan.reduction_percent=(plan.baseline_joules_per_fu-plan.selected_joules_per_fu)/plan.baseline_joules_per_fu*100;
+                plan.comparative_energy_claim=*plan.selected_candidate!=*baseline &&
+                    hasUncertaintySeparatedEnergyReduction(s,b,simulation);
+            } else {
+                plan.comparative_energy_claim=false;
+                plan.fallback_reason="physical_energy_telemetry_unavailable_or_unqualified";
+            }
+        } else if (!p.require_measured_energy) {
+            plan.selected_candidate=baseline;
+            plan.selection_reason="cpu_baseline_without_energy_optimization";
+            plan.fallback_reason="no_fast_candidate_satisfied_contract";
+        } else {
+            plan.selection_reason="required_measured_energy_unavailable";
+            plan.fallback_reason="required_measured_energy_unavailable";
+        }
+    } else if (p.execution_policy==ExecutionPolicy::Balanced) {
+        std::vector<std::size_t> eligible;
+        if (b.energy_valid) {
+            for (std::size_t i=0;i<plan.candidates.size();++i) {
+                const auto &c=plan.candidates[i];
+                if (!c.energy_valid || !deviceAllowed(c.candidate.device,p.device_policy)) continue;
+                if (c.joules_per_fu.mean>b.joules_per_fu.mean) continue;
+                eligible.push_back(i);
+            }
+        }
+        // Filter to Pareto-optimal frontier over (latency_ms.mean, joules_per_fu.mean).
+        std::vector<std::size_t> pareto;
+        for (std::size_t idx : eligible) {
+            const auto &c=plan.candidates[idx];
+            bool dominated=false;
+            for (std::size_t other_idx : eligible) {
+                if (other_idx==idx) continue;
+                const auto &o=plan.candidates[other_idx];
+                if (o.latency_ms.mean<=c.latency_ms.mean && o.joules_per_fu.mean<=c.joules_per_fu.mean &&
+                    (o.latency_ms.mean<c.latency_ms.mean || o.joules_per_fu.mean<c.joules_per_fu.mean)) {
+                    dominated=true;
+                    break;
+                }
+            }
+            if (!dominated) pareto.push_back(idx);
+        }
+        for (std::size_t idx : pareto) {
+            const auto &c=plan.candidates[idx];
+            auto score=[&b](const CandidateQualification &x) {
+                const double norm_lat=x.latency_ms.mean/std::max(b.latency_ms.mean,1e-12);
+                const double norm_eng=x.joules_per_fu.mean/std::max(b.joules_per_fu.mean,1e-12);
+                return std::make_tuple(norm_lat+norm_eng, x.joules_per_fu.mean, x.latency_ms.mean, x.candidate.device!="cpu", x.candidate.id);
+            };
+            if (!plan.selected_candidate || score(c)<score(plan.candidates[*plan.selected_candidate]))
+                plan.selected_candidate=idx;
+        }
+        if (plan.selected_candidate) {
+            const auto &s=plan.candidates[*plan.selected_candidate];
+            plan.selection_reason=simulation?"synthetic_test_balanced_energy_latency":"balanced_energy_latency";
+            plan.baseline_joules_per_fu=b.joules_per_fu.mean;
+            plan.selected_joules_per_fu=s.joules_per_fu.mean;
+            if (plan.baseline_joules_per_fu<=0) throw std::runtime_error("invalid_energy_baseline");
+            plan.reduction_percent=(plan.baseline_joules_per_fu-plan.selected_joules_per_fu)/plan.baseline_joules_per_fu*100;
+            plan.comparative_energy_claim=*plan.selected_candidate!=*baseline &&
+                hasUncertaintySeparatedEnergyReduction(s,b,simulation);
+        } else if (!p.require_measured_energy) {
+            plan.selected_candidate=baseline;
+            plan.selection_reason="cpu_baseline_without_energy_optimization";
+            plan.fallback_reason="physical_energy_telemetry_unavailable_or_unqualified";
+        } else {
+            plan.selection_reason="required_measured_energy_unavailable";
+            plan.fallback_reason="required_measured_energy_unavailable";
+        }
+    } else {
+        // ExecutionPolicy::Eco (default)
+        for (std::size_t i=0;i<plan.candidates.size();++i) {
+            auto &c=plan.candidates[i];
+            if (!c.energy_valid || !deviceAllowed(c.candidate.device,p.device_policy)) continue;
+            if (c.candidate.device!="cpu" && c.joules_per_fu.mean>=b.joules_per_fu.mean) continue;
+            auto key=[](const CandidateQualification &x) { return std::make_tuple(x.joules_per_fu.mean,x.expanded_uncertainty_percent,
+                x.latency_ms.mean,x.candidate.device!="cpu",x.candidate.id); };
+            if (!plan.selected_candidate || key(c)<key(plan.candidates[*plan.selected_candidate])) plan.selected_candidate=i;
+        }
+        if (plan.selected_candidate) {
+            const auto &s=plan.candidates[*plan.selected_candidate];
+            plan.selection_reason=simulation?"synthetic_test_minimum_energy":"minimum_measured_joules_per_functional_unit";
+            plan.baseline_joules_per_fu=b.joules_per_fu.mean; plan.selected_joules_per_fu=s.joules_per_fu.mean;
+            if (plan.baseline_joules_per_fu<=0) throw std::runtime_error("invalid_energy_baseline");
+            plan.reduction_percent=(plan.baseline_joules_per_fu-plan.selected_joules_per_fu)/plan.baseline_joules_per_fu*100;
+            plan.comparative_energy_claim=*plan.selected_candidate!=*baseline &&
+                hasUncertaintySeparatedEnergyReduction(s,b,simulation);
+        } else if (!p.require_measured_energy) {
+            plan.selected_candidate=baseline;
+            plan.selection_reason="cpu_baseline_without_energy_optimization";
+            plan.fallback_reason="physical_energy_telemetry_unavailable_or_unqualified";
+        } else {
+            plan.selection_reason="required_measured_energy_unavailable";
+            plan.fallback_reason="required_measured_energy_unavailable";
+        }
+    }
+
     if (plan.selected_candidate) {
         const auto &s=plan.candidates[*plan.selected_candidate];
-        plan.selection_reason=simulation?"synthetic_test_minimum_energy":"minimum_measured_joules_per_functional_unit";
-        plan.baseline_joules_per_fu=b.joules_per_fu.mean; plan.selected_joules_per_fu=s.joules_per_fu.mean;
-        if (plan.baseline_joules_per_fu<=0) throw std::runtime_error("invalid_energy_baseline");
-        plan.reduction_percent=(plan.baseline_joules_per_fu-plan.selected_joules_per_fu)/plan.baseline_joules_per_fu*100;
-        plan.comparative_energy_claim=!simulation && *plan.selected_candidate!=*baseline &&
-            s.joules_per_fu.mean*(1+s.expanded_uncertainty_percent/100)<b.joules_per_fu.mean*(1-b.expanded_uncertainty_percent/100);
-    } else if (!p.require_measured_energy) {
-        plan.selected_candidate=baseline; plan.selection_reason="cpu_baseline_without_energy_optimization";
-    } else plan.selection_reason="required_measured_energy_unavailable";
+        if (!s.candidate.backend_version.empty()) plan.backend_version=s.candidate.backend_version;
+        if (!s.candidate.hardware_fingerprint.empty()) plan.hardware_fingerprint=s.candidate.hardware_fingerprint;
+        if (!s.candidate.model_sha256.empty()) plan.model_sha256=s.candidate.model_sha256;
+    }
     return plan;
 }
 }
 EnergyAwareExecutionPlan selectEnergyPlan(std::vector<CandidateQualification> c,const QualificationProtocol &p) { return select(std::move(c),p,false); }
 EnergyAwareExecutionPlan simulateEnergyPlan(std::vector<CandidateQualification> c,const QualificationProtocol &p) { return select(std::move(c),p,true); }
+bool isPlanCacheValid(const EnergyAwareExecutionPlan &plan,
+                      const std::string &model_sha256,
+                      const std::string &hardware_fingerprint,
+                      const std::string &backend_version,
+                      double quality_threshold) {
+    if (!plan.selected_candidate || *plan.selected_candidate>=plan.candidates.size()) return false;
+    if (!std::isfinite(quality_threshold) || !std::isfinite(plan.quality_threshold)) return false;
+    if (plan.model_sha256!=model_sha256) return false;
+    if (plan.hardware_fingerprint!=hardware_fingerprint) return false;
+    if (plan.backend_version!=backend_version) return false;
+    if (std::abs(plan.quality_threshold-quality_threshold)>1e-12) return false;
+    return true;
+}
+std::string serializeEnergyExecutionPlanJson(const EnergyAwareExecutionPlan &plan) {
+    std::ostringstream out;
+    out<<"{\"schema\":\""<<escapePlanJson(plan.schema)<<"\""
+       <<",\"policy\":\""<<executionPolicyToString(plan.policy)<<"\"";
+    if (plan.selected_candidate && *plan.selected_candidate<plan.candidates.size()) {
+        const auto &s=plan.candidates[*plan.selected_candidate].candidate;
+        out<<",\"selected_candidate_id\":\""<<escapePlanJson(s.id)<<"\""
+           <<",\"selected_backend\":\""<<escapePlanJson(s.backend)<<"\""
+           <<",\"selected_device\":\""<<escapePlanJson(s.device)<<"\""
+           <<",\"selected_execution_path\":\""<<escapePlanJson(s.execution_path)<<"\""
+           <<",\"selected_graph_optimization_level\":\""<<escapePlanJson(s.graph_optimization_level)<<"\""
+           <<",\"selected_threads\":"<<s.threads;
+    } else {
+        out<<",\"selected_candidate_id\":null"
+           <<",\"selected_backend\":null"
+           <<",\"selected_device\":null"
+           <<",\"selected_execution_path\":null"
+           <<",\"selected_graph_optimization_level\":null"
+           <<",\"selected_threads\":0";
+    }
+    out<<",\"selection_reason\":\""<<escapePlanJson(plan.selection_reason)<<"\""
+       <<",\"fallback_candidate_id\":\""<<escapePlanJson(plan.fallback_candidate_id)<<"\""
+       <<",\"fallback_reason\":\""<<escapePlanJson(plan.fallback_reason)<<"\""
+       <<",\"model_sha256\":\""<<escapePlanJson(plan.model_sha256)<<"\""
+       <<",\"hardware_fingerprint\":\""<<escapePlanJson(plan.hardware_fingerprint)<<"\""
+       <<",\"backend_version\":\""<<escapePlanJson(plan.backend_version)<<"\""
+       <<",\"quality_threshold\":"<<formatJsonDouble(plan.quality_threshold)
+       <<",\"energy_telemetry_available\":"<<(plan.energy_telemetry_available?"true":"false")
+       <<",\"comparative_energy_claim\":"<<(plan.comparative_energy_claim?"true":"false")
+       <<",\"synthetic_test\":"<<(plan.synthetic_test?"true":"false")
+       <<",\"baseline_joules_per_fu\":"<<formatJsonDouble(plan.baseline_joules_per_fu)
+       <<",\"selected_joules_per_fu\":"<<formatJsonDouble(plan.selected_joules_per_fu)
+       <<",\"reduction_percent\":"<<formatJsonDouble(plan.reduction_percent)
+       <<",\"candidates\":[";
+    for (std::size_t i=0;i<plan.candidates.size();++i) {
+        if (i>0) out<<",";
+        const auto &cq=plan.candidates[i];
+        out<<"{\"id\":\""<<escapePlanJson(cq.candidate.id)<<"\""
+           <<",\"backend\":\""<<escapePlanJson(cq.candidate.backend)<<"\""
+           <<",\"device\":\""<<escapePlanJson(cq.candidate.device)<<"\""
+           <<",\"execution_path\":\""<<escapePlanJson(cq.candidate.execution_path)<<"\""
+           <<",\"graph_optimization_level\":\""<<escapePlanJson(cq.candidate.graph_optimization_level)<<"\""
+           <<",\"threads\":"<<cq.candidate.threads
+           <<",\"execution_valid\":"<<(cq.execution_valid?"true":"false")
+           <<",\"energy_valid\":"<<(cq.energy_valid?"true":"false")
+           <<",\"latency_ms_mean\":"<<formatJsonDouble(cq.latency_ms.mean)
+           <<",\"joules_per_fu_mean\":"<<formatJsonDouble(cq.joules_per_fu.mean)
+           <<",\"reason\":\""<<escapePlanJson(cq.reason)<<"\"}";
+    }
+    out<<"]}";
+    return out.str();
+}
 unsigned availableCpuThreads() {
     unsigned n=std::max(1U,std::thread::hardware_concurrency());
 #ifdef __linux__

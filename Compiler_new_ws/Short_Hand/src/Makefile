@@ -36,6 +36,7 @@ SHORTHAND_HAS_TENSORRT := 1
 endif
 ifneq ($(OPENVINO_ROOT),)
 SHORTHAND_HAS_OPENVINO := 1
+AI_LDLIBS += -L$(OPENVINO_ROOT)/lib -lopenvino
 endif
 ifneq ($(LIBTORCH_ROOT),)
 SHORTHAND_HAS_LIBTORCH := 1
@@ -62,6 +63,9 @@ ONNX_EXCEPTION_CXXFLAGS := -fexceptions
 endif
 ifneq ($(LIBTORCH_ROOT),)
 AI_CXXFLAGS += -I$(LIBTORCH_ROOT)/include -I$(LIBTORCH_ROOT)/include/torch/csrc/api/include
+endif
+ifneq ($(OPENVINO_ROOT),)
+AI_CXXFLAGS += -I$(OPENVINO_ROOT)/include
 endif
 
 AI_RUNTIME_CORE_SRC := ai_runtime/AI_Runtime.cpp ai_runtime/AI_Types.cpp ai_runtime/AI_Telemetry.cpp ai_runtime/AI_Backend.cpp ai_runtime/backends/FallbackBackend.cpp ai_runtime/backends/OnnxRuntimeBackend.cpp ai_runtime/backends/TensorRTBackend.cpp ai_runtime/backends/OpenVINOBackend.cpp ai_runtime/backends/LibTorchBackend.cpp ai_runtime/backends/LlamaCppBackend.cpp
