@@ -19,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -57,12 +58,120 @@ struct ParsedSourceUnit {
     AST_MODULE_PREAMBLE *preamble = nullptr;
 };
 
+struct CliOptions {
+    bool has_output = false;
+    std::string output_path;
+    std::optional<int> opt_level;
+    std::optional<std::string> mcpu;
+    std::optional<std::string> mattr;
+    std::optional<IR_Generator::FpContractMode> fp_contract;
+};
+
 static void print_usage() {
-    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file]\n");
+    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file] [-O0|-O1|-O2|-O3] [-mcpu=<native|cpu>] [-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
 }
 
-static bool has_output_arg(int argc, char *argv[]) {
-    return argc == 5 && !strcmp(argv[3], "--output");
+static bool parse_fp_contract_value(const std::string &val, IR_Generator::FpContractMode &out) {
+    if (val == "fast") {
+        out = IR_Generator::FpContractMode::Fast;
+        return true;
+    }
+    if (val == "on") {
+        out = IR_Generator::FpContractMode::On;
+        return true;
+    }
+    if (val == "off") {
+        out = IR_Generator::FpContractMode::Off;
+        return true;
+    }
+    return false;
+}
+
+static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::string &error) {
+    for (int i = 3; i < argc; ++i) {
+        std::string arg(argv[i]);
+        if (arg == "--output") {
+            if (i + 1 >= argc) {
+                error = "Missing file argument after --output.";
+                return false;
+            }
+            opts.has_output = true;
+            opts.output_path = argv[++i];
+        } else if (arg == "-O0") {
+            opts.opt_level = 0;
+        } else if (arg == "-O1") {
+            opts.opt_level = 1;
+        } else if (arg == "-O2") {
+            opts.opt_level = 2;
+        } else if (arg == "-O3") {
+            opts.opt_level = 3;
+        } else if (arg.rfind("-O", 0) == 0) {
+            error = "Invalid optimization level '" + arg + "'. Expected -O0, -O1, -O2, or -O3.";
+            return false;
+        } else if (arg == "-mcpu") {
+            if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+                error = "Missing CPU name after -mcpu.";
+                return false;
+            }
+            opts.mcpu = argv[++i];
+        } else if (arg.rfind("-mcpu=", 0) == 0) {
+            std::string val = arg.substr(6);
+            if (val.empty()) {
+                error = "Empty CPU name in -mcpu=.";
+                return false;
+            }
+            opts.mcpu = val;
+        } else if (arg == "-mattr") {
+            if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+                error = "Missing feature list after -mattr.";
+                return false;
+            }
+            opts.mattr = argv[++i];
+        } else if (arg.rfind("-mattr=", 0) == 0) {
+            std::string val = arg.substr(7);
+            if (val.empty()) {
+                error = "Empty feature list in -mattr=.";
+                return false;
+            }
+            opts.mattr = val;
+        } else if (arg == "-ffp-contract") {
+            if (i + 1 >= argc) {
+                error = "Missing value after -ffp-contract. Expected fast, on, or off.";
+                return false;
+            }
+            IR_Generator::FpContractMode mode{};
+            if (!parse_fp_contract_value(argv[++i], mode)) {
+                error = std::string("Invalid -ffp-contract value '") + argv[i] + "'. Expected fast, on, or off.";
+                return false;
+            }
+            opts.fp_contract = mode;
+        } else if (arg.rfind("-ffp-contract=", 0) == 0) {
+            std::string val = arg.substr(14);
+            IR_Generator::FpContractMode mode{};
+            if (!parse_fp_contract_value(val, mode)) {
+                error = "Invalid -ffp-contract value '" + val + "'. Expected fast, on, or off.";
+                return false;
+            }
+            opts.fp_contract = mode;
+        } else {
+            error = "Invalid argument: " + arg;
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool configure_ir_generator(IR_Generator &gen, const CliOptions &opts) {
+    if (opts.opt_level.has_value()) gen.setOptLevel(*opts.opt_level);
+    if (opts.mcpu.has_value()) gen.setTargetCpu(*opts.mcpu);
+    if (opts.mattr.has_value()) gen.setTargetFeatures(*opts.mattr);
+    if (opts.fp_contract.has_value()) gen.setFpContractMode(*opts.fp_contract);
+    std::string target_err;
+    if (!gen.validateTargetOptions(target_err)) {
+        fprintf(stderr, "error: %s\n", target_err.c_str());
+        return false;
+    }
+    return true;
 }
 
 static bool supported_mode(const std::string &mode) {
@@ -302,8 +411,10 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (argc != 3 && !has_output_arg(argc, argv)) {
-        fprintf(stderr, "Invalid arguments.\n");
+    CliOptions cli_opts;
+    std::string cli_error;
+    if (!parse_cli_options(argc, argv, cli_opts, cli_error)) {
+        fprintf(stderr, "error: %s\n", cli_error.c_str());
         print_usage();
         return 1;
     }
@@ -337,8 +448,8 @@ int main(int argc, char *argv[])
                 std::cerr << argv[1] << ':' << line << ":1: error: [SHD6002] " << error << '\n';
                 return 1;
             }
-            if (has_output_arg(argc, argv)) {
-                std::ofstream out(argv[4], std::ios::binary);
+            if (cli_opts.has_output) {
+                std::ofstream out(cli_opts.output_path, std::ios::binary);
                 out << generated.str();
                 if (!out.good()) { std::cerr << "Could not write MLIR compilation output\n"; return 1; }
             } else std::cout << generated.str();
@@ -360,16 +471,16 @@ int main(int argc, char *argv[])
                     argv[1], line, code.c_str(), message.c_str(), line, line);
             return 1;
         }
-        if (has_output_arg(argc, argv)) {
-            std::ofstream out(argv[4]);
+        if (cli_opts.has_output) {
+            std::ofstream out(cli_opts.output_path);
             if (!out) {
-                fprintf(stderr, "Could not open output file: %s\n", argv[4]);
+                fprintf(stderr, "Could not open output file: %s\n", cli_opts.output_path.c_str());
                 return 1;
             }
             shorthand::enterprise::writeSummaryJson(summary, out);
             out << '\n';
             if (!out.good()) {
-                fprintf(stderr, "Could not write output file: %s\n", argv[4]);
+                fprintf(stderr, "Could not write output file: %s\n", cli_opts.output_path.c_str());
                 return 1;
             }
         } else {
@@ -471,16 +582,16 @@ int main(int argc, char *argv[])
                                   "package-sbom requires a valid non-negative SOURCE_DATE_EPOCH");
                 return finish_with(1);
             }
-            if (has_output_arg(argc, argv)) {
-                std::ofstream out(argv[4]);
+            if (cli_opts.has_output) {
+                std::ofstream out(cli_opts.output_path);
                 if (!out) {
-                    fprintf(stderr, "Could not open output file: %s\n", argv[4]);
+                    fprintf(stderr, "Could not open output file: %s\n", cli_opts.output_path.c_str());
                     return finish_with(1);
                 }
                 resolver.writePackageSbom(created_timestamp, out);
                 out << '\n';
                 if (!out.good()) {
-                    fprintf(stderr, "Could not write output file: %s\n", argv[4]);
+                    fprintf(stderr, "Could not write output file: %s\n", cli_opts.output_path.c_str());
                     return finish_with(1);
                 }
             } else {
@@ -519,10 +630,10 @@ int main(int argc, char *argv[])
             std::cerr << path << ":1:1: error: [SHD6002] " << error << " [range 1:1-1:1]\n";
             return finish_with(1);
         }
-        if (has_output_arg(argc, argv)) {
-            std::ofstream out(argv[4], std::ios::binary);
+        if (cli_opts.has_output) {
+            std::ofstream out(cli_opts.output_path, std::ios::binary);
             out << generated.str();
-            if (!out.good()) { std::cerr << "Could not write MLIR compilation output: " << argv[4] << '\n'; return finish_with(1); }
+            if (!out.good()) { std::cerr << "Could not write MLIR compilation output: " << cli_opts.output_path << '\n'; return finish_with(1); }
         } else std::cout << generated.str();
         return finish_with(0);
     }
@@ -532,10 +643,10 @@ int main(int argc, char *argv[])
        mode == "c3eco-workbook" || mode == "c3eco-migrate")
     {
         EvidenceEmitter emitter(path);
-        if (has_output_arg(argc, argv)) {
-            std::ofstream out(argv[4]);
+        if (cli_opts.has_output) {
+            std::ofstream out(cli_opts.output_path);
             if (!out) {
-                fprintf(stderr, "Could not open output file: %s\n", argv[4]);
+                fprintf(stderr, "Could not open output file: %s\n", cli_opts.output_path.c_str());
                 return finish_with(1);
             }
             if (mode == "c3eco-check") emitter.writeCheck(entry.program, out);
@@ -563,24 +674,34 @@ int main(int argc, char *argv[])
     else if(mode == "compile" || mode == "compile-veda")
     {
         IR_Generator c;
+        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
         if (mode == "compile-veda") c.enableVedaInputSpecialization();
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);
+        if (c.hasExplicitOptLevel() && c.explicitOptLevel() > 0) {
+            c.optimizeModuleForNative();
+        }
         c.dump();
         if (!c.dumpBitcode()) return finish_with(1);
     }
     else if(mode == "compile-bc")
     {
         IR_Generator c;
+        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);
+        if (c.hasExplicitOptLevel() && c.explicitOptLevel() > 0) {
+            c.optimizeModuleForNative();
+        }
         if (!c.dumpBitcode()) return finish_with(1);
     }
     else if(mode == "compile-native")
     {
         IR_Generator c;
+        c.setNativeMode(true);
+        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);
