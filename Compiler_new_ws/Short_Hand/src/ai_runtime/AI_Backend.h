@@ -89,6 +89,12 @@ public:
         profile={};
         return runInto(input,output,output_elements);
     }
+    // Zero-allocation steady-state handle fast path. Retains finite-value and
+    // shape/size checks while avoiding per-call string/JSON allocations.
+    virtual InferenceStatus runIntoFast(const float *,std::size_t,float *,std::size_t,const char **reason_out) {
+        if (reason_out) *reason_out="fast_path_unsupported";
+        return InferenceStatus::BackendUnavailable;
+    }
 
     // Generic pre-bound output path returning lightweight status without
     // per-call InferenceResult/TelemetryTimer string churn. Retains all public

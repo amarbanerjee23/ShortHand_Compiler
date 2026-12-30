@@ -56,6 +56,10 @@ public:
         std::lock_guard<std::mutex> guard(mutex_);
         return preparations_;
     }
+    PreparedInference *preparedSession() const {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return session_.get();
+    }
 private:
     friend class AIRuntime;
     mutable std::mutex mutex_;

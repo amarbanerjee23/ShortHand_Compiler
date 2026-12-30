@@ -188,8 +188,8 @@ grep -q 'context=process_wide synchronization=serialized_public_abi' /tmp/shorth
 grep -q 'string_snapshots=thread_local tenant_isolation=process_boundary' /tmp/shorthand_runtime_state_thread_safety.out
 
 public_symbol_count="$(nm -g --defined-only "${RUNTIME_LIB}" | awk '{print $NF}' | grep '^short_' | sort -u | wc -l | tr -d ' ')"
-if [[ "${public_symbol_count}" != "25" ]]; then
-  echo "error: synchronized runtime changed the frozen ABI v1 symbol count: ${public_symbol_count}" >&2
+if [[ "${public_symbol_count}" != "27" ]]; then
+  echo "error: synchronized runtime changed the frozen ABI v1.1 symbol count: ${public_symbol_count}" >&2
   nm -g --defined-only "${RUNTIME_LIB}" >&2 || true
   exit 1
 fi

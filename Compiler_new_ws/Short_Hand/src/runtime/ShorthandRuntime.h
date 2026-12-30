@@ -1,14 +1,14 @@
 #pragma once
 
 #define SHORTHAND_RUNTIME_ABI_VERSION_MAJOR 1
-#define SHORTHAND_RUNTIME_ABI_VERSION_MINOR 0
+#define SHORTHAND_RUNTIME_ABI_VERSION_MINOR 1
 #define SHORTHAND_RUNTIME_ABI_VERSION_PATCH 0
-#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.0.0"
+#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"
 
 #define SHORTHAND_RUNTIME_API_VERSION_MAJOR 1
-#define SHORTHAND_RUNTIME_API_VERSION_MINOR 0
+#define SHORTHAND_RUNTIME_API_VERSION_MINOR 1
 #define SHORTHAND_RUNTIME_API_VERSION_PATCH 0
-#define SHORTHAND_RUNTIME_API_VERSION_STRING "1.0.0"
+#define SHORTHAND_RUNTIME_API_VERSION_STRING "1.1.0"
 
 #if defined(SHORTHAND_RUNTIME_PRIVATE_IMPLEMENTATION) || defined(short_runtime_reset)
 #  define SHORTHAND_RUNTIME_API
@@ -132,6 +132,18 @@ SHORTHAND_RUNTIME_API int short_ai_infer_f32(const char *model_name,
                                               float *output_values,
                                               int output_capacity,
                                               int *output_count);
+
+SHORTHAND_RUNTIME_API int short_ai_prepare_handle(const char *model_name,
+                                                   const char *input_name,
+                                                   const char *output_name,
+                                                   void **out_handle);
+
+SHORTHAND_RUNTIME_API int short_ai_infer_f32_handle(void *handle,
+                                                     const float *input_values,
+                                                     int input_count,
+                                                     float *output_values,
+                                                     int output_capacity,
+                                                     int *output_count);
 
 SHORTHAND_RUNTIME_API int short_ai_infer_legacy(const char *model_path,
                                                  const char *shape_csv,

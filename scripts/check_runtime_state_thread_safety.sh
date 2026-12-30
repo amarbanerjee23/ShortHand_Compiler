@@ -67,14 +67,14 @@ require_contains CMakeLists.txt 'short_runtime_reset=shimpl_runtime_reset'
 require_contains CMakeLists.txt 'RuntimeThreadSafeFacade.cpp'
 require_contains CMakeLists.txt 'Threads::Threads'
 
-require_contains "${HEADER}" 'SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.0.0"'
+require_contains "${HEADER}" 'SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"'
 require_contains "${TEST}" 'PASS runtime state isolation and thread-safety gate'
 require_contains "${TEST}" 'context=process_wide synchronization=serialized_public_abi'
 require_contains "${TEST}" 'string_snapshots=thread_local tenant_isolation=process_boundary'
 require_contains "${TEST}" 'public_symbol_count'
 
-if [[ "$(grep -c '^short_' "${MANIFEST}")" != "25" ]]; then
-  echo "error: ABI v1 manifest must continue to contain exactly 25 public symbols" >&2
+if [[ "$(grep -c '^short_' "${MANIFEST}")" != "27" ]]; then
+  echo "error: ABI v1 manifest must continue to contain exactly 27 public symbols" >&2
   exit 1
 fi
 

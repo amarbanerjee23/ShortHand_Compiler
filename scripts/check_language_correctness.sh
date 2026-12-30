@@ -159,7 +159,7 @@ require_contains "${ROOT_DIR}/docs/language_objectives.md" 'Honest execution and
 require_contains "${ROOT_DIR}/docs/runtime_abi_api_stability.md" 'runtime_abi_contract_status: frozen_v1_symbol_manifest'
 require_contains "${ROOT_DIR}/docs/runtime_state_and_thread_safety.md" 'runtime_thread_safety_status: serialized_public_abi'
 require_contains "${ROOT_DIR}/docs/runtime_state_and_thread_safety.md" 'runtime_multi_tenant_isolation: process_boundary_required'
-require_contains "${SRC_DIR}/runtime/ShorthandRuntime.h" 'SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.0.0"'
+require_contains "${SRC_DIR}/runtime/ShorthandRuntime.h" 'SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"'
 require_contains "${SRC_DIR}/runtime/RuntimeThreadSafeFacade.cpp" 'thread_local std::string snapshot'
 require_contains "${ROOT_DIR}/abi/runtime_public_symbols_v1.txt" 'short_ai_infer_f32'
 require_contains "${ROOT_DIR}/docs/semantic_ir_and_diagnostics_plan.md" 'ShortHand semantic IR'

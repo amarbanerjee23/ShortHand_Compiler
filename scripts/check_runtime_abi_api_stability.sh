@@ -36,9 +36,9 @@ for file in "${DOC}" "${STATE_DOC}" "${HEADER}" "${FACADE}" "${SNAPSHOT}" "${MAN
 done
 
 require_contains "${DOC}" 'runtime_abi_contract_status: frozen_v1_symbol_manifest'
-require_contains "${DOC}" 'runtime_abi_version: 1.0.0'
-require_contains "${DOC}" 'runtime_api_version: 1.0.0'
-require_contains "${DOC}" 'runtime_external_symbol_count: 25'
+require_contains "${DOC}" 'runtime_abi_version: 1.1.0'
+require_contains "${DOC}" 'runtime_api_version: 1.1.0'
+require_contains "${DOC}" 'runtime_external_symbol_count: 27'
 require_contains "${DOC}" 'production_claim_boundary: abi_stability_gate_is_not_full_production_readiness'
 require_contains "${DOC}" 'Removing, renaming or changing the parameter or return type'
 require_contains "${DOC}" 'No ABI v1 symbol is deprecated in this release.'
@@ -49,10 +49,10 @@ require_contains "${STATE_DOC}" 'runtime_thread_safety_status: serialized_public
 require_contains "${RUNTIME_IMPL}" 'thread_local std::string'
 
 require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_MAJOR 1'
-require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_MINOR 0'
+require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_MINOR 1'
 require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_PATCH 0'
-require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.0.0"'
-require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_API_VERSION_STRING "1.0.0"'
+require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"'
+require_contains "${HEADER}" '#define SHORTHAND_RUNTIME_API_VERSION_STRING "1.1.0"'
 require_contains "${HEADER}" 'short_runtime_abi_version(void)'
 require_contains "${HEADER}" 'short_runtime_api_version(void)'
 require_contains "${HEADER}" 'short_runtime_is_abi_compatible'
@@ -65,12 +65,12 @@ require_contains "${SNAPSHOT}" 'SHORTHAND_RUNTIME_RUNTIME_ERROR = 8'
 require_contains "${SNAPSHOT}" 'int short_ai_infer_f32'
 
 manifest_count="$(grep -c '^short_' "${MANIFEST}")"
-if [[ "${manifest_count}" != "25" ]]; then
-  echo "error: ABI v1 symbol manifest must contain exactly 25 symbols; observed ${manifest_count}" >&2
+if [[ "${manifest_count}" != "27" ]]; then
+  echo "error: ABI v1 symbol manifest must contain exactly 27 symbols; observed ${manifest_count}" >&2
   exit 1
 fi
 
-if [[ "$(LC_ALL=C sort -u "${MANIFEST}" | wc -l | tr -d ' ')" != "25" ]]; then
+if [[ "$(LC_ALL=C sort -u "${MANIFEST}" | wc -l | tr -d ' ')" != "27" ]]; then
   echo "error: ABI v1 symbol manifest contains duplicates" >&2
   exit 1
 fi

@@ -39,9 +39,18 @@ struct TensorPattern:OpConversionPattern<ir::TensorOp> {
         auto type=cast<RankedTensorType>(op.getResult().getType());
         auto dense=dyn_cast<DenseElementsAttr>(op.getValue());
         if(!dense) return op.emitOpError("LLVM lowering requires dense initialized tensor data");
-        if(type.getNumElements()>65536) return op.emitOpError("LLVM lowering supports at most 65536 static tensor elements");
+        auto module=op->getParentOfType<ModuleOp>();
         auto flat=dense.reshape(RankedTensorType::get({type.getNumElements()},type.getElementType()));
-        r.replaceOpWithNewOp<LLVM::ConstantOp>(op,getTypeConverter()->convertType(type),flat);
+        auto arrayType=LLVM::LLVMArrayType::get(type.getElementType(),type.getNumElements());
+        LLVM::GlobalOp global;
+        {
+            OpBuilder::InsertionGuard guard(r);
+            unsigned index=0; std::string name;
+            do { name=("__sh_const_tensor_"+llvm::Twine(index++)).str(); } while(module.lookupSymbol(name));
+            r.setInsertionPointToStart(module.getBody());
+            global=r.create<LLVM::GlobalOp>(op.getLoc(),arrayType,true,LLVM::Linkage::Private,name,flat);
+        }
+        r.replaceOpWithNewOp<LLVM::AddressOfOp>(op,global);
         return success();
     }
 };
@@ -60,13 +69,23 @@ struct InferPattern:OpConversionPattern<ir::InferOp> {
         auto signature=cast<ir::ModelType>(model.getSignature());
         auto input=signature.getInput(),output=signature.getOutput();
         if(!input.getElementType().isF32()||!output.getElementType().isF32()) return op.emitOpError("runtime inference lowering requires float32 tensors");
-        if(input.getNumElements()>65536||output.getNumElements()>65536) return op.emitOpError("runtime lowering supports at most 65536 elements per tensor");
         auto module=op->getParentOfType<ModuleOp>(); CodeBuilder c{r,module,op.getLoc()};
-        auto inputType=getTypeConverter()->convertType(input),outputType=getTypeConverter()->convertType(output);
-        Value inputBuffer=c.slot(inputType),outputBuffer=c.slot(outputType);
-        r.create<LLVM::StoreOp>(c.loc,adapt.getInput(),inputBuffer);
+        auto outputArrayType=LLVM::LLVMArrayType::get(output.getElementType(),output.getNumElements());
+        LLVM::GlobalOp outputGlobal;
+        {
+            OpBuilder::InsertionGuard guard(r);
+            unsigned index=0; std::string name;
+            do { name=("__sh_infer_out_"+llvm::Twine(index++)).str(); } while(module.lookupSymbol(name));
+            r.setInsertionPointToEnd(module.getBody());
+            outputGlobal=r.create<LLVM::GlobalOp>(c.loc,outputArrayType,false,LLVM::Linkage::Internal,name,Attribute());
+            auto *entry=new Block; outputGlobal.getInitializerRegion().push_back(entry);
+            r.setInsertionPointToStart(entry);
+            r.create<LLVM::ReturnOp>(c.loc,r.create<LLVM::ZeroOp>(c.loc,outputArrayType));
+        }
+        Value inputBuffer=adapt.getInput();
+        Value outputBuffer=r.create<LLVM::AddressOfOp>(c.loc,outputGlobal);
         inferTensorBuffers(c,model,inputBuffer,outputBuffer,[&](Value bad,StringRef reason){failIf(r,c,bad,reason);});
-        r.replaceOpWithNewOp<LLVM::LoadOp>(op,outputType,outputBuffer);
+        r.replaceOp(op,outputBuffer);
         return success();
     }
 };
@@ -172,15 +191,17 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
             return success();
         };
         const bool windows=targetTriple(module).isOSWindows();
-        SmallVector<Type> modelArgs(8,ptr),tensorArgs(5,ptr),contractArgs(8,ptr),measureArgs(5,ptr);
+        SmallVector<Type> modelArgs(8,ptr),tensorArgs(5,ptr),contractArgs(8,ptr),measureArgs(5,ptr),prepareArgs(4,ptr);
         if(failed(check("short_ai_register_model",b.getI32Type(),modelArgs))||failed(check("short_ai_register_tensor",b.getI32Type(),tensorArgs))||
            failed(check("short_greenai_register_contract",b.getI32Type(),contractArgs))||failed(check("short_greenai_record_measurement",b.getI32Type(),measureArgs))||
            failed(check("short_ai_infer_f32",b.getI32Type(),{ptr,ptr,ptr,b.getI32Type(),ptr,ptr,b.getI32Type(),ptr}))||
+           failed(check("short_ai_prepare_handle",b.getI32Type(),prepareArgs))||
+           failed(check("short_ai_infer_f32_handle",b.getI32Type(),{ptr,ptr,b.getI32Type(),ptr,b.getI32Type(),ptr}))||
            failed(check(windows?"_write":"write",b.getIntegerType(windows?32:64),{b.getI32Type(),ptr,b.getIntegerType(windows?32:64)}))||failed(check("exit",LLVM::LLVMVoidType::get(ctx),{b.getI32Type()}))) { signalPassFailure(); return; }
         LLVMTypeConverter converter(ctx);
         converter.addConversion([&](RankedTensorType type)->Type {
-            if(!type.hasStaticShape()||type.getRank()==0||type.getEncoding()||type.getNumElements()<=0||type.getNumElements()>65536) return {};
-            return LLVM::LLVMArrayType::get(type.getElementType(),type.getNumElements());
+            if(!type.hasStaticShape()||type.getRank()==0||type.getEncoding()||type.getNumElements()<=0) return {};
+            return LLVM::LLVMPointerType::get(ctx);
         });
         converter.addConversion([&](ir::CompositeType type)->Type { return LLVM::LLVMStructType::getLiteral(ctx,compositeFields(type)); });
         RewritePatternSet patterns(ctx);
@@ -192,6 +213,7 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
         target.addLegalDialect<LLVM::LLVMDialect>(); target.addLegalOp<ModuleOp,ir::ModelOp,ir::GreenAIContractOp>();
         target.addIllegalDialect<ir::ShortHandDialect>(); target.addIllegalOp<UnrealizedConversionCastOp>();
         if(failed(applyFullConversion(module,target,std::move(patterns)))) { signalPassFailure(); return; }
+        finalizeModuleInit(module);
         SmallVector<Operation *> declarations;
         module.walk([&](Operation *op) { if(isa<ir::ModelOp,ir::GreenAIContractOp>(op)) declarations.push_back(op); });
         for(auto *op:declarations) {
