@@ -1,8 +1,28 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Header-only RFC 8259 JsonEscape utility deduplication
+
+Consolidated 13 duplicated JSON string escaping helpers into a single dependency-free C++17 header-only RFC 8259 utility at `Compiler_new_ws/Short_Hand/src/util/JsonEscape.h` (`shorthand::util::jsonEscape` and `shorthand::util::writeJsonEscaped`) and added unit coverage in `tests/util/test_json_escape.cpp`. This internal refactoring changes no language semantics, runtime ABI (all 25 exported C ABI symbols preserved), compiler optimization pipeline, or benchmark/energy claims. No new physical energy or power measurements are available (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`).
+
+The following local verification checks passed under GCC, Clang, and GCC ASan/UBSan (`-std=c++17 -Wall -Wextra -Wpedantic -Werror`):
+
+```bash
+g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -ICompiler_new_ws/Short_Hand/src tests/util/test_json_escape.cpp -o /tmp/test_json_escape && /tmp/test_json_escape
+bash scripts/check_runtime_abi_api_stability.sh
+bash scripts/check_c3eco_measurement_workbook.sh
+bash scripts/check_c3eco_lifecycle_cloud_boundary.sh
+bash scripts/check_ai_energy_qualification.sh
+bash scripts/check_module_resolver_unit.sh
+python3 scripts/test_pr_benchmark_report.py
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
