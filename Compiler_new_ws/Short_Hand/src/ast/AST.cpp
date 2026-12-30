@@ -176,6 +176,10 @@ AST_AI_INFER_RULE::AST_AI_INFER_RULE(string model_path, string shape_csv, string
 }
 int AST_AI_INFER_RULE::accept(Visitor & v) { return v.visit(this); }
 
+AST_LOAD_TENSOR_STATEMENT::AST_LOAD_TENSOR_STATEMENT(std::string name, AST_EXPRESSION_RULE *path, AST_EXPRESSION_RULE *format)
+    : tensor_name(std::move(name)), path_expr(path), format_expr(format) {}
+int AST_LOAD_TENSOR_STATEMENT::accept(Visitor & v) { return v.visit(this); }
+
 AST_BINARY_EXPRESSION_RULE::AST_BINARY_EXPRESSION_RULE(AST_EXPRESSION_RULE * left, AST_EXPRESSION_RULE * right, string op)
 {
     this->left = left;

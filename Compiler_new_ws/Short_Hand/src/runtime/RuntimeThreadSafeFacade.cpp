@@ -99,19 +99,21 @@ struct ImmutableSlot {
 std::unique_ptr<ImmutableSlot> immutable_slot;
 std::uint64_t immutable_generation=0; // Never reset; exhaustion fails closed.
 
+constexpr std::size_t kMaxImmutableTensorElements = 16U * 1024U * 1024U;
+
 bool immutableShape(const shorthand::ai::TensorSpec &spec) {
     if(spec.element_type!=shorthand::ai::ElementType::Float32 || spec.dynamic ||
        spec.shape.empty() || spec.shape.size()>8) return false;
     std::size_t count=1;
     for(auto dim:spec.shape) {
-        if(dim<=0 || static_cast<std::uint64_t>(dim)>65536/count) return false;
+        if(dim<=0 || static_cast<std::uint64_t>(dim)>kMaxImmutableTensorElements/count) return false;
         count*=static_cast<std::size_t>(dim);
     }
     return count==spec.element_count;
 }
 bool immutableRange(const float *pointer,std::size_t count) {
     const auto address=reinterpret_cast<std::uintptr_t>(pointer);
-    return pointer && address%alignof(float)==0 && count && count<=65536 &&
+    return pointer && address%alignof(float)==0 && count && count<=kMaxImmutableTensorElements &&
         count*sizeof(float)<=std::numeric_limits<std::uintptr_t>::max()-address;
 }
 #endif
@@ -299,7 +301,7 @@ Binding bind(const ai::ModelSpec &model,const void *bytes,std::size_t size,const
         candidate->model=model;
         // Never resolve a caller-supplied path, even during construction.
         candidate->model.path="immutable-sha256:"+candidate->digest;
-        candidate->configuration.maximum_tensor_elements=65536;
+        candidate->configuration.maximum_tensor_elements=kMaxImmutableTensorElements;
         std::string error;
         candidate->session=candidate->runtime.prepare(candidate->model,candidate->configuration,error);
         if(!candidate->session) return {{},error};

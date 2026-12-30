@@ -151,7 +151,7 @@ struct Verifier {
         }
         case S::Kind::Expression: return count(1);
         case S::Kind::Read:
-            for(const auto &e:s.expressions) if(e.kind==E::Kind::TensorIndex||!expr(e,true)||!numeric(e.type)) return fail("unsupported read target");
+            for(const auto &e:s.expressions) if(!expr(e,true)||!numeric(e.type)) return fail("unsupported read target");
             return !s.expressions.empty()||fail("empty read");
         case S::Kind::Print:
             for(const auto &e:s.expressions) if(!scalar(e.type)) return fail("cannot print void");
@@ -171,6 +171,12 @@ struct Verifier {
         case S::Kind::Model: return (count(0)&&s.declaration<p.models.size())||fail("invalid model declaration index");
         case S::Kind::Tensor: return (count(0)&&s.declaration<p.tensors.size())||fail("invalid tensor declaration index");
         case S::Kind::Infer: return (count(0)&&s.declaration<p.inferences.size())||fail("invalid inference index");
+        case S::Kind::LoadTensor: {
+            if(s.expressions.empty()||s.expressions.size()>2) return fail("load_tensor requires path and optional format");
+            for(const auto &e:s.expressions) if(e.type!=T::String) return fail("load_tensor arguments must be string");
+            for(const auto &t:p.tensors) if(t.name==s.name) return t.element_type==sir::ElementType::Float32||fail("load_tensor requires f32 tensor");
+            return fail("load_tensor references unknown tensor");
+        }
         case S::Kind::Contract: return (count(0)&&s.declaration<p.contracts.size())||fail("invalid contract index");
         case S::Kind::Measurement: return (count(0)&&s.declaration<p.measurements.size())||fail("invalid measurement index");
         case S::Kind::LegacyInfer: return (count(0)&&s.strings.size()==3)||fail("invalid legacy inference");
@@ -218,10 +224,10 @@ struct Verifier {
         std::map<std::string,const sir::AffineKernel *> identities;
         std::size_t constants=0;
         std::set<std::string> modelNames,tensorNames,contractNames;
-        auto tensorShape=[&](const sir::TensorShape &s) { return s.isStatic()&&s.elementCount()>0&&s.elementCount()<=65536; };
+        auto tensorShape=[&](const sir::TensorShape &s) { return s.isStatic()&&s.elementCount()>0&&s.elementCount()<=16777216; };
         for(const auto &m:p.models) {
             if(!identifier(m.name)||!modelNames.insert(m.name).second||!tensorShape(m.input_shape)||!tensorShape(m.output_shape)||
-               !element(m.precision)||m.format<sir::ModelFormat::Onnx||m.format>sir::ModelFormat::GGUF||m.backend_preference.empty()) return fail("invalid model signature or duplicate model (maximum 65536 tensor elements)");
+               !element(m.precision)||m.format<sir::ModelFormat::Onnx||m.format>sir::ModelFormat::GGUF||m.backend_preference.empty()) return fail("invalid model signature or duplicate model (maximum 16777216 tensor elements)");
             for(auto k:m.backend_preference) if(!backend(k)) return fail("unknown model backend");
             if(p.aot_mode==sir::AotMode::Only && !m.aot) return fail("AOT-only model has no supported kernel");
             if(m.aot) {
@@ -247,7 +253,7 @@ struct Verifier {
         }
         for(const auto &t:p.tensors) {
             if(!identifier(t.name)||!tensorNames.insert(t.name).second||!tensorShape(t.shape)||!element(t.element_type)||
-               (!t.values.empty()&&static_cast<int64_t>(t.values.size())!=t.shape.elementCount())) return fail("invalid tensor shape/initializer or duplicate tensor (maximum 65536 elements)");
+               (!t.values.empty()&&(t.values.size()>65536||static_cast<int64_t>(t.values.size())!=t.shape.elementCount()))) return fail("invalid tensor shape/initializer or duplicate tensor (maximum 16777216 elements)");
             for(double v:t.values) {
                 if(!std::isfinite(v)) return fail("non-finite tensor initializer");
                 double limit=0;

@@ -1,4 +1,5 @@
 #include "Interpreter.h"
+#include "../runtime/TensorLoader.h"
 
 #include "../ai_runtime/AI_Runtime.h"
 #include "../ast/SourceRange.h"
@@ -559,6 +560,14 @@ int Interpreter::visit(AST_READ_RULE *read_statement)
             runtimeError(read_statement, diag::RuntimeInvalidState, "read failed to parse typed input");
             return 1;
         }
+        if (auto *tensor = dynamic_cast<AST_ARRAY_VARIABLE *>(variable); tensor && tensor->tensor_element) {
+            if (!std::isfinite(value.float_value) || std::abs(value.float_value) > std::numeric_limits<float>::max()) {
+                runtimeError(read_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP32 range");
+                return 1;
+            }
+            tensorValues.at(str).at(num) = static_cast<float>(value.float_value);
+            continue;
+        }
         if (variable->type == "array") {
             if (!writeArray(str, num, value)) {
                 runtimeError(read_statement, diag::RuntimeArrayBounds, "read target array index out of bounds");
@@ -825,7 +834,7 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
     aiTensors[n->data.name] = n->data;
     const auto &d=n->data;
     if(shorthand::ai::parseElementType(d.element_type)==shorthand::ai::ElementType::Float32 &&
-       !d.dynamic && d.total_elements>0 && d.total_elements<=65536) {
+       !d.dynamic && d.total_elements>0 && d.total_elements<=16777216) {
         auto &values=tensorValues[d.name]; values.assign(d.total_elements,0.0f);
         std::transform(d.values.begin(),d.values.end(),values.begin(),[](double v){return static_cast<float>(v);});
     }
@@ -901,6 +910,30 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
         cout << "AI inference error: model=" << n->model_name
              << " runtime_backend=" << result.backend_name
              << " reason=" << result.reason << endl;
+    }
+    return 0;
+}
+
+int Interpreter::visit(AST_LOAD_TENSOR_STATEMENT *n)
+{
+    auto valuesIt = tensorValues.find(n->tensor_name);
+    if (valuesIt == tensorValues.end()) {
+        runtimeError(n, diag::RuntimeInvalidState, "tensor declaration has not executed");
+        return 1;
+    }
+    const RuntimeValue path_val = evaluate(n->path_expr);
+    if (runtime_failed) return 1;
+    std::string format;
+    if (n->format_expr) {
+        const RuntimeValue fmt_val = evaluate(n->format_expr);
+        if (runtime_failed) return 1;
+        format = fmt_val.string_value;
+    }
+    std::string error;
+    if (!shorthand::runtime::loadTensorF32File(path_val.string_value, format,
+            valuesIt->second.data(), valuesIt->second.size(), error)) {
+        runtimeError(n, diag::RuntimeInvalidState, error);
+        return 1;
     }
     return 0;
 }

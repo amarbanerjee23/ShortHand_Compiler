@@ -132,11 +132,24 @@ struct Generator {
         auto ready=b.create<LLVM::LoadOp>(c.loc,b.getI1Type(),ptr);
         failureIf(b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,ready,zero(b.getI1Type())),"SHD7004","tensor declaration has not executed");
     }
+    bool isHeapTensor(const std::string &name) const {
+        auto it = tensors.find(name);
+        return it != tensors.end() && it->second.getNumElements() > 65536;
+    }
+    Value tensorDataPtr(const std::string &name) {
+        auto addr=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+name));
+        if(isHeapTensor(name)) return b.create<LLVM::LoadOp>(c.loc,c.ptr(),addr);
+        return addr;
+    }
     Value pointer(const E &e) {
         if(e.kind==E::Kind::TensorIndex) {
             auto index=expr(e.operands[0]); auto tensor=tensors.at(e.name);
             tensorReady(e.name);
             failureIf(b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::uge,index,c.integer(tensor.getNumElements())),"SHD7002","tensor index is outside bounds");
+            if(isHeapTensor(e.name)) {
+                auto base=tensorDataPtr(e.name);
+                return c.gep(b.getF32Type(),base,ArrayRef<LLVM::GEPArg>{index});
+            }
             auto ptr=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+e.name));
             return c.gep(tensorStorage(tensor),ptr,ArrayRef<LLVM::GEPArg>{0,index});
         }
@@ -280,7 +293,24 @@ struct Generator {
         }
         case S::Kind::Expression:expr(s.expressions[0]);break;
         case S::Kind::Read:
-            for(const auto &e:s.expressions) c.call("scanf",b.getI32Type(),{c.string(e.type==T::Float64?"%lf":"%d"),pointer(e)},true);
+            for(const auto &e:s.expressions) {
+                if(e.kind==E::Kind::TensorIndex) {
+                    auto target=pointer(e);
+                    auto tmp=c.slot(b.getF64Type());
+                    auto cur=b.create<LLVM::FPExtOp>(c.loc,b.getF64Type(),b.create<LLVM::LoadOp>(c.loc,b.getF32Type(),target));
+                    b.create<LLVM::StoreOp>(c.loc,cur,tmp);
+                    c.call("scanf",b.getI32Type(),{c.string("%lf"),tmp},true);
+                    Value value=b.create<LLVM::LoadOp>(c.loc,b.getF64Type(),tmp);
+                    auto maximum=b.create<LLVM::ConstantOp>(c.loc,b.getF64Type(),b.getF64FloatAttr(std::numeric_limits<float>::max()));
+                    auto minimum=b.create<LLVM::ConstantOp>(c.loc,b.getF64Type(),b.getF64FloatAttr(-std::numeric_limits<float>::max()));
+                    auto high=b.create<LLVM::FCmpOp>(c.loc,LLVM::FCmpPredicate::ugt,value,maximum);
+                    auto low=b.create<LLVM::FCmpOp>(c.loc,LLVM::FCmpPredicate::ult,value,minimum);
+                    failureIf(b.create<LLVM::OrOp>(c.loc,high,low),"SHD7004","tensor store is outside the finite FP32 range");
+                    b.create<LLVM::StoreOp>(c.loc,b.create<LLVM::FPTruncOp>(c.loc,b.getF32Type(),value),target);
+                } else {
+                    c.call("scanf",b.getI32Type(),{c.string(e.type==T::Float64?"%lf":"%d"),pointer(e)},true);
+                }
+            }
             break;
         case S::Kind::Print:
             for(std::size_t i=0;i<s.expressions.size();++i) {
@@ -328,30 +358,49 @@ struct Generator {
         case S::Kind::Label:branch(labels.back().at(s.name));b.setInsertionPointToStart(labels.back().at(s.name));break;
         case S::Kind::Model:case S::Kind::Contract:break; // resolved static declarations
         case S::Kind::Tensor: {
-            const auto &t=p.tensors[s.declaration]; auto tensor=tensors.at(t.name); auto elem=tensor.getElementType(); SmallVector<Attribute> values;
-            for(double v:t.values) values.push_back(isa<FloatType>(elem)?Attribute(b.getFloatAttr(elem,v)):Attribute(b.getIntegerAttr(elem,static_cast<int64_t>(v))));
-            if(values.empty()) values.push_back(isa<FloatType>(elem)?Attribute(b.getFloatAttr(elem,0.0)):Attribute(b.getIntegerAttr(elem,0)));
-            auto dense=DenseElementsAttr::get(tensor,values).reshape(RankedTensorType::get({tensor.getNumElements()},elem));
-            LLVM::GlobalOp initial;
-            {
-                OpBuilder::InsertionGuard guard(b); b.setInsertionPointToEnd(module->getBody());
-                initial=b.create<LLVM::GlobalOp>(c.loc,tensorStorage(tensor),true,LLVM::Linkage::Private,"__sh_tensor_initial_"+t.name,Attribute());
-                auto *entry=new Block; initial.getInitializerRegion().push_back(entry); b.setInsertionPointToStart(entry);
-                auto value=b.create<LLVM::ConstantOp>(c.loc,tensorStorage(tensor),dense);
-                b.create<LLVM::ReturnOp>(c.loc,value.getResult());
+            const auto &t=p.tensors[s.declaration]; auto tensor=tensors.at(t.name); auto elem=tensor.getElementType();
+            const int64_t elemBytes=(elem.getIntOrFloatBitWidth()+7)/8;
+            if(isHeapTensor(t.name)) {
+                auto slot=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+t.name));
+                auto cur=b.create<LLVM::LoadOp>(c.loc,c.ptr(),slot);
+                auto isNull=b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,cur,zero(c.ptr()));
+                auto *allocB=block(),*resetB=block(),*doneB=block();
+                b.create<LLVM::CondBrOp>(c.loc,isNull,allocB,resetB);
+                b.setInsertionPointToStart(allocB);
+                auto allocated=c.call("calloc",c.ptr(),{c.integer(tensor.getNumElements(),64),c.integer(elemBytes,64)}).getResult();
+                failureIf(b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,allocated,zero(c.ptr())),"SHD7004","tensor heap allocation failed");
+                b.create<LLVM::StoreOp>(c.loc,allocated,slot);
+                branch(doneB);
+                b.setInsertionPointToStart(resetB);
+                b.create<LLVM::MemsetOp>(c.loc,cur,b.create<LLVM::ConstantOp>(c.loc,b.getI8Type(),b.getI8IntegerAttr(0)),c.integer(tensor.getNumElements()*elemBytes,64),false);
+                branch(doneB);
+                b.setInsertionPointToStart(doneB);
+            } else {
+                SmallVector<Attribute> values;
+                for(double v:t.values) values.push_back(isa<FloatType>(elem)?Attribute(b.getFloatAttr(elem,v)):Attribute(b.getIntegerAttr(elem,static_cast<int64_t>(v))));
+                if(values.empty()) values.push_back(isa<FloatType>(elem)?Attribute(b.getFloatAttr(elem,0.0)):Attribute(b.getIntegerAttr(elem,0)));
+                auto dense=DenseElementsAttr::get(tensor,values).reshape(RankedTensorType::get({tensor.getNumElements()},elem));
+                LLVM::GlobalOp initial;
+                {
+                    OpBuilder::InsertionGuard guard(b); b.setInsertionPointToEnd(module->getBody());
+                    initial=b.create<LLVM::GlobalOp>(c.loc,tensorStorage(tensor),true,LLVM::Linkage::Private,"__sh_tensor_initial_"+t.name,Attribute());
+                    auto *entry=new Block; initial.getInitializerRegion().push_back(entry); b.setInsertionPointToStart(entry);
+                    auto value=b.create<LLVM::ConstantOp>(c.loc,tensorStorage(tensor),dense);
+                    b.create<LLVM::ReturnOp>(c.loc,value.getResult());
+                }
+                auto target=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+t.name));
+                auto source=b.create<LLVM::AddressOfOp>(c.loc,initial);
+                // Storage copies keep O0 codegen bounded and reinitialize each execution.
+                b.create<LLVM::MemcpyOp>(c.loc,target,source,c.integer(tensor.getNumElements()*elemBytes,64),false);
             }
-            auto target=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+t.name));
-            auto source=b.create<LLVM::AddressOfOp>(c.loc,initial);
-            // Storage copies keep O0 codegen bounded and reinitialize each execution.
-            b.create<LLVM::MemcpyOp>(c.loc,target,source,c.integer(tensor.getNumElements()*((elem.getIntOrFloatBitWidth()+7)/8),64),false);
             b.create<LLVM::StoreOp>(c.loc,c.integer(1,1),b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_ready_"+t.name)));
             break;
         }
         case S::Kind::Infer: {
             const auto &i=p.inferences[s.declaration];
             tensorReady(i.input_tensor_name); tensorReady(i.output_tensor_name);
-            auto input=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+i.input_tensor_name));
-            auto output=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+i.output_tensor_name));
+            auto input=tensorDataPtr(i.input_tensor_name);
+            auto output=tensorDataPtr(i.output_tensor_name);
             auto aot=aotModels.find(i.model_name);
             if(aot!=aotModels.end()) {
                 const auto &a=*aot->second;
@@ -359,6 +408,16 @@ struct Generator {
                 failureIf(boolValue(status),"SHD7030","AOT inference rejected buffers, data, CPU policy or FP environment");
             } else inferTensorBuffers(c,models.at(i.model_name),input,output,
                 [&](Value bad,StringRef reason){failureIf(bad,"SHD7030",reason);});
+            break;
+        }
+        case S::Kind::LoadTensor: {
+            tensorReady(s.name);
+            auto path=safeString(expr(s.expressions[0]));
+            auto fmt=s.expressions.size()>1?safeString(expr(s.expressions[1])):c.string("");
+            auto dst=tensorDataPtr(s.name);
+            auto count=c.integer(tensors.at(s.name).getNumElements());
+            auto status=c.call("shorthand_tensor_load_f32",b.getI32Type(),{path,fmt,dst,count}).getResult();
+            failureIf(boolValue(status),"SHD7004","tensor bulk load failed");
             break;
         }
         case S::Kind::Measurement: {
@@ -411,7 +470,7 @@ struct Generator {
                 emitAffineKernel(c,*m.aot);
             } else if(p.aot_mode==sir::AotMode::Hybrid) models[m.name]->setAttr("shorthand.execution",b.getStringAttr("requires_real_backend_validation"));
         }
-        for(const auto &t:p.tensors) { auto ty=tensorType(t.shape,t.element_type); if(!ty) return failure(); tensors[t.name]=ty; global("__sh_tensor_"+t.name,tensorStorage(ty)); global("__sh_tensor_ready_"+t.name,b.getI1Type()); }
+        for(const auto &t:p.tensors) { auto ty=tensorType(t.shape,t.element_type); if(!ty) return failure(); tensors[t.name]=ty; global("__sh_tensor_"+t.name,ty.getNumElements()>65536?Type(c.ptr()):tensorStorage(ty)); global("__sh_tensor_ready_"+t.name,b.getI1Type()); }
         for(const auto &d:p.contracts) {
             c.loc=location(d.source_range);
             auto evidence=ir::EvidenceAttr::getChecked([&]{return emitError(c.loc);},b.getContext(),StringRef(d.measurement_quality),StringRef(d.data_quality),StringRef(d.claims_mode));

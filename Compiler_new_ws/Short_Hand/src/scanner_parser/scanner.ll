@@ -157,6 +157,7 @@ C3OPTGAP [ \t\r\n]*
 "evidence_only" return EVIDENCE_ONLY;
 "greenai_measure" return GREENAI_MEASURE;
 "infer" return INFER;
+"load_tensor" return LOAD_TENSOR;
 "tensor" return TENSOR;
 "int8" return INT8;
 "fp16" return FP16;

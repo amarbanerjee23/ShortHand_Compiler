@@ -139,7 +139,6 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
         "integer_overflow": f'tensor data fp32 "1"=[{huge}];',
         "float_index": 'tensor data fp32 "1"; print data[0.0];',
         "integer_target": 'int value; tensor data fp32 "1"; value=data[0];',
-        "read_tensor": 'tensor data fp32 "1"; read data[0];',
     }.items():
         reject(name, text, semantic=True)
     reject("leading_comma", 'tensor data fp32 "1"=[,1];')

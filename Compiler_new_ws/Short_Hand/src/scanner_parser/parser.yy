@@ -207,6 +207,7 @@ static std::string shorthand_decimal_text(double value) {
 %type <greenai_measure> GREENAI_MEASUREMENT
 %type <c3eco_decl> C3ECO_DECLARATION
 %type <infer_statement> INFER_STATEMENT
+%type <load_tensor_statement> LOAD_TENSOR_STATEMENT
 %type <return_statement> RETURN_STATEMENT
 %type <string_val> BACKEND_NAME FORMAT_NAME PRECISION_NAME MQ_NAME DQ_NAME BOUNDARY_NAME C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE
 %type <expression> EXPRESSION_RULE
@@ -227,7 +228,7 @@ static std::string shorthand_decimal_text(double value) {
 %token <string_val> STRING_LITERAL IDENTIFIER AI_INFER_BUILTIN GREENAI_REPORT_BUILTIN
 %token <integer_token> INT_LITERAL
 %token <float_val> FLOAT_LITERAL
-%token READ PRINT GOTO BREAK WHILE LOOP ELSE IF DEF
+%token READ PRINT GOTO BREAK WHILE LOOP ELSE IF DEF LOAD_TENSOR
 %token INT FLOAT STRING VOID BOOL DOUBLE RETURN CONTINUE TRUE FALSE
 %token PACKAGE MODULE IMPORT AS
 %token MODEL FORMAT PATH TASK PRECISION INPUT_SHAPE OUTPUT_SHAPE BACKEND_PREFERENCE COMPACT QUALITY_GUARDRAIL
@@ -372,6 +373,7 @@ EXECUTABLE_STATEMENT_RULE:
     | GREENAI_MEASUREMENT { $$=$1; }
     | C3ECO_DECLARATION { $$=$1; }
     | INFER_STATEMENT { $$=$1; }
+    | LOAD_TENSOR_STATEMENT { $$=$1; }
     | RETURN_STATEMENT { $$=$1; }
     | CONTINUE ';' { $$=located(new AST_CONTINUE(), @$); }
     | EXPRESSION_RULE ';' { $$=located(new AST_EXPRESSION_STATEMENT_RULE($1), @$); }
@@ -399,6 +401,12 @@ RETURN_STATEMENT:
 INFER_STATEMENT:
       INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); }
     | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); };
+
+LOAD_TENSOR_STATEMENT:
+      LOAD_TENSOR '(' IDENTIFIER ',' EXPRESSION_RULE ')' ';' { $$=located(new AST_LOAD_TENSOR_STATEMENT(string($3),$5,nullptr), @$); }
+    | LOAD_TENSOR '(' IDENTIFIER ',' EXPRESSION_RULE ',' EXPRESSION_RULE ')' ';' { $$=located(new AST_LOAD_TENSOR_STATEMENT(string($3),$5,$7), @$); }
+    | LOAD_TENSOR IDENTIFIER ',' EXPRESSION_RULE ';' { $$=located(new AST_LOAD_TENSOR_STATEMENT(string($2),$4,nullptr), @$); }
+    | LOAD_TENSOR IDENTIFIER ',' EXPRESSION_RULE ',' EXPRESSION_RULE ';' { $$=located(new AST_LOAD_TENSOR_STATEMENT(string($2),$4,$6), @$); };
 
 TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';' {
     TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv=string($4).substr(1,string($4).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;

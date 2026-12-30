@@ -38,6 +38,7 @@ class AST_GREENAI_CONTRACT;
 class AST_GREENAI_MEASUREMENT;
 class AST_C3ECO_DECLARATION;
 class AST_INFER_STATEMENT;
+class AST_LOAD_TENSOR_STATEMENT;
 class AST_CONTINUE;
 class AST_RETURN_STATEMENT;
 class AST_BOOL_LITERAL;
@@ -111,6 +112,7 @@ union _NODE_
     AST_GREENAI_MEASUREMENT * greenai_measure;
     AST_C3ECO_DECLARATION * c3eco_decl;
     AST_INFER_STATEMENT * infer_statement;
+    AST_LOAD_TENSOR_STATEMENT * load_tensor_statement;
     AST_RETURN_STATEMENT * return_statement;
     AST_EXPRESSION_RULE * expression;
     AST_BINARY_EXPRESSION_RULE * binary_operator_expression;
@@ -158,6 +160,7 @@ public:
     virtual int visit(AST_GREENAI_MEASUREMENT *) = 0;
     virtual int visit(AST_C3ECO_DECLARATION *) = 0;
     virtual int visit(AST_INFER_STATEMENT *) = 0;
+    virtual int visit(AST_LOAD_TENSOR_STATEMENT *) = 0;
     virtual int visit(AST_CONTINUE *) = 0;
     virtual int visit(AST_RETURN_STATEMENT *) = 0;
     virtual int visit(AST_BINARY_EXPRESSION_RULE *) = 0;
@@ -469,6 +472,7 @@ class AST_GREENAI_CONTRACT : public AST_STATEMENT_RULE { private: friend class I
 class AST_GREENAI_MEASUREMENT : public AST_STATEMENT_RULE { private: friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder; GreenAIMeasurementData data; public: AST_GREENAI_MEASUREMENT(const GreenAIMeasurementData &data); int accept(Visitor &); };
 class AST_C3ECO_DECLARATION : public AST_STATEMENT_RULE { private: friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder; C3EcoDeclarationData data; public: AST_C3ECO_DECLARATION(const C3EcoDeclarationData &data); int accept(Visitor &); };
 class AST_INFER_STATEMENT : public AST_STATEMENT_RULE { private: friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder; std::string model_name,input_name,output_name; const TensorDeclarationData *input_declaration=nullptr,*output_declaration=nullptr; public: AST_INFER_STATEMENT(std::string m,std::string i,std::string o); int accept(Visitor &); };
+class AST_LOAD_TENSOR_STATEMENT : public AST_STATEMENT_RULE { private: friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder; std::string tensor_name; AST_EXPRESSION_RULE *path_expr=nullptr; AST_EXPRESSION_RULE *format_expr=nullptr; const TensorDeclarationData *tensor_declaration=nullptr; public: AST_LOAD_TENSOR_STATEMENT(std::string name, AST_EXPRESSION_RULE *path, AST_EXPRESSION_RULE *format=nullptr); int accept(Visitor &); };
 
 class AST_GREENAI_REPORT_RULE : public AST_STATEMENT_RULE
 {

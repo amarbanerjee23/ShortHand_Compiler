@@ -191,6 +191,7 @@ set_source_files_properties(
 set(SHORTHAND_RUNTIME_SOURCES
   ${SRC_DIR}/runtime/ShorthandRuntime.cpp
   ${SRC_DIR}/runtime/RuntimeThreadSafeFacade.cpp
+  ${SRC_DIR}/runtime/TensorLoader.cpp
 )
 set(SHORTHAND_AI_BRIDGE_SOURCES
   ${SRC_DIR}/runtime/AIRuntimeBridgeAdapter.cpp
@@ -349,6 +350,7 @@ add_executable(short_hand
   ${SRC_DIR}/visitors/SemanticAnalyzer.cpp
   ${SRC_DIR}/visitors/Diagnostics.cpp
   ${SRC_DIR}/evidence/EvidenceEmitter.cpp
+  ${SRC_DIR}/runtime/TensorLoader.cpp
   ${SHORTHAND_AI_RUNTIME_SOURCES}
 )
 add_dependencies(short_hand shorthand_runtime_source_lowering)
@@ -761,6 +763,42 @@ if(SHORTHAND_BUILD_TESTING)
     set_tests_properties(language_differential_fuzzer PROPERTIES
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
       ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
+    )
+
+    if(SHORTHAND_HAS_ONNXRUNTIME)
+      add_test(
+        NAME large_tensors_and_bulk_loader
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/test_large_tensors_and_bulk_loader.py
+                ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${ONNXRUNTIME_ROOT}
+      )
+    else()
+      add_test(
+        NAME large_tensors_and_bulk_loader
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/test_large_tensors_and_bulk_loader.py
+                ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}
+      )
+    endif()
+    set_tests_properties(large_tensors_and_bulk_loader PROPERTIES
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+  endif()
+
+  if(SHORTHAND_HAS_ONNXRUNTIME)
+    add_executable(test_onnx_dynamic_shapes
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/ai_runtime/test_onnx_dynamic_shapes.cpp
+      ${SHORTHAND_AI_RUNTIME_SOURCES}
+    )
+    target_compile_features(test_onnx_dynamic_shapes PRIVATE cxx_std_17)
+    target_include_directories(test_onnx_dynamic_shapes PRIVATE ${SRC_DIR} ${ONNXRUNTIME_ROOT}/include)
+    target_compile_definitions(test_onnx_dynamic_shapes PRIVATE SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME})
+    target_link_libraries(test_onnx_dynamic_shapes PRIVATE shorthand_runtime ShortHand::OnnxRuntime Threads::Threads)
+    add_test(
+      NAME onnx_dynamic_shapes
+      COMMAND $<TARGET_FILE:test_onnx_dynamic_shapes>
+    )
+    set_tests_properties(onnx_dynamic_shapes PROPERTIES
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+      ENVIRONMENT "LD_LIBRARY_PATH=${ONNXRUNTIME_ROOT}/lib:$ENV{LD_LIBRARY_PATH}"
     )
   endif()
 

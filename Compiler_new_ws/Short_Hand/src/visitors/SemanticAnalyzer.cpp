@@ -341,9 +341,9 @@ ShortType SemanticAnalyzer::expressionType(AST_EXPRESSION_RULE *expression) {
             if(tensor!=tensors.end()) {
                 const auto &d=tensor->second;
                 if(shorthand::ai::parseElementType(d.element_type)!=shorthand::ai::ElementType::Float32 ||
-                   d.dynamic || d.total_elements<=0 || d.total_elements>65536) {
+                   d.dynamic || d.total_elements<=0 || d.total_elements>16777216) {
                     diagnostics.errorAtNode(array,diag::SemanticUnsupportedExecutableType,
-                        "tensor indexing requires static FP32 storage with at most 65536 elements");
+                        "tensor indexing requires static FP32 storage with at most 16777216 elements");
                     return ShortType::Void;
                 }
                 array->tensor_element=true;
@@ -565,11 +565,11 @@ int SemanticAnalyzer::visit(AST_PROGRAM *p) {
         if((in && (in->initialized || in->accessed)) || (out && (out->initialized || out->accessed))) {
             auto bounded=[](const TensorDeclarationData *d) {
                 return d && shorthand::ai::parseElementType(d->element_type)==shorthand::ai::ElementType::Float32 &&
-                    !d->dynamic && d->total_elements>0 && d->total_elements<=65536;
+                    !d->dynamic && d->total_elements>0 && d->total_elements<=16777216;
             };
             if(!bounded(in) || !bounded(out))
                 diagnostics.errorAtNode(infer,diag::SemanticUnsupportedExecutableType,
-                    "value inference requires declared static FP32 input and output tensors with at most 65536 elements");
+                    "value inference requires declared static FP32 input and output tensors with at most 16777216 elements");
             else if(models.count(infer->model_name)) {
                 const auto &model=models.at(infer->model_name);
                 if(shorthand::ai::parseElementType(model.precision)!=shorthand::ai::ElementType::Float32 ||
@@ -1304,6 +1304,34 @@ int SemanticAnalyzer::visit(AST_INFER_STATEMENT *n) {
     return 0;
 }
 
+int SemanticAnalyzer::visit(AST_LOAD_TENSOR_STATEMENT *n) {
+    auto tensor = tensors.find(n->tensor_name);
+    if (tensor == tensors.end()) {
+        diagnostics.errorAtNode(n, diag::AIInferUnknownInputTensor,
+                                "load_tensor references unknown tensor: " + n->tensor_name);
+    } else {
+        const auto &d = tensor->second;
+        if (shorthand::ai::parseElementType(d.element_type) != shorthand::ai::ElementType::Float32 ||
+            d.dynamic || d.total_elements <= 0 || d.total_elements > 16777216) {
+            diagnostics.errorAtNode(n, diag::SemanticUnsupportedExecutableType,
+                "load_tensor requires static FP32 storage with at most 16777216 elements");
+        } else {
+            tensor_nodes.at(n->tensor_name)->data.accessed = true;
+            n->tensor_declaration = &tensor_nodes.at(n->tensor_name)->data;
+        }
+    }
+    if (!n->path_expr || expressionType(n->path_expr) != ShortType::String) {
+        diagnostics.errorAtNode(n->path_expr ? static_cast<const void *>(n->path_expr) : static_cast<const void *>(n),
+                                diag::SemanticTypeMismatch,
+                                "load_tensor file path must have type string");
+    }
+    if (n->format_expr && expressionType(n->format_expr) != ShortType::String) {
+        diagnostics.errorAtNode(n->format_expr, diag::SemanticTypeMismatch,
+                                "load_tensor format must have type string");
+    }
+    return 0;
+}
+
 int SemanticAnalyzer::visit(AST_BREAK *n) {
     if (loopDepth == 0)
         diagnostics.errorAtNode(n, diag::SemanticBreakOutsideLoop, "break outside loop");
@@ -1369,8 +1397,6 @@ int SemanticAnalyzer::visit(AST_GOTO_STATEMENT_RULE *n) {
 int SemanticAnalyzer::visit(AST_READ_RULE *n) {
     for (auto *variable : n->variables) {
         const ShortType type = expressionType(variable);
-        if(auto *array=dynamic_cast<AST_ARRAY_VARIABLE *>(variable); array && array->tensor_element)
-            diagnostics.errorAtNode(variable,diag::SemanticTypeMismatch,"read into a scalar float and assign to the tensor element");
         if (type == ShortType::String) {
             diagnostics.errorAtNode(variable, diag::SemanticUnsupportedExecutableType,
                                     "read into string is unavailable until a bounded input-capacity syntax is declared");

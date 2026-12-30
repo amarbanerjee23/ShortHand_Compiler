@@ -4045,9 +4045,37 @@ int IR_Generator::visit(AST_READ_RULE *read_statement) {
         var->accept(*this);
         Value *v = ret;
         const ShortType type = load_type;
+        const bool is_tensor = load_tensor;
+        load_tensor = false;
         load_variable = 0;
         if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(var)) {
             static_int_intervals.erase(sv->variable_name);
+        }
+        if (is_tensor) {
+            Value *parsed = nullptr;
+#if !defined(_WIN32)
+            Function *reader = ensureFastReadF64();
+            Value *cur = Builder.CreateFPExt(
+                typedLoad(v, Type::getFloatTy(ShortGlobalContext), "read_tensor_f32_default"),
+                f64Ty());
+            parsed = Builder.CreateCall(reader, {cur}, "fastReadTensorF64Call");
+#else
+            AllocaInst *tmp = createEntryBlockAlloca(Builder.GetInsertBlock()->getParent(), f64Ty(), "read_tensor_tmp");
+            Value *cur = Builder.CreateFPExt(
+                typedLoad(v, Type::getFloatTy(ShortGlobalContext), "read_tensor_f32_default"),
+                f64Ty());
+            Builder.CreateStore(cur, tmp);
+            Builder.CreateCall(CalleeR, {Builder.CreateGlobalStringPtr("%lf"), tmp}, "scanfCall");
+            parsed = typedLoad(tmp, f64Ty(), "read_tensor_val");
+#endif
+            Value *maximum = ConstantFP::get(f64Ty(), std::numeric_limits<float>::max());
+            Value *minimum = ConstantFP::get(f64Ty(), -std::numeric_limits<float>::max());
+            emitRuntimeFailureIf(
+                Builder.CreateOr(Builder.CreateFCmpUGT(parsed, maximum), Builder.CreateFCmpULT(parsed, minimum)),
+                diag::RuntimeInvalidState,
+                "tensor store is outside the finite FP32 range");
+            ret = Builder.CreateStore(Builder.CreateFPTrunc(parsed, Type::getFloatTy(ShortGlobalContext)), v);
+            continue;
         }
 #if !defined(_WIN32)
         if (type == ShortType::Float) {
@@ -4306,15 +4334,21 @@ int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
     if(variable_array_int->tensor_element) {
         auto *tensor=module->getNamedGlobal("__sh.tensor."+array_name);
         auto *ready=module->getNamedGlobal("__sh.tensor.ready."+array_name);
-        if(!tensor || !ready) { ret=ShowError("Unknown tensor "+array_name); return 0; }
-        auto *array_type=cast<ArrayType>(tensor->getValueType());
+        auto count_it=tensor_element_counts.find(array_name);
+        if(!tensor || !ready || count_it==tensor_element_counts.end()) { ret=ShowError("Unknown tensor "+array_name); return 0; }
         emitRuntimeFailureIf(Builder.CreateNot(typedLoad(ready,i1Ty())),diag::RuntimeInvalidState,"tensor declaration has not executed");
-        const auto num_elems = static_cast<std::int64_t>(array_type->getNumElements());
+        const auto num_elems = count_it->second;
         if (!(idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems)) {
-            emitRuntimeFailureIf(Builder.CreateICmpUGE(index,ConstantInt::get(i32Ty(),array_type->getNumElements())),
+            emitRuntimeFailureIf(Builder.CreateICmpUGE(index,ConstantInt::get(i32Ty(),static_cast<std::uint64_t>(num_elems))),
                 diag::RuntimeArrayBounds,"tensor index is outside bounds");
         }
-        ret=Builder.CreateInBoundsGEP(array_type,tensor,{ConstantInt::get(i32Ty(),0),index});
+        if (heap_tensors.count(array_name) != 0) {
+            Value *base = emitTensorDataPointer(array_name);
+            ret = Builder.CreateInBoundsGEP(Type::getFloatTy(ShortGlobalContext), base, {index});
+        } else {
+            auto *array_type=cast<ArrayType>(tensor->getValueType());
+            ret=Builder.CreateInBoundsGEP(array_type,tensor,{ConstantInt::get(i32Ty(),0),index});
+        }
         load_tensor=true; load_variable=1; load_type=ShortType::Float; ret_type=ShortType::Float; is_expression=1;
         return 0;
     }
@@ -4405,25 +4439,67 @@ int IR_Generator::visit(AST_MODEL_DECLARATION *n){
     return 0;
 }
 
+Value *IR_Generator::emitTensorDataPointer(const std::string &name) {
+    auto *tensor = module->getNamedGlobal("__sh.tensor." + name);
+    if (!tensor) return nullptr;
+    if (heap_tensors.count(name) != 0) {
+        return typedLoad(tensor, i8PtrTy(), "tensor_heap_ptr");
+    }
+    return tensor;
+}
+
 int IR_Generator::visit(AST_TENSOR_DECLARATION *n){
     const auto &d = n->data;
     if(shorthand::ai::parseElementType(d.element_type)==shorthand::ai::ElementType::Float32 &&
-       !d.dynamic && d.total_elements>0 && d.total_elements<=65536) {
-        auto *array=ArrayType::get(Type::getFloatTy(ShortGlobalContext),d.total_elements);
-        auto *tensor=module->getNamedGlobal("__sh.tensor."+d.name);
-        if(!tensor) tensor=new GlobalVariable(*module,array,false,GlobalValue::InternalLinkage,
-            ConstantAggregateZero::get(array),"__sh.tensor."+d.name);
+       !d.dynamic && d.total_elements>0 && d.total_elements<=16777216) {
+        tensor_element_counts[d.name] = d.total_elements;
         auto *ready=module->getNamedGlobal("__sh.tensor.ready."+d.name);
         if(!ready) ready=new GlobalVariable(*module,i1Ty(),false,GlobalValue::InternalLinkage,
             ConstantInt::getFalse(ShortGlobalContext),"__sh.tensor.ready."+d.name);
-        std::vector<Constant *> values;
-        for(double value:d.values) values.push_back(ConstantFP::get(Type::getFloatTy(ShortGlobalContext),value));
         const auto bytes=static_cast<std::uint64_t>(d.total_elements)*sizeof(float);
-        if(values.empty()) Builder.CreateMemSet(tensor,Builder.getInt8(0),bytes,MaybeAlign(alignof(float)));
-        else {
-            auto *initial=ConstantArray::get(array,values);
-            auto *constant=new GlobalVariable(*module,array,true,GlobalValue::PrivateLinkage,initial,"__sh.tensor.initial");
-            Builder.CreateMemCpy(tensor,MaybeAlign(alignof(float)),constant,MaybeAlign(alignof(float)),bytes);
+        if (d.total_elements > 65536) {
+            heap_tensors.insert(d.name);
+            auto *tensor=module->getNamedGlobal("__sh.tensor."+d.name);
+            if(!tensor) tensor=new GlobalVariable(*module,i8PtrTy(),false,GlobalValue::InternalLinkage,
+                ConstantPointerNull::get(i8PtrTy()),"__sh.tensor."+d.name);
+            Function *cur_fn = Builder.GetInsertBlock()->getParent();
+            BasicBlock *alloc_bb = BasicBlock::Create(ShortGlobalContext, "tensor_heap_alloc", cur_fn);
+            BasicBlock *reset_bb = BasicBlock::Create(ShortGlobalContext, "tensor_heap_reset", cur_fn);
+            BasicBlock *done_bb = BasicBlock::Create(ShortGlobalContext, "tensor_heap_done", cur_fn);
+            Value *cur_ptr = typedLoad(tensor, i8PtrTy(), "tensor_heap_cur");
+            Value *is_null = Builder.CreateICmpEQ(cur_ptr, ConstantPointerNull::get(i8PtrTy()));
+            Builder.CreateCondBr(is_null, alloc_bb, reset_bb);
+
+            Builder.SetInsertPoint(alloc_bb);
+            auto calloc_fn = module->getOrInsertFunction(
+                "calloc", FunctionType::get(i8PtrTy(), {i64Ty(), i64Ty()}, false));
+            Value *new_ptr = Builder.CreateCall(calloc_fn, {
+                ConstantInt::get(i64Ty(), static_cast<std::uint64_t>(d.total_elements)),
+                ConstantInt::get(i64Ty(), sizeof(float))}, "tensor_calloc");
+            emitRuntimeFailureIf(
+                Builder.CreateICmpEQ(new_ptr, ConstantPointerNull::get(i8PtrTy())),
+                diag::RuntimeInvalidState, "tensor heap allocation failed");
+            Builder.CreateStore(new_ptr, tensor);
+            Builder.CreateBr(done_bb);
+
+            Builder.SetInsertPoint(reset_bb);
+            Builder.CreateMemSet(cur_ptr, Builder.getInt8(0), bytes, MaybeAlign(alignof(float)));
+            Builder.CreateBr(done_bb);
+
+            Builder.SetInsertPoint(done_bb);
+        } else {
+            auto *array=ArrayType::get(Type::getFloatTy(ShortGlobalContext),d.total_elements);
+            auto *tensor=module->getNamedGlobal("__sh.tensor."+d.name);
+            if(!tensor) tensor=new GlobalVariable(*module,array,false,GlobalValue::InternalLinkage,
+                ConstantAggregateZero::get(array),"__sh.tensor."+d.name);
+            std::vector<Constant *> values;
+            for(double value:d.values) values.push_back(ConstantFP::get(Type::getFloatTy(ShortGlobalContext),value));
+            if(values.empty()) Builder.CreateMemSet(tensor,Builder.getInt8(0),bytes,MaybeAlign(alignof(float)));
+            else {
+                auto *initial=ConstantArray::get(array,values);
+                auto *constant=new GlobalVariable(*module,array,true,GlobalValue::PrivateLinkage,initial,"__sh.tensor.initial");
+                Builder.CreateMemCpy(tensor,MaybeAlign(alignof(float)),constant,MaybeAlign(alignof(float)),bytes);
+            }
         }
         Builder.CreateStore(ConstantInt::getTrue(ShortGlobalContext),ready);
     }
@@ -4491,26 +4567,69 @@ int IR_Generator::visit(AST_INFER_STATEMENT *n){
     const bool typed=(n->input_declaration && (n->input_declaration->initialized || n->input_declaration->accessed)) ||
                      (n->output_declaration && (n->output_declaration->initialized || n->output_declaration->accessed));
     if(typed) {
-        auto *input=module->getNamedGlobal("__sh.tensor."+n->input_name);
-        auto *output=module->getNamedGlobal("__sh.tensor."+n->output_name);
-        if(!input || !output) { ShowError("Value inference requires declared bounded tensors"); return 0; }
+        auto in_count_it=tensor_element_counts.find(n->input_name);
+        auto out_count_it=tensor_element_counts.find(n->output_name);
+        if(in_count_it==tensor_element_counts.end() || out_count_it==tensor_element_counts.end()) {
+            ShowError("Value inference requires declared bounded tensors"); return 0;
+        }
         for(const auto &name:{n->input_name,n->output_name}) {
             auto *ready=module->getNamedGlobal("__sh.tensor.ready."+name);
             emitRuntimeFailureIf(Builder.CreateNot(typedLoad(ready,i1Ty())),diag::RuntimeInvalidState,"tensor declaration has not executed");
         }
-        auto *input_type=cast<ArrayType>(input->getValueType()),*output_type=cast<ArrayType>(output->getValueType());
+        Value *input_ptr=emitTensorDataPointer(n->input_name);
+        Value *output_ptr=emitTensorDataPointer(n->output_name);
+        if(!input_ptr || !output_ptr) { ShowError("Value inference requires declared bounded tensors"); return 0; }
+        const auto input_elems=static_cast<std::uint64_t>(in_count_it->second);
+        const auto output_elems=static_cast<std::uint64_t>(out_count_it->second);
         auto *count=createEntryBlockAlloca(Builder.GetInsertBlock()->getParent(),i32Ty(),"tensor_output_count");
         Builder.CreateStore(ConstantInt::get(i32Ty(),0),count);
         auto callee=module->getOrInsertFunction("short_ai_infer_f32",FunctionType::get(i32Ty(),
             {i8PtrTy(),i8PtrTy(),i8PtrTy(),i32Ty(),i8PtrTy(),i8PtrTy(),i32Ty(),i8PtrTy()},false));
         auto result=Builder.CreateCall(callee,{Builder.CreateGlobalStringPtr(n->model_name),Builder.CreateGlobalStringPtr(n->input_name),
-            input,ConstantInt::get(i32Ty(),input_type->getNumElements()),Builder.CreateGlobalStringPtr(n->output_name),
-            output,ConstantInt::get(i32Ty(),output_type->getNumElements()),count});
+            input_ptr,ConstantInt::get(i32Ty(),input_elems),Builder.CreateGlobalStringPtr(n->output_name),
+            output_ptr,ConstantInt::get(i32Ty(),output_elems),count});
         emitRuntimeFailureIf(Builder.CreateICmpNE(result,ConstantInt::get(i32Ty(),0)),diag::RuntimeInferenceFailure,"typed inference failed");
-        emitRuntimeFailureIf(Builder.CreateICmpNE(typedLoad(count,i32Ty()),ConstantInt::get(i32Ty(),output_type->getNumElements())),
+        emitRuntimeFailureIf(Builder.CreateICmpNE(typedLoad(count,i32Ty()),ConstantInt::get(i32Ty(),output_elems)),
             diag::RuntimeInferenceFailure,"typed inference returned unexpected tensor size");
         load_variable=0; load_tensor=false;
     } else emitShortHandRuntimeCall("short_ai_infer", {n->model_name, n->input_name, n->output_name});
+    return 0;
+}
+
+int IR_Generator::visit(AST_LOAD_TENSOR_STATEMENT *n){
+    auto count_it = tensor_element_counts.find(n->tensor_name);
+    auto *ready = module->getNamedGlobal("__sh.tensor.ready." + n->tensor_name);
+    if (count_it == tensor_element_counts.end() || !ready) {
+        ShowError("load_tensor requires declared bounded tensor " + n->tensor_name);
+        return 0;
+    }
+    emitRuntimeFailureIf(Builder.CreateNot(typedLoad(ready, i1Ty())),
+                         diag::RuntimeInvalidState, "tensor declaration has not executed");
+    n->path_expr->accept(*this);
+    Value *path_val = safeStringPointer(get_expression());
+    Value *fmt_val = nullptr;
+    if (n->format_expr) {
+        n->format_expr->accept(*this);
+        fmt_val = safeStringPointer(get_expression());
+    } else {
+        fmt_val = Builder.CreateGlobalStringPtr("");
+    }
+    Value *dst_ptr = emitTensorDataPointer(n->tensor_name);
+    if (!dst_ptr) {
+        ShowError("load_tensor requires declared bounded tensor " + n->tensor_name);
+        return 0;
+    }
+    if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
+    auto callee = module->getOrInsertFunction(
+        "shorthand_tensor_load_f32",
+        FunctionType::get(i32Ty(), {i8PtrTy(), i8PtrTy(), i8PtrTy(), i32Ty()}, false));
+    Value *status = Builder.CreateCall(
+        callee,
+        {path_val, fmt_val, dst_ptr, ConstantInt::get(i32Ty(), static_cast<std::uint64_t>(count_it->second))});
+    emitRuntimeFailureIf(Builder.CreateICmpNE(status, ConstantInt::get(i32Ty(), 0)),
+                         diag::RuntimeInvalidState, "tensor bulk load failed");
+    load_variable = 0;
+    load_tensor = false;
     return 0;
 }
 

@@ -65,7 +65,7 @@ AI_CXXFLAGS += -I$(LIBTORCH_ROOT)/include -I$(LIBTORCH_ROOT)/include/torch/csrc/
 endif
 
 AI_RUNTIME_CORE_SRC := ai_runtime/AI_Runtime.cpp ai_runtime/AI_Types.cpp ai_runtime/AI_Telemetry.cpp ai_runtime/AI_Backend.cpp ai_runtime/backends/FallbackBackend.cpp ai_runtime/backends/OnnxRuntimeBackend.cpp ai_runtime/backends/TensorRTBackend.cpp ai_runtime/backends/OpenVINOBackend.cpp ai_runtime/backends/LibTorchBackend.cpp ai_runtime/backends/LlamaCppBackend.cpp
-SRC := main.cpp parser.tab.cc lex.yy.c ast/AST.cpp module/ModuleResolver.cpp module/Sha256.cpp type_system/ProductionTypeSystem.cpp enterprise/EnterpriseLanguage.cpp visitors/AST_Printer.cpp visitors/Interpreter.cpp visitors/IR_Generator.cpp visitors/IR_Generator_Module.cpp visitors/SemanticAnalyzer.cpp visitors/Diagnostics.cpp evidence/EvidenceEmitter.cpp $(AI_RUNTIME_CORE_SRC)
+SRC := main.cpp parser.tab.cc lex.yy.c ast/AST.cpp module/ModuleResolver.cpp module/Sha256.cpp type_system/ProductionTypeSystem.cpp enterprise/EnterpriseLanguage.cpp visitors/AST_Printer.cpp visitors/Interpreter.cpp visitors/IR_Generator.cpp visitors/IR_Generator_Module.cpp visitors/SemanticAnalyzer.cpp visitors/Diagnostics.cpp evidence/EvidenceEmitter.cpp runtime/TensorLoader.cpp $(AI_RUNTIME_CORE_SRC)
 BIN := ../build/short_hand
 AI_RUNTIME_SRC := $(AI_RUNTIME_CORE_SRC)
 AI_TRAIN_SRC := ai_runtime/TorchTrainer.cpp
@@ -83,8 +83,10 @@ C3ECO_AUDIT_BIN := ../build/shorthand_c3eco_audit
 C3ECO_AUDIT_SRC := evidence/AuditorBundle.cpp $(C3ECO_ASSESS_SRC) module/Sha256.cpp
 SHORTHAND_RUNTIME_SRC := runtime/ShorthandRuntime.cpp
 SHORTHAND_RUNTIME_FACADE_SRC := runtime/RuntimeThreadSafeFacade.cpp
+SHORTHAND_TENSOR_LOADER_SRC := runtime/TensorLoader.cpp
 SHORTHAND_RUNTIME_OBJ := ../build/ShorthandRuntimeImpl.o
 SHORTHAND_RUNTIME_FACADE_OBJ := ../build/RuntimeThreadSafeFacade.o
+SHORTHAND_TENSOR_LOADER_OBJ := ../build/TensorLoader.o
 SHORTHAND_RUNTIME_LIB := ../build/libshorthand_runtime.a
 SHORTHAND_SERVING_SRC := serving/ServingRuntime.cpp
 SHORTHAND_SERVING_WORKER_SRC := serving/ServingWorkerMain.cpp
@@ -152,11 +154,12 @@ short_hand: patch-generated-parser runtime-source-lowering $(SRC)
 
 runtime_lib: $(SHORTHAND_RUNTIME_LIB)
 
-$(SHORTHAND_RUNTIME_LIB): $(SHORTHAND_RUNTIME_SRC) $(SHORTHAND_RUNTIME_FACADE_SRC) runtime/ShorthandRuntime.h
+$(SHORTHAND_RUNTIME_LIB): $(SHORTHAND_RUNTIME_SRC) $(SHORTHAND_RUNTIME_FACADE_SRC) $(SHORTHAND_TENSOR_LOADER_SRC) runtime/ShorthandRuntime.h runtime/TensorLoader.h
 	@mkdir -p ../build
 	$(CXX) $(CXXFLAGS) $(RUNTIME_ABI_RENAME_DEFS) -c $(SHORTHAND_RUNTIME_SRC) -o $(SHORTHAND_RUNTIME_OBJ)
 	$(CXX) $(CXXFLAGS) -c $(SHORTHAND_RUNTIME_FACADE_SRC) -o $(SHORTHAND_RUNTIME_FACADE_OBJ)
-	ar rcs $(SHORTHAND_RUNTIME_LIB) $(SHORTHAND_RUNTIME_OBJ) $(SHORTHAND_RUNTIME_FACADE_OBJ)
+	$(CXX) $(CXXFLAGS) -c $(SHORTHAND_TENSOR_LOADER_SRC) -o $(SHORTHAND_TENSOR_LOADER_OBJ)
+	ar rcs $(SHORTHAND_RUNTIME_LIB) $(SHORTHAND_RUNTIME_OBJ) $(SHORTHAND_RUNTIME_FACADE_OBJ) $(SHORTHAND_TENSOR_LOADER_OBJ)
 
 serving_runtime_lib: $(SHORTHAND_SERVING_LIB)
 
