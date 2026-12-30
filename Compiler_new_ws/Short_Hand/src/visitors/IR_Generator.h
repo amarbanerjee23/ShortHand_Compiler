@@ -80,6 +80,7 @@ private:
     llvm::Constant *zeroValue(ShortType type);
     llvm::Value *safeStringPointer(llvm::Value *value);
     StaticIntInterval evaluateStaticIntInterval(AST_EXPRESSION_RULE *expr) const;
+    void invalidateGlobalIntIntervals();
     StaticIntInterval evaluateStaticIntIntervalWith(
         AST_EXPRESSION_RULE *expr,
         const std::map<std::string, StaticIntInterval> &intervals) const;
