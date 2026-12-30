@@ -429,9 +429,33 @@ def render_fig5_memory_rss() -> str:
 
 
 def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
-    width, height = 980, 600
+    width, height = 980, 665
     lines = svg_header(width, height, "Systems Languages (C11, C++17, Rust, Go) vs. ShortHand SOTA Comparison")
     lines += [
+        "  <style>",
+        '    .bar-tag { font: 600 7px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }',
+        '    .bar-tag-c { font: 600 9px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }',
+        "  </style>",
+        "  <defs>",
+        '    <pattern id="fig6-pat-solid" width="8" height="8" patternUnits="userSpaceOnUse">',
+        '      <rect width="8" height="8" fill="none"/>',
+        "    </pattern>",
+        '    <pattern id="fig6-pat-diag-right" width="6" height="6" patternUnits="userSpaceOnUse">',
+        '      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2" stroke="#0f172a" stroke-opacity="0.45" stroke-width="1.5"/>',
+        "    </pattern>",
+        '    <pattern id="fig6-pat-diag-left" width="6" height="6" patternUnits="userSpaceOnUse">',
+        '      <path d="M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>',
+        "    </pattern>",
+        '    <pattern id="fig6-pat-hstripe" width="6" height="5" patternUnits="userSpaceOnUse">',
+        '      <line x1="0" y1="2.5" x2="6" y2="2.5" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>',
+        "    </pattern>",
+        '    <pattern id="fig6-pat-vstripe" width="5" height="6" patternUnits="userSpaceOnUse">',
+        '      <line x1="2.5" y1="0" x2="2.5" y2="6" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>',
+        "    </pattern>",
+        '    <pattern id="fig6-pat-crosshatch" width="6" height="6" patternUnits="userSpaceOnUse">',
+        '      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2 M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#0f172a" stroke-opacity="0.45" stroke-width="1.2"/>',
+        "    </pattern>",
+        "  </defs>",
         '  <text class="title" x="28" y="34">Systems Languages Benchmark — ShortHand vs. ISO C11, C++17, Rust 1.99.1 &amp; Go 1.27.3</text>',
         '  <text class="subtitle" x="28" y="54">Live multi-tier execution on Intel Xeon Platinum 8481C | 89.371% Optdigits test accuracy &amp; exact numerical parity</text>',
     ]
@@ -441,7 +465,7 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
     t3 = sys_report["track3_static_affine_aot_fp32"]
 
     # Panel A (Top Left): Track 1 Marginal Pure-Compute Kernel Latency (ns/image) + R=100 Total (ns/image)
-    lines.append('  <rect class="panel" x="24" y="70" width="455" height="245" rx="8"/>')
+    lines.append('  <rect class="panel" x="24" y="70" width="455" height="278" rx="8"/>')
     lines.append('  <text class="panel-title" x="40" y="94">A. Track 1: FP64 Classifier — Marginal Kernel vs. R=100 Total (ns/img)</text>')
 
     r100_map = {c["baseline"]: c["baseline_mean_ms"] * 1e6 for c in t1["r100"]}
@@ -477,13 +501,13 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         lines.append(f'  <rect x="{x0_a}" y="{by + 2}" width="{wm:.1f}" height="13" fill="{col}" rx="2"/>')
         lines.append(f'  <text class="val" x="{x0_a + wt + 5:.1f}" y="{by + 12}">{m_ns:.0f}ns <tspan class="note">({tot_ns:.0f}ns R100)</tspan></text>')
 
-    lines.append('  <text class="note" x="40" y="309">Solid bar: pure-compute kernel slope; shaded bar: R=100 total (kernel + amortized I/O).</text>')
+    lines.append('  <text class="note" x="40" y="324">Solid bar: pure-compute kernel slope; shaded bar: R=100 total (kernel + amortized I/O).</text>')
 
     # Panel B (Top Right): Track 2 Resident FP32 ONNX Runtime 1.30.0 Host Integration (us/image)
-    lines.append('  <rect class="panel" x="498" y="70" width="458" height="245" rx="8"/>')
+    lines.append('  <rect class="panel" x="498" y="70" width="458" height="278" rx="8"/>')
     lines.append('  <text class="panel-title" x="514" y="94">B. Track 2: Resident FP32 ONNX Runtime 1.30.0 (Mean us/img)</text>')
 
-    y0_b, y1_b = 118, 265
+    y0_b, y1_b = 116, 263
     x0_b, x1_b = 548, 936
     # Log10 scale from 0.1 us to 30 us
     lmin_b, lmax_b = math.log10(0.1), math.log10(30.0)
@@ -493,33 +517,63 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         lines.append(f'  <text class="tick" x="{x0_b - 6}" y="{gy + 4:.1f}" text-anchor="end">{tlbl}</text>')
 
     t2_series = [
-        ("c11_ort_capi_ms", "C11 OrtApi", "#10b981"),
-        ("rust_ort_ffi_ms", "Rust OrtApi FFI", "#f97316"),
-        ("cpp17_ort_cxxapi_ms", "C++17 Ort::Session", "#475569"),
-        ("shorthand_airuntime_ms", "ShortHand AIRuntime", "#0284c7"),
-        ("python_ort_ms", "Python ORT", "#e11d48"),
+        ("c11_ort_capi_ms", "C11 OrtApi", "#10b981", "C11", "fig6-pat-diag-right"),
+        ("rust_ort_ffi_ms", "Rust OrtApi FFI", "#f97316", "Rs", "fig6-pat-diag-left"),
+        ("cpp17_ort_cxxapi_ms", "C++17 Ort::Session", "#475569", "C++", "fig6-pat-solid"),
+        ("shorthand_airuntime_ms", "ShortHand AIRuntime", "#0284c7", "SH", "fig6-pat-hstripe"),
+        ("python_ort_ms", "Python ORT", "#e11d48", "Py", "fig6-pat-vstripe"),
     ]
     for c_idx, cell in enumerate(t2["cells"]):
-        gx_base = x0_b + 14 + c_idx * 94
-        for s_idx, (s_key, _slbl, scol) in enumerate(t2_series):
+        gx_base = x0_b + 8 + c_idx * 96
+        for s_idx, (s_key, _slbl, scol, scode, spat) in enumerate(t2_series):
             val_us = cell[s_key]["mean"] * 1000.0
-            bx = gx_base + s_idx * 14
+            bx = gx_base + s_idx * 17
             by = y1_b - ((math.log10(val_us) - lmin_b) / (lmax_b - lmin_b)) * (y1_b - y0_b)
             bh = y1_b - by
-            lines.append(f'  <rect x="{bx}" y="{by:.1f}" width="12" height="{bh:.1f}" fill="{scol}" rx="2"/>')
-        lines.append(f'  <text class="axis-label" x="{gx_base + 34}" y="{y1_b + 16}" text-anchor="middle">{cell["cell"].replace("ort-", "")}</text>')
+            lines.append(
+                f'  <rect x="{bx}" y="{by:.1f}" width="12" height="{bh:.1f}" fill="{scol}" rx="2" '
+                f'data-panel="B" data-series="{esc(scode)}" data-role="bar-base"/>'
+            )
+            lines.append(
+                f'  <rect x="{bx}" y="{by:.1f}" width="12" height="{bh:.1f}" fill="url(#{spat})" rx="2" '
+                f'stroke="#334155" stroke-opacity="0.3" stroke-width="0.5" '
+                f'data-panel="B" data-series="{esc(scode)}" data-role="bar-pattern"/>'
+            )
+            lines.append(
+                f'  <text class="bar-tag" x="{bx + 6}" y="{y1_b + 11}" text-anchor="middle" '
+                f'data-panel="B" data-series="{esc(scode)}" data-role="bar-tag">{esc(scode)}</text>'
+            )
+        lines.append(f'  <text class="axis-label" x="{gx_base + 40}" y="{y1_b + 26}" text-anchor="middle">{cell["cell"].replace("ort-", "")}</text>')
 
-    # Legend for Panel B
-    for s_idx, (_s_key, slbl, scol) in enumerate(t2_series):
-        lx = 514 + s_idx * 87
-        lines.append(f'  <rect x="{lx}" y="294" width="9" height="9" fill="{scol}" rx="2"/>')
-        lines.append(f'  <text class="note" x="{lx + 12}" y="302">{esc(slbl)}</text>')
+    # Legend for Panel B (2 rows: 3 + 2 items for clear non-overlapping labels and pattern swatches)
+    b_legend_positions = [
+        (514, 303),
+        (642, 303),
+        (786, 303),
+        (514, 323),
+        (686, 323),
+    ]
+    for s_idx, (_s_key, slbl, scol, scode, spat) in enumerate(t2_series):
+        lx, ly = b_legend_positions[s_idx]
+        lines.append(
+            f'  <rect x="{lx}" y="{ly}" width="12" height="12" fill="{scol}" rx="2" '
+            f'data-panel="B" data-series="{esc(scode)}" data-role="legend-swatch-base"/>'
+        )
+        lines.append(
+            f'  <rect x="{lx}" y="{ly}" width="12" height="12" fill="url(#{spat})" rx="2" '
+            f'stroke="#334155" stroke-opacity="0.4" stroke-width="0.6" '
+            f'data-panel="B" data-series="{esc(scode)}" data-role="legend-swatch-pattern"/>'
+        )
+        lines.append(
+            f'  <text class="note" x="{lx + 16}" y="{ly + 10}" '
+            f'data-panel="B" data-series="{esc(scode)}" data-role="legend-label">{esc(scode)}: {esc(slbl)}</text>'
+        )
 
     # Panel C (Bottom Full-Width): Track 3 Static Affine AOT Compilation (ns/vector across batch = 1, 16, 32)
-    lines.append('  <rect class="panel" x="24" y="330" width="932" height="245" rx="8"/>')
-    lines.append('  <text class="panel-title" x="40" y="354">C. Track 3: Static Affine AOT Compilation — Hot-Path Median Latency (ns/vector) vs. ONNX Runtime</text>')
+    lines.append('  <rect class="panel" x="24" y="364" width="932" height="278" rx="8"/>')
+    lines.append('  <text class="panel-title" x="40" y="388">C. Track 3: Static Affine AOT Compilation — Hot-Path Median Latency (ns/vector) vs. ONNX Runtime</text>')
 
-    y0_c, y1_c = 382, 515
+    y0_c, y1_c = 416, 549
     x0_c, x1_c = 82, 930
     # Log10 scale from 60 ns to 1600 ns
     lmin_c, lmax_c = math.log10(60.0), math.log10(1600.0)
@@ -529,30 +583,56 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         lines.append(f'  <text class="tick" x="{x0_c - 8}" y="{gy + 4:.1f}" text-anchor="end">{tlbl}</text>')
 
     t3_series = [
-        ("cpp17_avx2_aot", "C++17 AVX2/FMA 4-Row AOT", "#2563eb"),
-        ("c11_aot", "Pure C11 restrict AOT", "#10b981"),
-        ("rust_aot", "Native Safe Rust staticlib AOT", "#ea580c"),
-        ("shorthand_aot", "ShortHand StaticAffineModel AOT", "#0284c7"),
-        ("ort_basic", "ONNX Runtime (ORT_ENABLE_BASIC)", "#64748b"),
-        ("ort_all", "ONNX Runtime (ORT_ENABLE_ALL)", "#94a3b8"),
+        ("cpp17_avx2_aot", "C++17 AVX2/FMA 4-Row AOT", "#2563eb", "C++", "fig6-pat-solid"),
+        ("c11_aot", "Pure C11 restrict AOT", "#10b981", "C11", "fig6-pat-diag-right"),
+        ("rust_aot", "Native Safe Rust staticlib AOT", "#ea580c", "Rs", "fig6-pat-diag-left"),
+        ("shorthand_aot", "ShortHand StaticAffineModel AOT", "#0284c7", "SH", "fig6-pat-hstripe"),
+        ("ort_basic", "ONNX Runtime (ORT_ENABLE_BASIC)", "#64748b", "OB", "fig6-pat-vstripe"),
+        ("ort_all", "ONNX Runtime (ORT_ENABLE_ALL)", "#94a3b8", "OA", "fig6-pat-crosshatch"),
     ]
 
     for r_idx, row in enumerate(t3["rows"]):
         gx_base = x0_c + 36 + r_idx * 275
         med = row["hot_median_us_per_vector"]
-        for s_idx, (r_key, _rlbl, rcol) in enumerate(t3_series):
+        for s_idx, (r_key, _rlbl, rcol, rcode, rpat) in enumerate(t3_series):
             val_ns = med[r_key] * 1000.0
             bx = gx_base + s_idx * 36
             by = y1_c - ((math.log10(val_ns) - lmin_c) / (lmax_c - lmin_c)) * (y1_c - y0_c)
             bh = y1_c - by
-            lines.append(f'  <rect x="{bx}" y="{by:.1f}" width="28" height="{bh:.1f}" fill="{rcol}" rx="3"/>')
+            lines.append(
+                f'  <rect x="{bx}" y="{by:.1f}" width="28" height="{bh:.1f}" fill="{rcol}" rx="3" '
+                f'data-panel="C" data-series="{esc(rcode)}" data-role="bar-base"/>'
+            )
+            lines.append(
+                f'  <rect x="{bx}" y="{by:.1f}" width="28" height="{bh:.1f}" fill="url(#{rpat})" rx="3" '
+                f'stroke="#334155" stroke-opacity="0.3" stroke-width="0.6" '
+                f'data-panel="C" data-series="{esc(rcode)}" data-role="bar-pattern"/>'
+            )
             lines.append(f'  <text class="val" x="{bx + 14}" y="{by - 5:.1f}" text-anchor="middle">{val_ns:.0f}</text>')
-        lines.append(f'  <text class="axis-label" x="{gx_base + 104}" y="{y1_c + 18}" text-anchor="middle">batch = {row["batch"]} (workspace = {row["workspace_bytes"]} B)</text>')
+            lines.append(
+                f'  <text class="bar-tag-c" x="{bx + 14}" y="{y1_c + 12}" text-anchor="middle" '
+                f'data-panel="C" data-series="{esc(rcode)}" data-role="bar-tag">{esc(rcode)}</text>'
+            )
+        lines.append(f'  <text class="axis-label" x="{gx_base + 104}" y="{y1_c + 28}" text-anchor="middle">batch = {row["batch"]} (workspace = {row["workspace_bytes"]} B)</text>')
 
-    for s_idx, (_r_key, rlbl, rcol) in enumerate(t3_series):
-        lx = 40 + s_idx * 152
-        lines.append(f'  <rect x="{lx}" y="548" width="11" height="11" fill="{rcol}" rx="2"/>')
-        lines.append(f'  <text class="note" x="{lx + 15}" y="558">{esc(rlbl)}</text>')
+    # Legend for Panel C (2 rows of 3 items for crisp pattern swatches and non-overlapping code-prefixed labels)
+    for s_idx, (_r_key, rlbl, rcol, rcode, rpat) in enumerate(t3_series):
+        row_idx, col_idx = divmod(s_idx, 3)
+        lx = 40 + col_idx * 305
+        ly = 594 + row_idx * 22
+        lines.append(
+            f'  <rect x="{lx}" y="{ly}" width="12" height="12" fill="{rcol}" rx="2" '
+            f'data-panel="C" data-series="{esc(rcode)}" data-role="legend-swatch-base"/>'
+        )
+        lines.append(
+            f'  <rect x="{lx}" y="{ly}" width="12" height="12" fill="url(#{rpat})" rx="2" '
+            f'stroke="#334155" stroke-opacity="0.4" stroke-width="0.6" '
+            f'data-panel="C" data-series="{esc(rcode)}" data-role="legend-swatch-pattern"/>'
+        )
+        lines.append(
+            f'  <text class="note" x="{lx + 16}" y="{ly + 10}" '
+            f'data-panel="C" data-series="{esc(rcode)}" data-role="legend-label">{esc(rcode)}: {esc(rlbl)}</text>'
+        )
 
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
