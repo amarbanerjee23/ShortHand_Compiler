@@ -1,8 +1,26 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Accessible SVG palette, diagonal hatch patterns, and WCAG 2.2 contrast gate
+
+This change updates `scripts/generate_sota_comparison_graphs.py` and regenerates the SOTA benchmark comparison SVG figures in `docs/benchmark_results/figures/` and `experiments/energy/results/2026-11-09-antigravity-run/figures/` to comply with WCAG 2.2 SC 1.4.11 (Non-text Contrast >= 3.0:1), SC 1.4.1 (Use of Color), and SC 1.4.3 (Text Contrast >= 4.5:1). It centralizes chart series colors into a single `PALETTE` mapping, replaces low-opacity bar encodings (`fill-opacity="0.6"`, `fill-opacity="0.62"`, `opacity="0.28"`) with full-opacity diagonal hatch `<pattern>` fills plus 1px series-colored outer strokes and legend/footnote cues, and adds a stdlib-only `validate_svg_contrast()` gate in `generate_all()` that fails non-zero on contrast regressions.
+
+The compiler, runtime, underlying JSON benchmark measurements, axis scales, figure dimensions, required CI jobs, and release conditions remain unchanged. This change adds no new latency, energy, or power measurements and changes no performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline checks passed, confirming 0 / 153 bars/swatches below 3.0:1 (min 3.56:1), 0 / 322 text/tspan elements below 4.5:1 (min 4.76:1), byte-for-byte parity across both figure directories, negative contrast-gate rejection on `#f59e0b` (2.15:1 < 3.0:1), and all six benchmark report contract tests.
+
+```bash
+python3 scripts/generate_sota_comparison_graphs.py
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
