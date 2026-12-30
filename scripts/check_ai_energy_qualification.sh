@@ -26,14 +26,26 @@ if [[ "$(uname -s)" == Darwin ]]; then HOST_LINK_FLAGS=(-Wl,-dead_strip); fi
 
 SDK_FLAGS=(-DSHORTHAND_HAS_ONNXRUNTIME=0)
 SDK_LIBS=()
+EXE_SUFFIX=""
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+esac
 if [[ "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" == 1 ]]; then
   [[ -s "${ONNXRUNTIME_ROOT:?mandatory real SDK required}/include/onnxruntime_cxx_api.h" ]]
   SDK_FLAGS=(-DSHORTHAND_HAS_ONNXRUNTIME=1 -I"${ONNXRUNTIME_ROOT}/include")
-  SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -Wl,-rpath,"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+  if [[ -n "${EXE_SUFFIX}" ]]; then
+    SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+    export PATH="${ONNXRUNTIME_ROOT}/lib:${ONNXRUNTIME_ROOT}/bin:${PATH}"
+  else
+    SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -Wl,-rpath,"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+    if [[ "$(uname -s)" == Darwin ]]; then
+      export DYLD_LIBRARY_PATH="${ONNXRUNTIME_ROOT}/lib:${DYLD_LIBRARY_PATH:-}"
+    fi
+  fi
 fi
 
-TOOL="${SHORTHAND_AI_QUALIFY_BIN:-${WORK_DIR}/shorthand_ai_qualify}"
-MEASURE="${SHORTHAND_C3ECO_MEASURE_BIN:-${WORK_DIR}/shorthand_c3eco_measure}"
+TOOL="${SHORTHAND_AI_QUALIFY_BIN:-${WORK_DIR}/shorthand_ai_qualify${EXE_SUFFIX}}"
+MEASURE="${SHORTHAND_C3ECO_MEASURE_BIN:-${WORK_DIR}/shorthand_c3eco_measure${EXE_SUFFIX}}"
 if [[ -z "${SHORTHAND_AI_QUALIFY_BIN:-}" ]]; then
   "${CXX_BIN}" "${FLAGS[@]}" -pthread -DSHORTHAND_C3ECO_ASSESS_LIBRARY \
     "-DSHORTHAND_QUALIFICATION_REVISION=\"$(git -C "${ROOT_DIR}" rev-parse HEAD)\"" "${SDK_FLAGS[@]}" \
@@ -57,7 +69,7 @@ python3 "${ROOT_DIR}/tests/ai_application/test_comparison_evidence.py" "${ROOT_D
 # They do not substitute for held-out task quality or calibrated energy evidence.
 FAMILY_DIR="${WORK_DIR}/family-fixtures"
 python3 "${ROOT_DIR}/tests/ai_benchmark/create_family_fixtures.py" "${FAMILY_DIR}"
-FAMILY_TEST="${WORK_DIR}/test_benchmark_runtime"
+FAMILY_TEST="${WORK_DIR}/test_benchmark_runtime${EXE_SUFFIX}"
 "${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${SDK_FLAGS[@]}" \
   "${ROOT_DIR}/tests/ai_benchmark/test_benchmark_runtime.cpp" \
   "${SRC_DIR}/ai_runtime/AI_Runtime.cpp" "${SRC_DIR}/ai_runtime/AI_Backend.cpp" \
@@ -67,8 +79,8 @@ FAMILY_TEST="${WORK_DIR}/test_benchmark_runtime"
   "${FAMILY_DIR}/retrieval.onnx" "${FAMILY_DIR}/detection.onnx" "${FAMILY_DIR}/quantized.onnx"
 python3 "${ROOT_DIR}/scripts/validate_ai_benchmark_suite.py" "${ROOT_DIR}/tests/ai_benchmark/benchmark_suite_v1.json" "${ROOT_DIR}"
 python3 "${ROOT_DIR}/tests/ai_benchmark/test_benchmark_contract.py" "${ROOT_DIR}"
-if [[ -x "$(dirname "${TOOL}")/short_hand" ]]; then
-  SHORTHAND_COMPILER_BIN="$(dirname "${TOOL}")/short_hand" python3 "${ROOT_DIR}/experiments/energy/workloads/test_workloads.py"
+if [[ -x "$(dirname "${TOOL}")/short_hand${EXE_SUFFIX}" ]]; then
+  SHORTHAND_COMPILER_BIN="$(dirname "${TOOL}")/short_hand${EXE_SUFFIX}" python3 "${ROOT_DIR}/experiments/energy/workloads/test_workloads.py"
 fi
 
 echo 'PASS native CPU energy qualification, training, application comparison and PR98 AI family gate'

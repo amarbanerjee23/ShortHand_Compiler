@@ -2,10 +2,12 @@
 import json
 import os
 import pathlib
+import platform
 import subprocess
 import sys
 import tempfile
 root, compiler, tool = map(pathlib.Path, sys.argv[1:4])
+exe_suffix = '.exe' if (platform.system() == 'Windows' or platform.system().startswith(('MINGW', 'MSYS', 'CYGWIN'))) else ''
 sys.path.insert(0, str(root / 'scripts'))
 from create_digit_application_fixture import create, read_split
 flags = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('SHORTHAND_MLIR_SANITIZERS') == 'ON' else []
@@ -26,6 +28,7 @@ with tempfile.TemporaryDirectory(prefix='shorthand-real-digits-') as directory:
     ir = work / 'digits.ll'
     run(compiler, work / 'digits.short', 'compile-mlir', '--output', ir)
     for optimization in ('-O0', '-O2'):
-        run(os.environ.get('SHORTHAND_LLVM_CLANG', 'clang++'), ir, optimization, *flags, '-o', work / 'digits')
-        assert [int(v) for v in run(work / 'digits', stdin=stdin).split()] == expected
+        digits_bin = work / ('digits' + exe_suffix)
+        run(os.environ.get('SHORTHAND_LLVM_CLANG', 'clang++'), ir, optimization, *flags, '-o', digits_bin)
+        assert [int(v) for v in run(digits_bin, stdin=stdin).split()] == expected
 print('PASS 1797 real images: ShortHand interpreter, MLIR/LLVM O0/O2 and FP32 ONNX agree on all predictions')

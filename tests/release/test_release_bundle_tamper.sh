@@ -22,8 +22,24 @@ if bash "${ROOT_DIR}/scripts/verify_release_bundle.sh" "${OUT}" >/tmp/shorthand_
 fi
 
 rm -rf "${OUT}"
-bash "${ROOT_DIR}/scripts/prepare_release_bundle.sh" v1.0.0 linux-x64 "${STAGE}" "${OUT}" >/tmp/shorthand_prepare_release_bundle_second.out
-if bash "${ROOT_DIR}/scripts/verify_release_bundle.sh" "${OUT}" --publication >/tmp/shorthand_release_unsigned_negative.out 2>&1; then
+OUT_A="${TMP}/determinism-a"
+OUT_B="${TMP}/determinism-b"
+SOURCE_DATE_EPOCH=1704067200 bash "${ROOT_DIR}/scripts/prepare_release_bundle.sh" v1.0.0 linux-x64 "${STAGE}" "${OUT_A}" >/tmp/shorthand_prepare_release_bundle_second.out
+touch -d '2025-01-01T00:00:00Z' "${STAGE}/lib/libshorthand_runtime.a" 2>/dev/null || touch "${STAGE}/lib/libshorthand_runtime.a"
+SOURCE_DATE_EPOCH=1704067200 bash "${ROOT_DIR}/scripts/prepare_release_bundle.sh" v1.0.0 linux-x64 "${STAGE}" "${OUT_B}" >/tmp/shorthand_prepare_release_bundle_determinism.out
+for rel in \
+  shorthand-1.0.0-linux-x64.tar \
+  shorthand-1.0.0-linux-x64.spdx.json \
+  shorthand-1.0.0-linux-x64.provenance.json \
+  shorthand-1.0.0-linux-x64.SHA256SUMS \
+  shorthand-1.0.0-linux-x64.manifest; do
+  cmp -s "${OUT_A}/${rel}" "${OUT_B}/${rel}" || {
+    echo "error: non-deterministic release bundle output for ${rel}" >&2
+    exit 1
+  }
+done
+bash "${ROOT_DIR}/scripts/verify_release_bundle.sh" "${OUT_A}" >/tmp/shorthand_verify_release_bundle_determinism.out
+if bash "${ROOT_DIR}/scripts/verify_release_bundle.sh" "${OUT_A}" --publication >/tmp/shorthand_release_unsigned_negative.out 2>&1; then
   echo "error: unsigned candidate unexpectedly passed publication verification" >&2
   exit 1
 fi
