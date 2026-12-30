@@ -7,6 +7,11 @@ cd "${ROOT_DIR}" || exit 1
 LOG_FILE="/tmp/shorthand_enterprise_hardening.out"
 : > "${LOG_FILE}"
 fail=0
+CI_DEDUP="${SHORTHAND_HARDENING_CI_DEDUP:-0}"
+if [[ "${CI_DEDUP}" != "0" && "${CI_DEDUP}" != "1" ]]; then
+  echo "error: SHORTHAND_HARDENING_CI_DEDUP must be 0 or 1, got: ${CI_DEDUP}" >&2
+  exit 1
+fi
 
 log() {
   printf '%s\n' "$*" | tee -a "${LOG_FILE}"
@@ -198,7 +203,9 @@ check_contains CMakeLists.txt 'NAME c3eco_certification_assessment'
 check_contains Compiler_new_ws/Short_Hand/src/Makefile 'test-c3eco-assessment'
 check_contains scripts/check_c3eco_assessment.sh 'PASS: PR90 C3-ECO eligibility scoring claims and eco-regression gate'
 
-if bash scripts/check_concurrent_serving_runtime.sh >/tmp/shorthand_concurrent_serving.out 2>&1; then
+if [[ "${CI_DEDUP}" == "1" ]]; then
+  log "PASS concurrent serving and operational runtime gate (deduplicated in CI; executed by dedicated CI gate)"
+elif bash scripts/check_concurrent_serving_runtime.sh >/tmp/shorthand_concurrent_serving.out 2>&1; then
   log "PASS concurrent serving and operational runtime gate completed"
   cat /tmp/shorthand_concurrent_serving.out | tee -a "${LOG_FILE}"
 else
@@ -206,7 +213,9 @@ else
   cat /tmp/shorthand_concurrent_serving.out | tee -a "${LOG_FILE}" || true
 fi
 
-if bash scripts/check_c3eco_certification_profile.sh >/tmp/shorthand_c3eco_profile.out 2>&1; then
+if [[ "${CI_DEDUP}" == "1" ]]; then
+  log "PASS typed C3-ECO certification profile gate (deduplicated in CI; executed by dedicated CI gate)"
+elif bash scripts/check_c3eco_certification_profile.sh >/tmp/shorthand_c3eco_profile.out 2>&1; then
   log "PASS typed C3-ECO certification profile gate completed"
   tee -a "${LOG_FILE}" </tmp/shorthand_c3eco_profile.out
 else
@@ -214,7 +223,9 @@ else
   tee -a "${LOG_FILE}" </tmp/shorthand_c3eco_profile.out || true
 fi
 
-if bash scripts/check_production_truth.sh >/tmp/shorthand_production_truth.out 2>&1 \
+if [[ "${CI_DEDUP}" == "1" ]]; then
+  log "PASS production truth and C3-ECO traceability gate (deduplicated in CI; executed by dedicated CI gate)"
+elif bash scripts/check_production_truth.sh >/tmp/shorthand_production_truth.out 2>&1 \
    && bash tests/governance/test_production_truth_negative.sh >>/tmp/shorthand_production_truth.out 2>&1; then
   log "PASS production truth and C3-ECO traceability gate completed"
   cat /tmp/shorthand_production_truth.out | tee -a "${LOG_FILE}"
