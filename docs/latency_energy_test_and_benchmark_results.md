@@ -1,8 +1,27 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Explicit `timeout-minutes` limits on release workflow jobs
+
+This change affects CI/release workflow configuration and its static contract gate only (`.github/workflows/release.yml` and `scripts/check_signed_release_contract.sh`). All four local runner jobs in `.github/workflows/release.yml` now declare explicit job-level `timeout-minutes` limits (`policy: 15`, `candidate: 15`, `release-policy-preflight: 10`, `publish: 30`), while reusable workflow caller jobs (`latency-energy-evidence`, `cpu-packages`) remain without `timeout-minutes` because GitHub Actions rejects job-level timeouts on caller jobs and their callee workflows already set explicit limits. The compiler, runtime, required CI jobs, and release publication semantics remain unchanged. This CI/release hardening change adds no latency, energy, or power measurements and changes no compiler behavior, energy status (`physical_energy_measured: false`, `claim_authorized: false`), or performance/production claim.
+
+The following offline checks passed, including 65 pinned action references, 6 benchmark report tests, and negative contract tests confirming removal of `timeout-minutes` from each of `policy`, `candidate`, `release-policy-preflight`, and `publish` individually is rejected:
+
+```bash
+bash -n scripts/check_signed_release_contract.sh
+bash scripts/check_signed_release_contract.sh
+bash scripts/check_action_pinning.sh
+bash scripts/check_release_supply_chain.sh
+bash scripts/check_ci_status_hygiene.sh
+python3 scripts/test_pr_benchmark_report.py
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
