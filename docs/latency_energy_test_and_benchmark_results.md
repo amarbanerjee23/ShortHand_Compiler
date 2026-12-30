@@ -1,8 +1,36 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Parallel Ubuntu CI jobs, ccache, and deduplication
+
+This change splits the 38-step sequential `ubuntu-core` CI job in `.github/workflows/ci.yml` into four parallel Ubuntu 24.04 jobs (`ubuntu-core`, `ubuntu-sanitizers`, `ubuntu-hardening`, and `ubuntu-cmake-rc`), adds `ccache` caching via pinned `actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830` across the Ubuntu jobs and `toolchain` matrix, removes the duplicate `make test` aggregate already covered by `ctest-parity`, and adds opt-in `SHORTHAND_HARDENING_CI_DEDUP=1` deduplication in `scripts/check_enterprise_hardening.sh` (keeping standalone `SHORTHAND_HARDENING_CI_DEDUP=0` behavior unchanged). All split jobs are wired into `ubuntu.needs` and mandatory DAG assertions with distinct per-job artifact upload names.
+
+This CI change adds no latency, energy, or power measurements and changes no compiler behavior, runtime ABI, or performance claim. Energy and power measurements remain unavailable (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline checks passed, including 11 package setup cases, 18 retry and scheduling tests, 77 pinned action references, 23 CTest parity targets, and 6 benchmark report contract tests:
+
+```bash
+bash tests/ci/test_install_ci_ubuntu_packages.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_action_pinning.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash scripts/check_cmake_ctest_parity.sh
+bash tests/ci/test_cmake_ctest_parity_negative.sh
+bash scripts/check_no_mandatory_test_skips.sh
+bash scripts/check_external_security_policy.sh
+bash scripts/check_fuzz_safety_contract.sh
+bash scripts/check_pr_task_stability.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
