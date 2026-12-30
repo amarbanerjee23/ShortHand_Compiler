@@ -85,7 +85,17 @@ source ./shorthand_env.sh
 short_hand Compiler_new_ws/Short_Hand/examples/greenai_report.short run
 ```
 
-The setup script verifies required tools, checks Flex runtime linkage, builds mandatory compiler/Green AI targets, runs strict language validation, and executes smoke tests.
+The setup script verifies required tools, checks Flex runtime linkage, auto-provisions and caches the SHA-256 verified ONNX Runtime 1.30.0 CPU SDK under `${XDG_CACHE_HOME:-$HOME/.cache}/shorthand/onnxruntime-1.30.0` on supported platforms (Linux x64, Linux ARM64, macOS ARM64, Windows x64), writes `shorthand_env.sh` (including `ONNXRUNTIME_ROOT` and `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH`), builds `short_hand`, `green_ai_tool`, and `short_ai_app`, and runs `scripts/smoke_test.sh`.
+
+Common setup options:
+
+```bash
+# Offline / deterministic fallback build without ONNX Runtime (SHORTHAND_HAS_ONNXRUNTIME=0)
+bash setup_build_infra.sh --no-onnx
+
+# Full CI validation (production_readiness_gate.sh, validate_language.sh --strict, smoke_test.sh)
+bash setup_build_infra.sh --ci
+```
 
 ## Build and test
 
@@ -105,6 +115,14 @@ CMake is also available:
 
 ```bash
 cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+To enable live ONNX Runtime CPU execution with CMake without pre-downloading the SDK manually, pass `-DSHORTHAND_ENABLE_ONNXRUNTIME=ON` (CMake reuses the local cache or invokes `scripts/install_ci_onnxruntime_cpu.sh` automatically; pass `-DSHORTHAND_AUTO_FETCH_ONNXRUNTIME=OFF` for offline fallback builds):
+
+```bash
+cmake -S . -B build -G Ninja -DSHORTHAND_ENABLE_ONNXRUNTIME=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
@@ -167,19 +185,19 @@ ShortHand currently models these AI concepts at the language/runtime boundary:
 
 ## Optional AI backends
 
-Optional AI SDKs are disabled by default. The fallback backend always builds without external SDKs.
+Optional AI SDKs are disabled by default in raw Make/CMake invocations, while `setup_build_infra.sh` auto-provisions ONNX Runtime 1.30.0 CPU locally on pinned platforms (opt out with `--no-onnx`). The fallback backend always builds without external SDKs.
 
 | Backend family | Purpose | Default behavior |
 | --- | --- | --- |
 | TensorRT | GPU inference through TensorRT engines or ONNX Runtime TensorRT EP | Disabled unless SDK/root is configured |
-| ONNX Runtime CPU/CUDA/TensorRT | ONNX model execution | CPU is provisioned and mandatory in the Linux x64 production-qualification lane; local and accelerator paths require an explicit SDK root |
+| ONNX Runtime CPU/CUDA/TensorRT | ONNX model execution | CPU (1.30.0) is auto-provisioned by `setup_build_infra.sh` (and optionally by CMake with `-DSHORTHAND_ENABLE_ONNXRUNTIME=ON`) on Linux x64, Linux ARM64, macOS ARM64, and Windows x64, and is mandatory in the Linux x64 production-qualification lane; pass `--no-onnx` (or `-DSHORTHAND_AUTO_FETCH_ONNXRUNTIME=OFF`) for offline fallback, and supply explicit roots for accelerator paths |
 | OpenVINO | OpenVINO IR execution | Disabled unless OpenVINO root/options are configured |
 | LibTorch | TorchScript/C++ tensor runtime experiments | Disabled unless `LIBTORCH_ROOT` is configured |
 | llama.cpp | GGUF/LLM runtime experiments | Disabled unless llama.cpp root/options are configured |
 | Eigen/OpenBLAS | Optional numerical kernels | Disabled unless configured |
 | Fallback | Deterministic no-SDK path for validation/evidence | Always available |
 
-Example local configuration:
+Example manual local configuration:
 
 ```bash
 export ONNXRUNTIME_ROOT=/path/to/onnxruntime
@@ -187,7 +205,7 @@ export LIBTORCH_ROOT=/path/to/libtorch
 make -C Compiler_new_ws/Short_Hand/src ai_app ai_train
 ```
 
-Local builds without SDK roots define optional backend feature macros as disabled, for example:
+Offline builds (`bash setup_build_infra.sh --no-onnx`), unsupported host platforms without a pinned SDK, or raw builds without SDK roots define optional backend feature macros as disabled, for example:
 
 ```text
 SHORTHAND_HAS_ONNXRUNTIME=0
@@ -199,7 +217,7 @@ SHORTHAND_HAS_OPENBLAS=0
 SHORTHAND_HAS_EIGEN=0
 ```
 
-When experimental SDKs are absent, the runtime must fail honestly with fallback diagnostics instead of pretending that real inference happened. Absence or fallback cannot satisfy the mandatory `linux-x64-cpu-v1` production-qualification lane.
+When optional SDKs are disabled or absent, the runtime must fail honestly with fallback diagnostics instead of pretending that real inference happened. Absence or fallback cannot satisfy the mandatory `linux-x64-cpu-v1` production-qualification lane.
 
 Expected fallback evidence includes values such as:
 
