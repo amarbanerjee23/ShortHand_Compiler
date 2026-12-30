@@ -288,9 +288,14 @@ C3OPTGAP [ \t\r\n]*
 }
 [ \t\r\n]+ { }
 . {
-    const unsigned int value = static_cast<unsigned char>(yytext[0]);
+    const unsigned char ch = static_cast<unsigned char>(yytext[0]);
+    const unsigned int value = ch;
     char message[64];
-    std::snprintf(message, sizeof(message), "unexpected byte 0x%02X", value);
+    if (ch >= 0x20 && ch <= 0x7E) {
+        std::snprintf(message, sizeof(message), "unexpected character '%c' (0x%02X)", static_cast<char>(ch), value);
+    } else {
+        std::snprintf(message, sizeof(message), "unexpected byte 0x%02X", value);
+    }
     fprintf(flex_output, "Unexpected token encountered: %s\n", yytext);
     return shorthand_scanner_failure(
         shorthand::diagnostics::ScannerUnexpectedCharacter,

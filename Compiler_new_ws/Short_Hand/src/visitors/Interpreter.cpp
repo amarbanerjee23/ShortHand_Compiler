@@ -3,6 +3,7 @@
 #include "../ai_runtime/AI_Runtime.h"
 #include "../ast/SourceRange.h"
 #include "DiagnosticCodes.h"
+#include "Diagnostics.h"
 
 #include <cstdint>
 #include <algorithm>
@@ -203,10 +204,10 @@ void Interpreter::runtimeError(const void *node, const char *code, const std::st
         range.begin.column = range.end.column = 1;
     }
     const string source = active_source.empty() ? (entry_source.empty() ? "<runtime>" : entry_source) : active_source;
-    cerr << source << ':' << range.begin.line << ':' << range.begin.column
-         << ": error: [" << code << "] " << message
-         << " [range " << range.begin.line << ':' << range.begin.column
-         << '-' << range.end.line << ':' << range.end.column << "]\n";
+    Diagnostics diagnostics;
+    diagnostics.setSourceFile(source);
+    diagnostics.errorAtRange(range, code == nullptr ? "" : code, message);
+    diagnostics.print();
 }
 
 static Interpreter::IntValue fromUnsigned32(std::uint32_t value)
@@ -650,7 +651,7 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
             expression->op == AST_BINARY_EXPRESSION_RULE::DIVIDE) {
             if (expression->op == AST_BINARY_EXPRESSION_RULE::DIVIDE && right == 0.0) {
                 runtimeError(expression, diag::RuntimeArithmeticDomainError,
-                             "float division by zero is forbidden by shorthand.type_memory.v1");
+                             "float division by zero is forbidden");
                 return 0;
             }
             current_value = defaultValue(ShortType::Float);

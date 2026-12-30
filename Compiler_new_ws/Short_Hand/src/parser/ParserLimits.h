@@ -2,6 +2,7 @@
 #define SHORTHAND_PARSER_LIMITS_H
 
 #include "../visitors/DiagnosticCodes.h"
+#include "../visitors/Diagnostics.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -184,19 +185,24 @@ inline void emitParserGuardFailure(const char *source_path,
                                    int last_column) {
     if (detail::guard_state.emitted || !hasParserGuardFailure()) return;
     detail::guard_state.emitted = true;
-    const char *path = source_path == nullptr ? "<input>" : source_path;
-    std::fprintf(stderr, "----------------ERROR----------------\n");
-    std::fprintf(stderr,
-                 "%s:%d:%d: error: [%s] %s [range %d:%d-%d:%d]\n",
-                 path,
-                 first_line,
-                 first_column,
-                 parserGuardFailureCode(),
-                 parserGuardFailureMessage().c_str(),
-                 first_line,
-                 first_column,
-                 last_line,
-                 last_column);
+    const char *path = (source_path == nullptr || *source_path == '\0')
+                           ? "<input>"
+                           : source_path;
+    SourceRange range;
+    range.begin.line = first_line;
+    range.begin.column = first_column;
+    range.end.line = last_line;
+    range.end.column = last_column;
+    if (!range.valid()) {
+        range.begin.line = range.end.line = 1;
+        range.begin.column = range.end.column = 1;
+    }
+    Diagnostics diagnostics;
+    diagnostics.setSourceFile(path);
+    diagnostics.errorAtRange(range,
+                             parserGuardFailureCode(),
+                             parserGuardFailureMessage());
+    diagnostics.print();
 }
 
 }  // namespace parser

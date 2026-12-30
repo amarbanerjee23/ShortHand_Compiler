@@ -6,7 +6,9 @@
 #include "./ast/ModuleAST.h"
 #include "./ast/SourceRange.h"
 #include "./parser/ParseSession.h"
+#include "./parser/ParserLimits.h"
 #include "./visitors/DiagnosticCodes.h"
+#include "./visitors/Diagnostics.h"
 #include <vector>
 #include <charconv>
 #include <limits>
@@ -32,6 +34,7 @@ extern const char *shorthand_source_path;
 %}
 
 %locations
+%define parse.error detailed
 
 %code {
 struct ShorthandParserAllocation {
@@ -117,19 +120,20 @@ static SourceRange shorthand_range(const YYLTYPE &loc) {
 static void shorthand_parser_diagnostic(const char *code,
                                         const char *message,
                                         const YYLTYPE &loc) {
-    const char *path = shorthand_source_path == nullptr ? "<input>" : shorthand_source_path;
-    fprintf(stderr, "----------------ERROR----------------\n");
-    fprintf(stderr,
-            "%s:%d:%d: error: [%s] %s [range %d:%d-%d:%d]\n",
-            path,
-            loc.first_line,
-            loc.first_column,
-            code,
-            message,
-            loc.first_line,
-            loc.first_column,
-            loc.last_line,
-            loc.last_column);
+    const char *path = (shorthand_source_path == nullptr || *shorthand_source_path == '\0')
+                           ? "<input>"
+                           : shorthand_source_path;
+    SourceRange range = shorthand_range(loc);
+    if (!range.valid()) {
+        range.begin.line = range.end.line = 1;
+        range.begin.column = range.end.column = 1;
+    }
+    Diagnostics diagnostics;
+    diagnostics.setSourceFile(path);
+    diagnostics.errorAtRange(range,
+                             code == nullptr ? "" : code,
+                             message == nullptr ? "syntax error" : message);
+    diagnostics.print();
 }
 
 template <typename T>
@@ -213,28 +217,36 @@ static std::string shorthand_decimal_text(double value) {
 %type <expression_list> EXPRESSION_LIST_RULE EXPRESSION_LIST_OPT
 %type <type> ShortType
 
-%token ETOK
+%token ETOK "invalid token"
+%token OR "'||'"
+%token AND "'&&'"
+%token EQUAL "'=='"
+%token NOT_EQUAL "'!='"
+%token LESS "'<'"
+%token LESS_OR_EQUAL "'<='"
+%token GREATER "'>'"
+%token GREATER_OR_EQUAL "'>='"
+%token ARROW "'->'"
 %right '='
 %left OR
 %left AND
 %left EQUAL NOT_EQUAL
 %left LESS LESS_OR_EQUAL GREATER GREATER_OR_EQUAL
-%token ARROW
 %left '+' '-'
 %left '*' '/' '%'
 %right UMINUS
 
-%token <string_val> STRING_LITERAL IDENTIFIER AI_INFER_BUILTIN GREENAI_REPORT_BUILTIN
-%token <integer_token> INT_LITERAL
-%token <float_val> FLOAT_LITERAL
-%token READ PRINT GOTO BREAK WHILE LOOP ELSE IF DEF
-%token INT FLOAT STRING VOID BOOL DOUBLE RETURN CONTINUE TRUE FALSE
-%token PACKAGE MODULE IMPORT AS
-%token MODEL FORMAT PATH TASK PRECISION INPUT_SHAPE OUTPUT_SHAPE BACKEND_PREFERENCE COMPACT QUALITY_GUARDRAIL
-%token GREENAI_CONTRACT_T FUNCTIONAL_UNIT SUCCESS_CRITERIA BOUNDARY MEASUREMENT_QUALITY DATA_QUALITY CARBON_FACTOR ENERGY_BUDGET_J CARBON_BUDGET_GCO2E EVIDENCE_RETENTION CLAIMS_MODE EVIDENCE_ONLY GREENAI_MEASURE INFER TENSOR
-%token CERTIFICATION_PROFILE CERTIFICATION WORKLOAD MEASUREMENT_PLAN AI_LIFECYCLE RAG_PIPELINE TOKEN_BUDGET MODEL_ROUTING GUARDRAILS
-%token INT8 FP16 FP32 BF16 INT4 FP64 ONNX ENGINE TORCHSCRIPT OPENVINO_IR GGUF TENSORRT ONNXRUNTIME_TENSORRT ONNXRUNTIME_CUDA ONNXRUNTIME_CPU OPENVINO LIBTORCH LLAMACPP FALLBACK
-%token MQ1 MQ2 MQ3 MQ4 DQ1 DQ2 DQ3 DQ4 LOCATION CI_CD THIRDPARTY ACCELERATOR COMPUTE STORAGE NETWORK
+%token <string_val> STRING_LITERAL "string literal" IDENTIFIER "identifier" AI_INFER_BUILTIN "'ai_infer'" GREENAI_REPORT_BUILTIN "'greenai'"
+%token <integer_token> INT_LITERAL "integer literal"
+%token <float_val> FLOAT_LITERAL "float literal"
+%token READ "'read'" PRINT "'print'" GOTO "'goto'" BREAK "'break'" WHILE "'while'" LOOP "'loop'" ELSE "'else'" IF "'if'" DEF "'def'"
+%token INT "'int'" FLOAT "'float'" STRING "'string'" VOID "'void'" BOOL "'bool'" DOUBLE "'double'" RETURN "'return'" CONTINUE "'continue'" TRUE "'true'" FALSE "'false'"
+%token PACKAGE "'package'" MODULE "'module'" IMPORT "'import'" AS "'as'"
+%token MODEL "'model'" FORMAT "'format'" PATH "'path'" TASK "'task'" PRECISION "'precision'" INPUT_SHAPE "'input_shape'" OUTPUT_SHAPE "'output_shape'" BACKEND_PREFERENCE "'backend_preference'" COMPACT "'compact'" QUALITY_GUARDRAIL "'quality_guardrail'"
+%token GREENAI_CONTRACT_T "'greenai_contract'" FUNCTIONAL_UNIT "'functional_unit'" SUCCESS_CRITERIA "'success_criteria'" BOUNDARY "'boundary'" MEASUREMENT_QUALITY "'measurement_quality'" DATA_QUALITY "'data_quality'" CARBON_FACTOR "'carbon_factor'" ENERGY_BUDGET_J "'energy_budget_j'" CARBON_BUDGET_GCO2E "'carbon_budget_gco2e'" EVIDENCE_RETENTION "'evidence_retention'" CLAIMS_MODE "'claims_mode'" EVIDENCE_ONLY "'evidence_only'" GREENAI_MEASURE "'greenai_measure'" INFER "'infer'" TENSOR "'tensor'"
+%token CERTIFICATION_PROFILE "'certification_profile'" CERTIFICATION "'certification'" WORKLOAD "'workload'" MEASUREMENT_PLAN "'measurement_plan'" AI_LIFECYCLE "'ai_lifecycle'" RAG_PIPELINE "'rag_pipeline'" TOKEN_BUDGET "'token_budget'" MODEL_ROUTING "'model_routing'" GUARDRAILS "'guardrails'"
+%token INT8 "'int8'" FP16 "'fp16'" FP32 "'fp32'" BF16 "'bf16'" INT4 "'int4'" FP64 "'fp64'" ONNX "'onnx'" ENGINE "'engine'" TORCHSCRIPT "'torchscript'" OPENVINO_IR "'openvino_ir'" GGUF "'gguf'" TENSORRT "'tensorrt'" ONNXRUNTIME_TENSORRT "'onnxruntime_tensorrt'" ONNXRUNTIME_CUDA "'onnxruntime_cuda'" ONNXRUNTIME_CPU "'onnxruntime_cpu'" OPENVINO "'openvino'" LIBTORCH "'libtorch'" LLAMACPP "'llamacpp'" FALLBACK "'fallback'"
+%token MQ1 "'MQ1'" MQ2 "'MQ2'" MQ3 "'MQ3'" MQ4 "'MQ4'" DQ1 "'DQ1'" DQ2 "'DQ2'" DQ3 "'DQ3'" DQ4 "'DQ4'" LOCATION "'location'" CI_CD "'ci_cd'" THIRDPARTY "'thirdparty'" ACCELERATOR "'accelerator'" COMPUTE "'compute'" STORAGE "'storage'" NETWORK "'network'"
 
 %%
 
@@ -556,5 +568,8 @@ PRINT_VARIABLE_LIST_RULE:
 %%
 
 void yyerror(char const *s) {
+    if (shorthand::parser::hasParserGuardFailure()) {
+        return;
+    }
     shorthand_parser_diagnostic(shorthand::diagnostics::ParserSyntaxError, s, yylloc);
 }
