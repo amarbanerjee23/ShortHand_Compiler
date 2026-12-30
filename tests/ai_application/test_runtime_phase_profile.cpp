@@ -30,6 +30,7 @@ Sample invoke(bool success=true,bool nonfinite=false) {
     check((status==0)==success,"profile_status");
     check(count==(success?160:0),"profile_output_count");
     for(float value:output) check(success?std::isfinite(value):value==-999,"profile_output_or_rollback");
+    check(visits(sample,Phase::facade_lock)==1U,"profile_facade_lock_count");
     check(visits(sample,Phase::ort_run)==(success?1U:0U),"profile_execution_count");
     check(active==nullptr,"capture_leaked");
     return sample;

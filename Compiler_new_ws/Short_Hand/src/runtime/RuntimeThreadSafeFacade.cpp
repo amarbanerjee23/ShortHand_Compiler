@@ -122,48 +122,56 @@ shorthand::ai::InferenceResult immutableFailure(shorthand::ai::InferenceStatus s
     result.status=status; result.reason=reason;
     return result;
 }
+template <typename Fn>
+int facadeEntry(Fn &&fn) {
+    SHORTHAND_PHASE_SCOPE(facade_lock);
+    SHORTHAND_PHASE_NEXT(entry_residual);
+    return fn();
+}
 } // namespace
 
 extern "C" int short_runtime_reset(void) {
+    return facadeEntry([]() {
 #if SHORTHAND_IMMUTABLE_ENABLED
-    std::shared_ptr<ImmutableSlot> old_slot;
-    {
-        std::lock_guard<std::mutex> guard(immutableSlotMutex());
-        old_slot = std::move(immutable_slot);
-    }
-    old_slot.reset();
+        std::shared_ptr<ImmutableSlot> old_slot;
+        {
+            std::lock_guard<std::mutex> guard(immutableSlotMutex());
+            old_slot = std::move(immutable_slot);
+        }
+        old_slot.reset();
 #endif
-    return shimpl_runtime_reset();
+        return shimpl_runtime_reset();
+    });
 }
 extern "C" int short_runtime_model_count(void) {
-    return shimpl_runtime_model_count();
+    return facadeEntry([]() { return shimpl_runtime_model_count(); });
 }
 extern "C" int short_runtime_tensor_count(void) {
-    return shimpl_runtime_tensor_count();
+    return facadeEntry([]() { return shimpl_runtime_tensor_count(); });
 }
 extern "C" int short_runtime_contract_count(void) {
-    return shimpl_runtime_contract_count();
+    return facadeEntry([]() { return shimpl_runtime_contract_count(); });
 }
 extern "C" int short_runtime_measurement_count(void) {
-    return shimpl_runtime_measurement_count();
+    return facadeEntry([]() { return shimpl_runtime_measurement_count(); });
 }
 extern "C" int short_runtime_infer_count(void) {
-    return shimpl_runtime_infer_count();
+    return facadeEntry([]() { return shimpl_runtime_infer_count(); });
 }
 extern "C" int short_runtime_infer_success_count(void) {
-    return shimpl_runtime_infer_success_count();
+    return facadeEntry([]() { return shimpl_runtime_infer_success_count(); });
 }
 extern "C" int short_runtime_infer_not_executed_count(void) {
-    return shimpl_runtime_infer_not_executed_count();
+    return facadeEntry([]() { return shimpl_runtime_infer_not_executed_count(); });
 }
 extern "C" int short_runtime_infer_backend_unavailable_count(void) {
-    return shimpl_runtime_infer_backend_unavailable_count();
+    return facadeEntry([]() { return shimpl_runtime_infer_backend_unavailable_count(); });
 }
 extern "C" int short_runtime_infer_invalid_input_count(void) {
-    return shimpl_runtime_infer_invalid_input_count();
+    return facadeEntry([]() { return shimpl_runtime_infer_invalid_input_count(); });
 }
 extern "C" int short_runtime_last_infer_status(void) {
-    return shimpl_runtime_last_infer_status();
+    return facadeEntry([]() { return shimpl_runtime_last_infer_status(); });
 }
 extern "C" const char *short_runtime_last_infer_backend(void) {
     return shimpl_runtime_last_infer_backend();
@@ -195,8 +203,10 @@ extern "C" int short_ai_register_model(const char *name,
                                         const char *input_shape,
                                         const char *output_shape,
                                         const char *backend_preference) {
-    return shimpl_ai_register_model(name, format, path, task, precision,
-                                    input_shape, output_shape, backend_preference);
+    return facadeEntry([&]() {
+        return shimpl_ai_register_model(name, format, path, task, precision,
+                                        input_shape, output_shape, backend_preference);
+    });
 }
 
 extern "C" int short_ai_register_tensor(const char *name,
@@ -204,7 +214,9 @@ extern "C" int short_ai_register_tensor(const char *name,
                                          const char *shape,
                                          const char *rank,
                                          const char *total_elements) {
-    return shimpl_ai_register_tensor(name, element_type, shape, rank, total_elements);
+    return facadeEntry([&]() {
+        return shimpl_ai_register_tensor(name, element_type, shape, rank, total_elements);
+    });
 }
 
 extern "C" int short_greenai_register_contract(const char *name,
@@ -215,9 +227,11 @@ extern "C" int short_greenai_register_contract(const char *name,
                                                 const char *data_quality,
                                                 const char *carbon_factor,
                                                 const char *claims_mode) {
-    return shimpl_greenai_register_contract(name, functional_unit, success_criteria,
-                                            boundary, measurement_quality, data_quality,
-                                            carbon_factor, claims_mode);
+    return facadeEntry([&]() {
+        return shimpl_greenai_register_contract(name, functional_unit, success_criteria,
+                                                boundary, measurement_quality, data_quality,
+                                                carbon_factor, claims_mode);
+    });
 }
 
 extern "C" int short_greenai_record_measurement(const char *workload,
@@ -225,13 +239,15 @@ extern "C" int short_greenai_record_measurement(const char *workload,
                                                  const char *inferences,
                                                  const char *watts,
                                                  const char *seconds) {
-    return shimpl_greenai_record_measurement(workload, backend, inferences, watts, seconds);
+    return facadeEntry([&]() {
+        return shimpl_greenai_record_measurement(workload, backend, inferences, watts, seconds);
+    });
 }
 
 extern "C" int short_ai_infer(const char *model_name,
                                const char *input_name,
                                const char *output_name) {
-    return shimpl_ai_infer(model_name, input_name, output_name);
+    return facadeEntry([&]() { return shimpl_ai_infer(model_name, input_name, output_name); });
 }
 
 extern "C" int short_ai_infer_f32(const char *model_name,
@@ -242,14 +258,16 @@ extern "C" int short_ai_infer_f32(const char *model_name,
                                    float *output_values,
                                    int output_capacity,
                                    int *output_count) {
-    return shimpl_ai_infer_f32(model_name, input_name, input_values, input_count,
-                               output_name, output_values, output_capacity, output_count);
+    return facadeEntry([&]() {
+        return shimpl_ai_infer_f32(model_name, input_name, input_values, input_count,
+                                   output_name, output_values, output_capacity, output_count);
+    });
 }
 
 extern "C" int short_ai_infer_legacy(const char *model_path,
                                       const char *shape_csv,
                                       const char *input_csv) {
-    return shimpl_ai_infer_legacy(model_path, shape_csv, input_csv);
+    return facadeEntry([&]() { return shimpl_ai_infer_legacy(model_path, shape_csv, input_csv); });
 }
 
 namespace shorthand::runtime::immutable_v1 {
