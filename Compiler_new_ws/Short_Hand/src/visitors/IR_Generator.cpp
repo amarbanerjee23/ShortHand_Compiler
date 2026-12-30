@@ -18,6 +18,7 @@
 #include <llvm/Support/Host.h>
 #endif
 
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -38,7 +39,6 @@ static LLVMContext ShortGlobalContext;
 static IRBuilder<> Builder(ShortGlobalContext);
 static Symbol_Table symbol_table_obj;
 static FunctionCallee CalleeF;
-static FunctionCallee CalleeR;
 static unsigned ShortHandMetadataCounter = 0;
 
 static Type *i32Ty() { return Type::getInt32Ty(ShortGlobalContext); }
@@ -53,6 +53,54 @@ static PointerType *i8PtrTy() {
 #else
     return PointerType::get(Type::getInt8Ty(ShortGlobalContext), 0);
 #endif
+}
+
+static PointerType *ptrTy(Type *elem) {
+#if LLVM_VERSION_MAJOR >= 15
+    (void)elem;
+    return PointerType::get(ShortGlobalContext, 0);
+#else
+    return PointerType::get(elem, 0);
+#endif
+}
+
+static Value *emitIsAsciiWhitespace(IRBuilder<> &b, Value *ch) {
+    Value *is_space = b.CreateICmpEQ(ch, b.getInt32(32), "is_space");
+    Value *ctrl_off = b.CreateSub(ch, b.getInt32(9), "ws_ctrl_off");
+    Value *is_ctrl_ws = b.CreateICmpULE(ctrl_off, b.getInt32(4), "is_ctrl_ws");
+    return b.CreateOr(is_space, is_ctrl_ws, "is_ws");
+}
+
+#if !defined(_WIN32)
+static Value *emitPosixErrnoLoad(IRBuilder<> &b, Module *mod) {
+#if defined(__APPLE__) || defined(__FreeBSD__)
+    const char *errno_fn_name = "__error";
+#elif defined(__linux__)
+    const char *errno_fn_name = "__errno_location";
+#else
+    const char *errno_fn_name = "__errno";
+#endif
+    FunctionType *errno_ty = FunctionType::get(ptrTy(i32Ty()), {}, false);
+    FunctionCallee errno_fn = mod->getOrInsertFunction(errno_fn_name, errno_ty);
+    Value *errno_ptr = b.CreateCall(errno_fn, {}, "errno_ptr");
+    return b.CreateLoad(i32Ty(), errno_ptr, "errno_val");
+}
+#endif
+
+static void emitTrapCall(IRBuilder<> &b,
+                         Function *trapFn,
+                         const std::string &code,
+                         const std::string &message) {
+    const std::string text = "error: [" + code + "] " + message + "\n";
+    Value *textValue = b.CreateGlobalStringPtr(text, "runtime_error_text");
+#if defined(_WIN32)
+    Value *lenVal = ConstantInt::get(i32Ty(), static_cast<std::uint32_t>(text.size()));
+#else
+    Value *lenVal = ConstantInt::get(i64Ty(), static_cast<std::uint64_t>(text.size()));
+#endif
+    CallInst *trapCall = b.CreateCall(trapFn, {textValue, lenVal});
+    trapCall->setDoesNotReturn();
+    b.CreateUnreachable();
 }
 
 static Value *typedLoad(Value *ptr, Type *ty, const Twine &name = "loadtmp") {
@@ -218,9 +266,7 @@ static std::string resolveShortHandNativeLinker() {
 IR_Generator::IR_Generator() {
     module = new Module("short_hand_module", ShortGlobalContext);
     FunctionType *printfType = FunctionType::get(i32Ty(), {i8PtrTy()}, true);
-    FunctionType *scanfType = FunctionType::get(i32Ty(), {i8PtrTy()}, true);
     CalleeF = module->getOrInsertFunction("printf", printfType);
-    CalleeR = module->getOrInsertFunction("scanf", scanfType);
     load_variable = 0;
     is_condition = 0;
     is_expression = 0;
@@ -433,6 +479,43 @@ bool IR_Generator::dumpNativeBinary() {
     return true;
 }
 
+Function *IR_Generator::ensureTrapFail() {
+    if (!module) return nullptr;
+    if (Function *existing = module->getFunction("__sh_trap_fail")) return existing;
+
+#if defined(_WIN32)
+    FunctionType *trapTy = FunctionType::get(voidTy(), {i8PtrTy(), i32Ty()}, false);
+#else
+    FunctionType *trapTy = FunctionType::get(voidTy(), {i8PtrTy(), i64Ty()}, false);
+#endif
+    Function *trapFn = Function::Create(trapTy, GlobalValue::InternalLinkage, "__sh_trap_fail", module);
+    trapFn->addFnAttr(Attribute::NoInline);
+    trapFn->addFnAttr(Attribute::Cold);
+    trapFn->addFnAttr(Attribute::NoReturn);
+    IRBuilder<> tb(BasicBlock::Create(ShortGlobalContext, "entry", trapFn));
+    Argument *msg_arg = trapFn->getArg(0);
+    Argument *len_arg = trapFn->getArg(1);
+    if (Function *flush_fn = ensureFlushStdout()) {
+        tb.CreateCall(flush_fn, {});
+    }
+    FunctionType *fflush_ty = FunctionType::get(i32Ty(), {i8PtrTy()}, false);
+    FunctionCallee fflush_fn = module->getOrInsertFunction("fflush", fflush_ty);
+    tb.CreateCall(fflush_fn, {ConstantPointerNull::get(i8PtrTy())});
+#if defined(_WIN32)
+    FunctionType *writeType = FunctionType::get(i32Ty(), {i32Ty(), i8PtrTy(), i32Ty()}, false);
+    FunctionCallee writeFn = module->getOrInsertFunction("_write", writeType);
+#else
+    FunctionType *writeType = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
+    FunctionCallee writeFn = module->getOrInsertFunction("write", writeType);
+#endif
+    tb.CreateCall(writeFn, {ConstantInt::get(i32Ty(), 2), msg_arg, len_arg});
+    FunctionType *exitType = FunctionType::get(voidTy(), {i32Ty()}, false);
+    FunctionCallee exitFn = module->getOrInsertFunction("exit", exitType);
+    tb.CreateCall(exitFn, {ConstantInt::get(i32Ty(), 1)});
+    tb.CreateUnreachable();
+    return trapFn;
+}
+
 void IR_Generator::emitRuntimeFailureIf(Value *condition,
                                         const std::string &code,
                                         const std::string &message) {
@@ -443,44 +526,7 @@ void IR_Generator::emitRuntimeFailureIf(Value *condition,
     createWeightedCondBr(Builder, asBool(condition), fail, cont, 1, 10000);
 
     Builder.SetInsertPoint(fail);
-    const std::string text = "error: [" + code + "] " + message + "\n";
-    Value *textValue = Builder.CreateGlobalStringPtr(text, "runtime_error_text");
-
-#if defined(_WIN32)
-    Value *lenVal = ConstantInt::get(i32Ty(), static_cast<std::uint32_t>(text.size()));
-    FunctionType *trapTy = FunctionType::get(voidTy(), {i8PtrTy(), i32Ty()}, false);
-#else
-    Value *lenVal = ConstantInt::get(i64Ty(), static_cast<std::uint64_t>(text.size()));
-    FunctionType *trapTy = FunctionType::get(voidTy(), {i8PtrTy(), i64Ty()}, false);
-#endif
-    Function *trapFn = module->getFunction("__sh_trap_fail");
-    if (!trapFn) {
-        trapFn = Function::Create(trapTy, GlobalValue::InternalLinkage, "__sh_trap_fail", module);
-        trapFn->addFnAttr(Attribute::NoInline);
-        trapFn->addFnAttr(Attribute::Cold);
-        trapFn->addFnAttr(Attribute::NoReturn);
-        IRBuilder<> tb(BasicBlock::Create(ShortGlobalContext, "entry", trapFn));
-        Argument *msg_arg = trapFn->getArg(0);
-        Argument *len_arg = trapFn->getArg(1);
-        if (Function *flush_fn = ensureFlushStdout()) {
-            tb.CreateCall(flush_fn, {});
-        }
-#if defined(_WIN32)
-        FunctionType *writeType = FunctionType::get(i32Ty(), {i32Ty(), i8PtrTy(), i32Ty()}, false);
-        FunctionCallee writeFn = module->getOrInsertFunction("_write", writeType);
-#else
-        FunctionType *writeType = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
-        FunctionCallee writeFn = module->getOrInsertFunction("write", writeType);
-#endif
-        tb.CreateCall(writeFn, {ConstantInt::get(i32Ty(), 2), msg_arg, len_arg});
-        FunctionType *exitType = FunctionType::get(voidTy(), {i32Ty()}, false);
-        FunctionCallee exitFn = module->getOrInsertFunction("exit", exitType);
-        tb.CreateCall(exitFn, {ConstantInt::get(i32Ty(), 1)});
-        tb.CreateUnreachable();
-    }
-    CallInst *trapCall = Builder.CreateCall(trapFn, {textValue, lenVal});
-    trapCall->setDoesNotReturn();
-    Builder.CreateUnreachable();
+    emitTrapCall(Builder, ensureTrapFail(), code, message);
 
     Builder.SetInsertPoint(cont);
 }
@@ -969,23 +1015,70 @@ void IR_Generator::promoteConstantGlobalArrays() {
 
 FunctionCallee IR_Generator::inputByteReader() {
     auto *type = FunctionType::get(i32Ty(), {}, false);
-    auto standard = module->getOrInsertFunction("getchar_unlocked", type);
-    if (specialize_veda_input) {
-        // Dots keep this private protocol outside the source identifier namespace.
-        // A separately linked LTO provider can specialize the native libc access.
-        // Standalone bitcode retains the original byte-reader semantics.
-        const char *symbol = "sh.veda.getchar.v1";
-        if (auto *existing = module->getFunction(symbol)) return existing;
-        auto *fallback = Function::Create(type, GlobalValue::WeakAnyLinkage, symbol, module);
-        IRBuilder<> builder(BasicBlock::Create(ShortGlobalContext, "entry", fallback));
-        builder.CreateRet(builder.CreateCall(standard));
-        return fallback;
-    }
-
-#if !defined(_WIN32)
     const char *reader_name = "__sh_read_byte";
     if (auto *existing = module->getFunction(reader_name)) return existing;
 
+#if defined(_WIN32)
+    auto standard = module->getOrInsertFunction("getchar", type);
+#else
+    auto standard = module->getOrInsertFunction("getchar_unlocked", type);
+#endif
+
+    const bool use_unbuffered_or_veda =
+#if defined(_WIN32)
+        true;
+#else
+        specialize_veda_input;
+#endif
+
+    if (use_unbuffered_or_veda) {
+        FunctionCallee underlying = standard;
+        if (specialize_veda_input) {
+            // Dots keep this private protocol outside the source identifier namespace.
+            // A separately linked LTO provider can specialize the native libc access.
+            // Standalone bitcode retains the original byte-reader semantics.
+            const char *symbol = "sh.veda.getchar.v1";
+            if (auto *existing_veda = module->getFunction(symbol)) {
+                underlying = existing_veda;
+            } else {
+                auto *fallback = Function::Create(type, GlobalValue::WeakAnyLinkage, symbol, module);
+                IRBuilder<> builder(BasicBlock::Create(ShortGlobalContext, "entry", fallback));
+                builder.CreateRet(builder.CreateCall(standard));
+                underlying = fallback;
+            }
+        }
+
+        if (!stdin_ungot) {
+            stdin_ungot = module->getNamedGlobal("__sh_stdin_ungot");
+            if (!stdin_ungot) {
+                stdin_ungot = new GlobalVariable(
+                    *module, i32Ty(), false, GlobalValue::InternalLinkage,
+                    ConstantInt::get(i32Ty(), -1, true), "__sh_stdin_ungot");
+            }
+        }
+
+        Function *reader_fn = Function::Create(type, GlobalValue::InternalLinkage, reader_name, module);
+        reader_fn->addFnAttr(Attribute::AlwaysInline);
+        IRBuilder<> b(ShortGlobalContext);
+        BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
+        BasicBlock *ungot_bb = BasicBlock::Create(ShortGlobalContext, "ungot_hit", reader_fn);
+        BasicBlock *read_bb = BasicBlock::Create(ShortGlobalContext, "read_underlying", reader_fn);
+
+        b.SetInsertPoint(entry_bb);
+        Value *saved = b.CreateLoad(i32Ty(), stdin_ungot, "saved");
+        Value *has_saved = b.CreateICmpSGE(saved, ConstantInt::get(i32Ty(), 0, true), "has_saved");
+        createWeightedCondBr(b, has_saved, ungot_bb, read_bb, 1, 100);
+
+        b.SetInsertPoint(ungot_bb);
+        b.CreateStore(ConstantInt::get(i32Ty(), -1, true), stdin_ungot);
+        b.CreateRet(saved);
+
+        b.SetInsertPoint(read_bb);
+        b.CreateRet(b.CreateCall(underlying, {}, "ch"));
+        return reader_fn;
+    }
+
+#if !defined(_WIN32)
     Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
     constexpr std::uint64_t kStdinBufSize = 8192;
     ArrayType *buf_arr_ty = ArrayType::get(i8_ty, kStdinBufSize);
@@ -1012,6 +1105,7 @@ FunctionCallee IR_Generator::inputByteReader() {
     BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
     BasicBlock *hit_bb = BasicBlock::Create(ShortGlobalContext, "hit", reader_fn);
     BasicBlock *refill_bb = BasicBlock::Create(ShortGlobalContext, "refill", reader_fn);
+    BasicBlock *err_check_bb = BasicBlock::Create(ShortGlobalContext, "err_check", reader_fn);
     BasicBlock *eof_bb = BasicBlock::Create(ShortGlobalContext, "eof", reader_fn);
     BasicBlock *ok_bb = BasicBlock::Create(ShortGlobalContext, "ok", reader_fn);
 
@@ -1034,8 +1128,18 @@ FunctionCallee IR_Generator::inputByteReader() {
         buf_base,
         ConstantInt::get(i64Ty(), kStdinBufSize, false)
     }, "n_read");
-    Value *eof_or_err = b.CreateICmpSLE(n_read, ConstantInt::get(i64Ty(), 0, true), "eof_or_err");
-    createWeightedCondBr(b, eof_or_err, eof_bb, ok_bb, 1, 10000);
+    Value *got_bytes = b.CreateICmpSGT(n_read, ConstantInt::get(i64Ty(), 0, true), "got_bytes");
+    createWeightedCondBr(b, got_bytes, ok_bb, err_check_bb, 10000, 1);
+
+    b.SetInsertPoint(err_check_bb);
+    Value *is_err = b.CreateICmpSLT(n_read, ConstantInt::get(i64Ty(), 0, true), "is_err");
+    BasicBlock *eintr_bb = BasicBlock::Create(ShortGlobalContext, "eintr_check", reader_fn);
+    b.CreateCondBr(is_err, eintr_bb, eof_bb);
+
+    b.SetInsertPoint(eintr_bb);
+    Value *err_val = emitPosixErrnoLoad(b, module);
+    Value *is_eintr = b.CreateICmpEQ(err_val, ConstantInt::get(i32Ty(), EINTR, true), "is_eintr");
+    b.CreateCondBr(is_eintr, refill_bb, eof_bb);
 
     b.SetInsertPoint(eof_bb);
     b.CreateRet(ConstantInt::get(i32Ty(), -1, true));
@@ -1052,50 +1156,86 @@ FunctionCallee IR_Generator::inputByteReader() {
 #endif
 }
 
+FunctionCallee IR_Generator::inputByteUnreader() {
+    // Ensure inputByteReader has initialized stdin_position / stdin_ungot first.
+    inputByteReader();
+    auto *type = FunctionType::get(voidTy(), {i32Ty()}, false);
+    const char *unreader_name = "__sh_unread_byte";
+    if (auto *existing = module->getFunction(unreader_name)) return existing;
+
+    Function *unreader_fn = Function::Create(type, GlobalValue::InternalLinkage, unreader_name, module);
+    unreader_fn->addFnAttr(Attribute::AlwaysInline);
+    Argument *ch_arg = unreader_fn->getArg(0);
+    ch_arg->setName("ch");
+
+    IRBuilder<> b(ShortGlobalContext);
+    BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", unreader_fn);
+    BasicBlock *push_bb = BasicBlock::Create(ShortGlobalContext, "push", unreader_fn);
+    BasicBlock *done_bb = BasicBlock::Create(ShortGlobalContext, "done", unreader_fn);
+
+    b.SetInsertPoint(entry_bb);
+    Value *valid = b.CreateICmpSGE(ch_arg, ConstantInt::get(i32Ty(), 0, true), "valid");
+    b.CreateCondBr(valid, push_bb, done_bb);
+
+    b.SetInsertPoint(push_bb);
+    if (stdin_position != nullptr) {
+        Value *pos = b.CreateLoad(i32Ty(), stdin_position, "pos");
+        Value *can_step_back = b.CreateICmpSGT(pos, ConstantInt::get(i32Ty(), 0, true), "can_step_back");
+        Value *prev_pos = b.CreateSub(pos, ConstantInt::get(i32Ty(), 1, true), "prev_pos");
+        b.CreateStore(b.CreateSelect(can_step_back, prev_pos, pos), stdin_position);
+    } else if (stdin_ungot != nullptr) {
+        b.CreateStore(ch_arg, stdin_ungot);
+    }
+    b.CreateBr(done_bb);
+
+    b.SetInsertPoint(done_bb);
+    b.CreateRetVoid();
+    return unreader_fn;
+}
+
 Function *IR_Generator::ensureFastReadI32() {
     if (!module) return nullptr;
     if (Function *existing = module->getFunction("__sh_read_i32")) return existing;
 
-    FunctionType *fn_type = FunctionType::get(i32Ty(), {i32Ty()}, false);
+    FunctionType *fn_type = FunctionType::get(i32Ty(), {}, false);
     Function *reader_fn = Function::Create(fn_type, GlobalValue::InternalLinkage, "__sh_read_i32", module);
-    Argument *def_arg = reader_fn->getArg(0);
-    def_arg->setName("default_val");
 
     FunctionCallee getchar_fn = inputByteReader();
+    FunctionCallee unreader_fn = inputByteUnreader();
+    Function *trap_fn = ensureTrapFail();
 
     IRBuilder<> b(ShortGlobalContext);
     BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
     BasicBlock *ws_loop_bb = BasicBlock::Create(ShortGlobalContext, "ws_loop", reader_fn);
     BasicBlock *ws_check_bb = BasicBlock::Create(ShortGlobalContext, "ws_check", reader_fn);
-    BasicBlock *eof_bb = BasicBlock::Create(ShortGlobalContext, "eof", reader_fn);
     BasicBlock *sign_check_bb = BasicBlock::Create(ShortGlobalContext, "sign_check", reader_fn);
     BasicBlock *sign_adv_bb = BasicBlock::Create(ShortGlobalContext, "sign_adv", reader_fn);
     BasicBlock *digit_loop_bb = BasicBlock::Create(ShortGlobalContext, "digit_loop", reader_fn);
     BasicBlock *digit_body_bb = BasicBlock::Create(ShortGlobalContext, "digit_body", reader_fn);
+    BasicBlock *digit_next_bb = BasicBlock::Create(ShortGlobalContext, "digit_next", reader_fn);
     BasicBlock *done_bb = BasicBlock::Create(ShortGlobalContext, "done", reader_fn);
+    BasicBlock *ok_bb = BasicBlock::Create(ShortGlobalContext, "ok", reader_fn);
+    BasicBlock *fail_bb = BasicBlock::Create(ShortGlobalContext, "fail", reader_fn);
 
     b.SetInsertPoint(entry_bb);
     AllocaInst *c_slot = b.CreateAlloca(i32Ty(), nullptr, "c_slot");
     AllocaInst *neg_slot = b.CreateAlloca(i1Ty(), nullptr, "neg_slot");
-    AllocaInst *acc_slot = b.CreateAlloca(i32Ty(), nullptr, "acc_slot");
-    AllocaInst *cnt_slot = b.CreateAlloca(i32Ty(), nullptr, "cnt_slot");
+    AllocaInst *acc_slot = b.CreateAlloca(i64Ty(), nullptr, "acc_slot");
+    AllocaInst *has_dig_slot = b.CreateAlloca(i1Ty(), nullptr, "has_dig_slot");
     b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), neg_slot);
-    b.CreateStore(ConstantInt::get(i32Ty(), 0, true), acc_slot);
-    b.CreateStore(ConstantInt::get(i32Ty(), 0, true), cnt_slot);
+    b.CreateStore(ConstantInt::get(i64Ty(), 0, true), acc_slot);
+    b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), has_dig_slot);
     b.CreateBr(ws_loop_bb);
 
     b.SetInsertPoint(ws_loop_bb);
     Value *ch_ws = b.CreateCall(getchar_fn, {}, "ch_ws");
     b.CreateStore(ch_ws, c_slot);
     Value *is_eof = b.CreateICmpSLT(ch_ws, ConstantInt::get(i32Ty(), 0, true), "is_eof");
-    createWeightedCondBr(b, is_eof, eof_bb, ws_check_bb, 1, 1000);
-
-    b.SetInsertPoint(eof_bb);
-    b.CreateRet(def_arg);
+    createWeightedCondBr(b, is_eof, fail_bb, ws_check_bb, 1, 1000);
 
     b.SetInsertPoint(ws_check_bb);
     Value *ch_chk = b.CreateLoad(i32Ty(), c_slot, "ch_chk");
-    Value *is_ws = b.CreateICmpSLE(ch_chk, ConstantInt::get(i32Ty(), 32, true), "is_ws");
+    Value *is_ws = emitIsAsciiWhitespace(b, ch_chk);
     createWeightedCondBr(b, is_ws, ws_loop_bb, sign_check_bb, 1, 10);
 
     b.SetInsertPoint(sign_check_bb);
@@ -1118,26 +1258,41 @@ Function *IR_Generator::ensureFastReadI32() {
     createWeightedCondBr(b, is_dig, digit_body_bb, done_bb, 10, 1);
 
     b.SetInsertPoint(digit_body_bb);
-    Value *ch_body = b.CreateLoad(i32Ty(), c_slot, "ch_body");
-    Value *dig_val = b.CreateSub(ch_body, ConstantInt::get(i32Ty(), 48, true), "dig_val");
-    Value *acc_cur = b.CreateLoad(i32Ty(), acc_slot, "acc_cur");
-    Value *acc_next = b.CreateAdd(b.CreateMul(acc_cur, ConstantInt::get(i32Ty(), 10, true)), dig_val, "acc_next");
+    Value *dig64 = b.CreateZExt(dig, i64Ty(), "dig64");
+    Value *acc_cur = b.CreateLoad(i64Ty(), acc_slot, "acc_cur");
+    Value *acc_next = b.CreateAdd(b.CreateMul(acc_cur, ConstantInt::get(i64Ty(), 10, true)), dig64, "acc_next");
+    Value *is_neg_cur = b.CreateLoad(i1Ty(), neg_slot, "is_neg_cur");
+    Value *limit = b.CreateSelect(
+        is_neg_cur,
+        ConstantInt::get(i64Ty(), 2147483648LL, true),
+        ConstantInt::get(i64Ty(), 2147483647LL, true),
+        "limit");
+    Value *overflow = b.CreateICmpSGT(acc_next, limit, "overflow");
+    createWeightedCondBr(b, overflow, fail_bb, digit_next_bb, 1, 10000);
+
+    b.SetInsertPoint(digit_next_bb);
     b.CreateStore(acc_next, acc_slot);
-    Value *cnt_cur = b.CreateLoad(i32Ty(), cnt_slot, "cnt_cur");
-    b.CreateStore(b.CreateAdd(cnt_cur, ConstantInt::get(i32Ty(), 1, true)), cnt_slot);
+    b.CreateStore(ConstantInt::getTrue(ShortGlobalContext), has_dig_slot);
     Value *ch_next = b.CreateCall(getchar_fn, {}, "ch_next");
     b.CreateStore(ch_next, c_slot);
     b.CreateBr(digit_loop_bb);
 
     b.SetInsertPoint(done_bb);
-    Value *cnt_fin = b.CreateLoad(i32Ty(), cnt_slot, "cnt_fin");
-    Value *has_digs = b.CreateICmpSGT(cnt_fin, ConstantInt::get(i32Ty(), 0, true), "has_digs");
-    Value *acc_fin = b.CreateLoad(i32Ty(), acc_slot, "acc_fin");
+    Value *has_digs = b.CreateLoad(i1Ty(), has_dig_slot, "has_digs");
+    createWeightedCondBr(b, has_digs, ok_bb, fail_bb, 10000, 1);
+
+    b.SetInsertPoint(ok_bb);
+    Value *ch_stop = b.CreateLoad(i32Ty(), c_slot, "ch_stop");
+    b.CreateCall(unreader_fn, {ch_stop});
+    Value *acc_fin = b.CreateLoad(i64Ty(), acc_slot, "acc_fin");
     Value *is_neg_fin = b.CreateLoad(i1Ty(), neg_slot, "is_neg_fin");
-    Value *neg_acc = b.CreateSub(ConstantInt::get(i32Ty(), 0, true), acc_fin, "neg_acc");
-    Value *signed_val = b.CreateSelect(is_neg_fin, neg_acc, acc_fin, "signed_val");
-    Value *res_val = b.CreateSelect(has_digs, signed_val, def_arg, "res_val");
+    Value *neg_acc = b.CreateSub(ConstantInt::get(i64Ty(), 0, true), acc_fin, "neg_acc");
+    Value *signed_val64 = b.CreateSelect(is_neg_fin, neg_acc, acc_fin, "signed_val64");
+    Value *res_val = b.CreateTrunc(signed_val64, i32Ty(), "res_val");
     b.CreateRet(res_val);
+
+    b.SetInsertPoint(fail_bb);
+    emitTrapCall(b, trap_fn, diag::RuntimeInvalidState, "read failed to parse typed input");
 
     return reader_fn;
 }
@@ -1168,8 +1323,10 @@ Function *IR_Generator::ensureFastReadF64() {
         pow10_gv->setAlignment(MaybeAlign(64));
     }
 
-    FunctionType *fn_type = FunctionType::get(f64Ty(), {f64Ty()}, false);
+    FunctionType *fn_type = FunctionType::get(f64Ty(), {}, false);
     FunctionCallee getchar_fn = inputByteReader();
+    FunctionCallee unreader_fn = inputByteUnreader();
+    Function *trap_fn = ensureTrapFail();
     const bool has_fast_wrapper =
 #if !defined(_WIN32)
         (!specialize_veda_input && stdin_buffer != nullptr);
@@ -1186,25 +1343,35 @@ Function *IR_Generator::ensureFastReadF64() {
         slow_fn->addFnAttr(Attribute::NoInline);
         slow_fn->addFnAttr(Attribute::Cold);
     }
-    Argument *def_arg = slow_fn->getArg(0);
-    def_arg->setName("default_val");
 
-    FunctionType *strtod_type = FunctionType::get(f64Ty(), {i8PtrTy(), i8PtrTy()}, false);
+    FunctionType *strtod_type = FunctionType::get(f64Ty(), {i8PtrTy(), ptrTy(i8PtrTy())}, false);
     FunctionCallee strtod_fn = module->getOrInsertFunction("strtod", strtod_type);
+    FunctionType *malloc_type = FunctionType::get(i8PtrTy(), {i64Ty()}, false);
+    FunctionCallee malloc_fn = module->getOrInsertFunction("malloc", malloc_type);
+    FunctionType *realloc_type = FunctionType::get(i8PtrTy(), {i8PtrTy(), i64Ty()}, false);
+    FunctionCallee realloc_fn = module->getOrInsertFunction("realloc", realloc_type);
+    FunctionType *free_type = FunctionType::get(voidTy(), {i8PtrTy()}, false);
+    FunctionCallee free_fn = module->getOrInsertFunction("free", free_type);
 
     Type *i8_ty = Type::getInt8Ty(ShortGlobalContext);
-    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, 64);
+    constexpr std::uint64_t kStackBufSize = 64;
+    ArrayType *buf_arr_ty = ArrayType::get(i8_ty, kStackBufSize);
 
     IRBuilder<> b(ShortGlobalContext);
     BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", slow_fn);
     BasicBlock *ws_loop_bb = BasicBlock::Create(ShortGlobalContext, "ws_loop", slow_fn);
     BasicBlock *ws_check_bb = BasicBlock::Create(ShortGlobalContext, "ws_check", slow_fn);
-    BasicBlock *eof_bb = BasicBlock::Create(ShortGlobalContext, "eof", slow_fn);
     BasicBlock *sign_check_bb = BasicBlock::Create(ShortGlobalContext, "sign_check", slow_fn);
     BasicBlock *sign_adv_bb = BasicBlock::Create(ShortGlobalContext, "sign_adv", slow_fn);
     BasicBlock *parse_loop_bb = BasicBlock::Create(ShortGlobalContext, "parse_loop", slow_fn);
-    BasicBlock *buf_store_bb = BasicBlock::Create(ShortGlobalContext, "buf_store", slow_fn);
-    BasicBlock *buf_overflow_bb = BasicBlock::Create(ShortGlobalContext, "buf_overflow", slow_fn);
+    BasicBlock *buf_ensure_bb = BasicBlock::Create(ShortGlobalContext, "buf_ensure", slow_fn);
+    BasicBlock *buf_grow_bb = BasicBlock::Create(ShortGlobalContext, "buf_grow", slow_fn);
+    BasicBlock *grow_malloc_bb = BasicBlock::Create(ShortGlobalContext, "grow_malloc", slow_fn);
+    BasicBlock *grow_malloc_ok_bb = BasicBlock::Create(ShortGlobalContext, "grow_malloc_ok", slow_fn);
+    BasicBlock *grow_realloc_bb = BasicBlock::Create(ShortGlobalContext, "grow_realloc", slow_fn);
+    BasicBlock *grow_realloc_ok_bb = BasicBlock::Create(ShortGlobalContext, "grow_realloc_ok", slow_fn);
+    BasicBlock *grow_realloc_fail_bb = BasicBlock::Create(ShortGlobalContext, "grow_realloc_fail", slow_fn);
+    BasicBlock *alloc_fail_bb = BasicBlock::Create(ShortGlobalContext, "alloc_fail", slow_fn);
     BasicBlock *char_dispatch_bb = BasicBlock::Create(ShortGlobalContext, "char_dispatch", slow_fn);
     BasicBlock *digit_bb = BasicBlock::Create(ShortGlobalContext, "digit_bb", slow_fn);
     BasicBlock *frac_inc_bb = BasicBlock::Create(ShortGlobalContext, "frac_inc", slow_fn);
@@ -1214,7 +1381,13 @@ Function *IR_Generator::ensureFastReadF64() {
     BasicBlock *next_char_bb = BasicBlock::Create(ShortGlobalContext, "next_char", slow_fn);
     BasicBlock *finish_check_bb = BasicBlock::Create(ShortGlobalContext, "finish_check", slow_fn);
     BasicBlock *fast_path_bb = BasicBlock::Create(ShortGlobalContext, "fast_path", slow_fn);
+    BasicBlock *fast_free_bb = BasicBlock::Create(ShortGlobalContext, "fast_free", slow_fn);
+    BasicBlock *fast_ret_bb = BasicBlock::Create(ShortGlobalContext, "fast_ret", slow_fn);
     BasicBlock *strtod_bb = BasicBlock::Create(ShortGlobalContext, "strtod_fallback", slow_fn);
+    BasicBlock *strtod_free_bb = BasicBlock::Create(ShortGlobalContext, "strtod_free", slow_fn);
+    BasicBlock *strtod_check_bb = BasicBlock::Create(ShortGlobalContext, "strtod_check", slow_fn);
+    BasicBlock *strtod_ret_bb = BasicBlock::Create(ShortGlobalContext, "strtod_ret", slow_fn);
+    BasicBlock *fail_bb = BasicBlock::Create(ShortGlobalContext, "fail", slow_fn);
 
     b.SetInsertPoint(entry_bb);
     AllocaInst *c_slot = b.CreateAlloca(i32Ty(), nullptr, "c_slot");
@@ -1225,9 +1398,17 @@ Function *IR_Generator::ensureFastReadF64() {
     AllocaInst *frac_slot = b.CreateAlloca(i32Ty(), nullptr, "frac_slot");
     AllocaInst *in_frac_slot = b.CreateAlloca(i1Ty(), nullptr, "in_frac_slot");
     AllocaInst *fallback_slot = b.CreateAlloca(i1Ty(), nullptr, "fallback_slot");
-    AllocaInst *len_slot = b.CreateAlloca(i32Ty(), nullptr, "len_slot");
+    AllocaInst *len_slot = b.CreateAlloca(i64Ty(), nullptr, "len_slot");
     AllocaInst *buf_slot = b.CreateAlloca(buf_arr_ty, nullptr, "buf_slot");
+    AllocaInst *buf_ptr_slot = b.CreateAlloca(i8PtrTy(), nullptr, "buf_ptr_slot");
+    AllocaInst *buf_cap_slot = b.CreateAlloca(i64Ty(), nullptr, "buf_cap_slot");
+    AllocaInst *is_heap_slot = b.CreateAlloca(i1Ty(), nullptr, "is_heap_slot");
+    AllocaInst *endptr_slot = b.CreateAlloca(i8PtrTy(), nullptr, "endptr_slot");
 
+    Value *stack_buf_base = b.CreateInBoundsGEP(
+        buf_arr_ty, buf_slot,
+        {ConstantInt::get(i32Ty(), 0, true), ConstantInt::get(i32Ty(), 0, true)},
+        "stack_buf_base");
     b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), neg_slot);
     b.CreateStore(ConstantInt::get(i64Ty(), 0, false), mant_slot);
     b.CreateStore(ConstantInt::get(i32Ty(), 0, true), sig_slot);
@@ -1235,21 +1416,21 @@ Function *IR_Generator::ensureFastReadF64() {
     b.CreateStore(ConstantInt::get(i32Ty(), 0, true), frac_slot);
     b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), in_frac_slot);
     b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), fallback_slot);
-    b.CreateStore(ConstantInt::get(i32Ty(), 0, true), len_slot);
+    b.CreateStore(ConstantInt::get(i64Ty(), 0, true), len_slot);
+    b.CreateStore(stack_buf_base, buf_ptr_slot);
+    b.CreateStore(ConstantInt::get(i64Ty(), kStackBufSize, true), buf_cap_slot);
+    b.CreateStore(ConstantInt::getFalse(ShortGlobalContext), is_heap_slot);
     b.CreateBr(ws_loop_bb);
 
     b.SetInsertPoint(ws_loop_bb);
     Value *ch_ws = b.CreateCall(getchar_fn, {}, "ch_ws");
     b.CreateStore(ch_ws, c_slot);
     Value *is_eof = b.CreateICmpSLT(ch_ws, ConstantInt::get(i32Ty(), 0, true), "is_eof");
-    b.CreateCondBr(is_eof, eof_bb, ws_check_bb);
-
-    b.SetInsertPoint(eof_bb);
-    b.CreateRet(def_arg);
+    createWeightedCondBr(b, is_eof, fail_bb, ws_check_bb, 1, 1000);
 
     b.SetInsertPoint(ws_check_bb);
     Value *ch_chk = b.CreateLoad(i32Ty(), c_slot, "ch_chk");
-    Value *is_ws = b.CreateICmpSLE(ch_chk, ConstantInt::get(i32Ty(), 32, true), "is_ws");
+    Value *is_ws = emitIsAsciiWhitespace(b, ch_chk);
     b.CreateCondBr(is_ws, ws_loop_bb, sign_check_bb);
 
     b.SetInsertPoint(sign_check_bb);
@@ -1262,32 +1443,67 @@ Function *IR_Generator::ensureFastReadF64() {
 
     b.SetInsertPoint(sign_adv_bb);
     Value *sgn_i8 = b.CreateTrunc(ch_sgn, i8_ty, "sgn_i8");
-    Value *buf0_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_slot, {ConstantInt::get(i32Ty(), 0, true), ConstantInt::get(i32Ty(), 0, true)}, "buf0");
-    b.CreateStore(sgn_i8, buf0_ptr);
-    b.CreateStore(ConstantInt::get(i32Ty(), 1, true), len_slot);
+    b.CreateStore(sgn_i8, stack_buf_base);
+    b.CreateStore(ConstantInt::get(i64Ty(), 1, true), len_slot);
     Value *ch_after = b.CreateCall(getchar_fn, {}, "ch_after");
     b.CreateStore(ch_after, c_slot);
     b.CreateBr(parse_loop_bb);
 
     b.SetInsertPoint(parse_loop_bb);
     Value *ch_cur = b.CreateLoad(i32Ty(), c_slot, "ch_cur");
-    Value *is_delim = b.CreateICmpSLE(ch_cur, ConstantInt::get(i32Ty(), 32, true), "is_delim");
-    Value *len_cur = b.CreateLoad(i32Ty(), len_slot, "len_cur");
-    Value *len_ok = b.CreateICmpSLT(len_cur, ConstantInt::get(i32Ty(), 62, true), "len_ok");
-    b.CreateCondBr(is_delim, finish_check_bb, buf_store_bb);
+    Value *cur_eof = b.CreateICmpSLT(ch_cur, ConstantInt::get(i32Ty(), 0, true), "cur_eof");
+    Value *cur_ws = emitIsAsciiWhitespace(b, ch_cur);
+    Value *is_delim = b.CreateOr(cur_eof, cur_ws, "is_delim");
+    b.CreateCondBr(is_delim, finish_check_bb, buf_ensure_bb);
 
-    b.SetInsertPoint(buf_store_bb);
-    b.CreateCondBr(len_ok, char_dispatch_bb, buf_overflow_bb);
+    b.SetInsertPoint(buf_ensure_bb);
+    Value *len_cur = b.CreateLoad(i64Ty(), len_slot, "len_cur");
+    Value *cap_cur = b.CreateLoad(i64Ty(), buf_cap_slot, "cap_cur");
+    Value *need_space = b.CreateAdd(len_cur, ConstantInt::get(i64Ty(), 1, true), "need_space");
+    Value *has_space = b.CreateICmpSLT(need_space, cap_cur, "has_space");
+    createWeightedCondBr(b, has_space, char_dispatch_bb, buf_grow_bb, 10000, 1);
 
-    b.SetInsertPoint(buf_overflow_bb);
-    b.CreateStore(ConstantInt::getTrue(ShortGlobalContext), fallback_slot);
-    b.CreateBr(next_char_bb);
+    b.SetInsertPoint(buf_grow_bb);
+    Value *old_ptr = b.CreateLoad(i8PtrTy(), buf_ptr_slot, "old_ptr");
+    Value *new_cap = b.CreateShl(cap_cur, ConstantInt::get(i64Ty(), 1, true), "new_cap");
+    Value *is_heap_grow = b.CreateLoad(i1Ty(), is_heap_slot, "is_heap_grow");
+    b.CreateCondBr(is_heap_grow, grow_realloc_bb, grow_malloc_bb);
+
+    b.SetInsertPoint(grow_malloc_bb);
+    Value *m_ptr = b.CreateCall(malloc_fn, {new_cap}, "m_ptr");
+    Value *m_null = b.CreateICmpEQ(m_ptr, ConstantPointerNull::get(i8PtrTy()), "m_null");
+    createWeightedCondBr(b, m_null, alloc_fail_bb, grow_malloc_ok_bb, 1, 10000);
+
+    b.SetInsertPoint(grow_malloc_ok_bb);
+    b.CreateMemCpy(m_ptr, MaybeAlign(1), old_ptr, MaybeAlign(1), len_cur);
+    b.CreateStore(m_ptr, buf_ptr_slot);
+    b.CreateStore(new_cap, buf_cap_slot);
+    b.CreateStore(ConstantInt::getTrue(ShortGlobalContext), is_heap_slot);
+    b.CreateBr(char_dispatch_bb);
+
+    b.SetInsertPoint(grow_realloc_bb);
+    Value *r_ptr = b.CreateCall(realloc_fn, {old_ptr, new_cap}, "r_ptr");
+    Value *r_null = b.CreateICmpEQ(r_ptr, ConstantPointerNull::get(i8PtrTy()), "r_null");
+    createWeightedCondBr(b, r_null, grow_realloc_fail_bb, grow_realloc_ok_bb, 1, 10000);
+
+    b.SetInsertPoint(grow_realloc_fail_bb);
+    b.CreateCall(free_fn, {old_ptr});
+    b.CreateBr(alloc_fail_bb);
+
+    b.SetInsertPoint(grow_realloc_ok_bb);
+    b.CreateStore(r_ptr, buf_ptr_slot);
+    b.CreateStore(new_cap, buf_cap_slot);
+    b.CreateBr(char_dispatch_bb);
+
+    b.SetInsertPoint(alloc_fail_bb);
+    emitTrapCall(b, trap_fn, diag::RuntimeInvalidState, "read failed to allocate input buffer");
 
     b.SetInsertPoint(char_dispatch_bb);
+    Value *buf_ptr_cur = b.CreateLoad(i8PtrTy(), buf_ptr_slot, "buf_ptr_cur");
     Value *ch_i8 = b.CreateTrunc(ch_cur, i8_ty, "ch_i8");
-    Value *buf_idx_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_slot, {ConstantInt::get(i32Ty(), 0, true), len_cur}, "buf_idx");
+    Value *buf_idx_ptr = b.CreateInBoundsGEP(i8_ty, buf_ptr_cur, len_cur, "buf_idx");
     b.CreateStore(ch_i8, buf_idx_ptr);
-    b.CreateStore(b.CreateAdd(len_cur, ConstantInt::get(i32Ty(), 1, true)), len_slot);
+    b.CreateStore(b.CreateAdd(len_cur, ConstantInt::get(i64Ty(), 1, true)), len_slot);
     Value *dig = b.CreateSub(ch_cur, ConstantInt::get(i32Ty(), 48, true), "dig");
     Value *is_dig = b.CreateICmpULT(dig, ConstantInt::get(i32Ty(), 10, false), "is_dig");
     b.CreateCondBr(is_dig, digit_bb, non_digit_bb);
@@ -1334,6 +1550,7 @@ Function *IR_Generator::ensureFastReadF64() {
     b.CreateBr(parse_loop_bb);
 
     b.SetInsertPoint(finish_check_bb);
+    b.CreateCall(unreader_fn, {ch_cur});
     Value *fb = b.CreateLoad(i1Ty(), fallback_slot, "fb");
     Value *tot_fin = b.CreateLoad(i32Ty(), tot_slot, "tot_fin");
     Value *sig_fin = b.CreateLoad(i32Ty(), sig_slot, "sig_fin");
@@ -1353,23 +1570,46 @@ Function *IR_Generator::ensureFastReadF64() {
     Value *neg_fin = b.CreateLoad(i1Ty(), neg_slot, "neg_fin");
     Value *neg_scaled = b.CreateFNeg(scaled, "neg_scaled");
     Value *fast_res = b.CreateSelect(neg_fin, neg_scaled, scaled, "fast_res");
+    Value *fast_is_heap = b.CreateLoad(i1Ty(), is_heap_slot, "fast_is_heap");
+    createWeightedCondBr(b, fast_is_heap, fast_free_bb, fast_ret_bb, 1, 10000);
+
+    b.SetInsertPoint(fast_free_bb);
+    b.CreateCall(free_fn, {b.CreateLoad(i8PtrTy(), buf_ptr_slot, "fast_heap_ptr")});
+    b.CreateBr(fast_ret_bb);
+
+    b.SetInsertPoint(fast_ret_bb);
     b.CreateRet(fast_res);
 
     b.SetInsertPoint(strtod_bb);
-    Value *len_fin = b.CreateLoad(i32Ty(), len_slot, "len_fin");
-    Value *term_ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_slot, {ConstantInt::get(i32Ty(), 0, true), len_fin}, "term_ptr");
+    Value *buf_base = b.CreateLoad(i8PtrTy(), buf_ptr_slot, "buf_base");
+    Value *len_fin = b.CreateLoad(i64Ty(), len_slot, "len_fin");
+    Value *term_ptr = b.CreateInBoundsGEP(i8_ty, buf_base, len_fin, "term_ptr");
     b.CreateStore(ConstantInt::get(i8_ty, 0, false), term_ptr);
-    Value *buf_base = b.CreateInBoundsGEP(buf_arr_ty, buf_slot, {ConstantInt::get(i32Ty(), 0, true), ConstantInt::get(i32Ty(), 0, true)}, "buf_base");
-    Value *strtod_res = b.CreateCall(strtod_fn, {buf_base, ConstantPointerNull::get(i8PtrTy())}, "strtod_res");
-    Value *has_any = b.CreateICmpSGT(len_fin, ConstantInt::get(i32Ty(), 0, true), "has_any");
-    b.CreateRet(b.CreateSelect(has_any, strtod_res, def_arg, "fallback_res"));
+    Value *strtod_res = b.CreateCall(strtod_fn, {buf_base, endptr_slot}, "strtod_res");
+    Value *endptr_val = b.CreateLoad(i8PtrTy(), endptr_slot, "endptr_val");
+    Value *has_any = b.CreateICmpSGT(len_fin, ConstantInt::get(i64Ty(), 0, true), "has_any");
+    Value *end_matched = b.CreateICmpEQ(endptr_val, term_ptr, "end_matched");
+    Value *parse_valid = b.CreateAnd(has_any, end_matched, "parse_valid");
+    Value *strtod_is_heap = b.CreateLoad(i1Ty(), is_heap_slot, "strtod_is_heap");
+    createWeightedCondBr(b, strtod_is_heap, strtod_free_bb, strtod_check_bb, 1, 10000);
+
+    b.SetInsertPoint(strtod_free_bb);
+    b.CreateCall(free_fn, {buf_base});
+    b.CreateBr(strtod_check_bb);
+
+    b.SetInsertPoint(strtod_check_bb);
+    createWeightedCondBr(b, parse_valid, strtod_ret_bb, fail_bb, 10000, 1);
+
+    b.SetInsertPoint(strtod_ret_bb);
+    b.CreateRet(strtod_res);
+
+    b.SetInsertPoint(fail_bb);
+    emitTrapCall(b, trap_fn, diag::RuntimeInvalidState, "read failed to parse typed input");
 
     if (!has_fast_wrapper) return slow_fn;
 
     Function *reader_fn = Function::Create(fn_type, GlobalValue::InternalLinkage, "__sh_read_f64", module);
     reader_fn->addFnAttr(Attribute::AlwaysInline);
-    Argument *fast_def_arg = reader_fn->getArg(0);
-    fast_def_arg->setName("default_val");
 
     BasicBlock *f_entry = BasicBlock::Create(ShortGlobalContext, "entry", reader_fn);
     BasicBlock *f_dig0 = BasicBlock::Create(ShortGlobalContext, "dig0", reader_fn);
@@ -1397,7 +1637,7 @@ Function *IR_Generator::ensureFastReadF64() {
 
     b.SetInsertPoint(f_dig1);
     Value *b1 = loadBufByte(b.CreateAdd(pos0, b.getInt32(1), "p1"), "b1");
-    createWeightedCondBr(b, b.CreateICmpULE(b1, b.getInt32(32), "delim1"), f_accept1, f_dig2, 50, 50);
+    createWeightedCondBr(b, emitIsAsciiWhitespace(b, b1), f_accept1, f_dig2, 50, 50);
 
     b.SetInsertPoint(f_accept1);
     b.CreateStore(b.CreateAdd(pos0, b.getInt32(2), "np1"), stdin_position);
@@ -1408,7 +1648,7 @@ Function *IR_Generator::ensureFastReadF64() {
     Value *b2 = loadBufByte(b.CreateAdd(pos0, b.getInt32(2), "p2"), "b2");
     Value *ok2 = b.CreateAnd(
         b.CreateICmpULT(d1, b.getInt32(10), "is_d1"),
-        b.CreateICmpULE(b2, b.getInt32(32), "delim2"),
+        emitIsAsciiWhitespace(b, b2),
         "ok2");
     createWeightedCondBr(b, ok2, f_accept2, f_slow, 10000, 1);
 
@@ -1418,7 +1658,7 @@ Function *IR_Generator::ensureFastReadF64() {
     b.CreateRet(b.CreateUIToFP(val2, f64Ty(), "f_acc2"));
 
     b.SetInsertPoint(f_slow);
-    CallInst *slow_call = b.CreateCall(slow_fn, {fast_def_arg}, "slow_val");
+    CallInst *slow_call = b.CreateCall(slow_fn, {}, "slow_val");
     slow_call->setTailCallKind(CallInst::TCK_Tail);
     b.CreateRet(slow_call);
 
@@ -1466,6 +1706,11 @@ Function *IR_Generator::ensureFlushStdout() {
     BasicBlock *loop_cond_bb = BasicBlock::Create(ShortGlobalContext, "loop_cond", flush_fn);
     BasicBlock *loop_body_bb = BasicBlock::Create(ShortGlobalContext, "loop_body", flush_fn);
     BasicBlock *loop_step_bb = BasicBlock::Create(ShortGlobalContext, "loop_step", flush_fn);
+    BasicBlock *write_err_bb = BasicBlock::Create(ShortGlobalContext, "write_err", flush_fn);
+    BasicBlock *eintr_check_bb = BasicBlock::Create(ShortGlobalContext, "eintr_check", flush_fn);
+    BasicBlock *err_done_bb = BasicBlock::Create(ShortGlobalContext, "err_done", flush_fn);
+    BasicBlock *shift_bb = BasicBlock::Create(ShortGlobalContext, "shift_unwritten", flush_fn);
+    BasicBlock *store_rem_bb = BasicBlock::Create(ShortGlobalContext, "store_rem", flush_fn);
     BasicBlock *loop_done_bb = BasicBlock::Create(ShortGlobalContext, "loop_done", flush_fn);
     BasicBlock *done_bb = BasicBlock::Create(ShortGlobalContext, "done", flush_fn);
 
@@ -1480,7 +1725,7 @@ Function *IR_Generator::ensureFlushStdout() {
     b.CreateBr(loop_cond_bb);
 
     b.SetInsertPoint(loop_cond_bb);
-    PHINode *written = b.CreatePHI(i64Ty(), 2, "written");
+    PHINode *written = b.CreatePHI(i64Ty(), 3, "written");
     written->addIncoming(ConstantInt::get(i64Ty(), 0, true), flush_body_bb);
     Value *rem = b.CreateSub(pos64, written, "rem");
     Value *more = b.CreateICmpSGT(rem, ConstantInt::get(i64Ty(), 0, true), "more");
@@ -1490,12 +1735,36 @@ Function *IR_Generator::ensureFlushStdout() {
     Value *ptr = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), written}, "ptr");
     Value *nw = b.CreateCall(posix_write, {ConstantInt::get(i32Ty(), 1, true), ptr, rem}, "nw");
     Value *ok = b.CreateICmpSGT(nw, ConstantInt::get(i64Ty(), 0, true), "ok");
-    b.CreateCondBr(ok, loop_step_bb, loop_done_bb);
+    b.CreateCondBr(ok, loop_step_bb, write_err_bb);
 
     b.SetInsertPoint(loop_step_bb);
     Value *written_next = b.CreateAdd(written, nw, "written_next");
     written->addIncoming(written_next, loop_step_bb);
     b.CreateBr(loop_cond_bb);
+
+    b.SetInsertPoint(write_err_bb);
+    Value *is_neg = b.CreateICmpSLT(nw, ConstantInt::get(i64Ty(), 0, true), "is_neg");
+    b.CreateCondBr(is_neg, eintr_check_bb, err_done_bb);
+
+    b.SetInsertPoint(eintr_check_bb);
+    Value *err_val = emitPosixErrnoLoad(b, module);
+    Value *is_eintr = b.CreateICmpEQ(err_val, ConstantInt::get(i32Ty(), EINTR, true), "is_eintr");
+    written->addIncoming(written, eintr_check_bb);
+    b.CreateCondBr(is_eintr, loop_cond_bb, err_done_bb);
+
+    b.SetInsertPoint(err_done_bb);
+    Value *has_written = b.CreateICmpSGT(written, ConstantInt::get(i64Ty(), 0, true), "has_written");
+    b.CreateCondBr(has_written, shift_bb, store_rem_bb);
+
+    b.SetInsertPoint(shift_bb);
+    Value *buf_base = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), ConstantInt::get(i32Ty(), 0, true)}, "buf_base");
+    Value *src_unwritten = b.CreateInBoundsGEP(buf_arr_ty, buf_gv, {ConstantInt::get(i32Ty(), 0, true), written}, "src_unwritten");
+    b.CreateMemMove(buf_base, MaybeAlign(1), src_unwritten, MaybeAlign(1), rem);
+    b.CreateBr(store_rem_bb);
+
+    b.SetInsertPoint(store_rem_bb);
+    b.CreateStore(b.CreateTrunc(rem, i32Ty(), "rem_i32"), pos_gv);
+    b.CreateRetVoid();
 
     b.SetInsertPoint(loop_done_bb);
     b.CreateStore(ConstantInt::get(i32Ty(), 0, true), pos_gv);
@@ -1549,7 +1818,25 @@ Function *IR_Generator::ensureFastPrintI32() {
 
     b.SetInsertPoint(do_flush_bb);
     b.CreateCall(flush_fn, {});
-    b.CreateBr(after_flush_bb);
+    Value *pos_after_flush = b.CreateLoad(i32Ty(), pos_gv, "pos_after_flush");
+    Value *still_full = b.CreateICmpSGT(pos_after_flush, ConstantInt::get(i32Ty(), 4060, true), "still_full");
+    BasicBlock *flush_fail_bb = BasicBlock::Create(ShortGlobalContext, "flush_fail", print_fn);
+    createWeightedCondBr(b, still_full, flush_fail_bb, after_flush_bb, 1, 10000);
+
+    b.SetInsertPoint(flush_fail_bb);
+    const std::string flush_err_text = std::string("error: [") + diag::RuntimeInvalidState + "] failed to flush stdout\n";
+    Value *flush_err_ptr = b.CreateGlobalStringPtr(flush_err_text, "flush_err_text");
+    FunctionType *write_ty = FunctionType::get(i64Ty(), {i32Ty(), i8PtrTy(), i64Ty()}, false);
+    FunctionCallee posix_write = module->getOrInsertFunction("write", write_ty);
+    b.CreateCall(posix_write, {
+        ConstantInt::get(i32Ty(), 2, true),
+        flush_err_ptr,
+        ConstantInt::get(i64Ty(), static_cast<std::uint64_t>(flush_err_text.size()), false)
+    });
+    FunctionType *exit_ty = FunctionType::get(voidTy(), {i32Ty()}, false);
+    FunctionCallee exit_fn = module->getOrInsertFunction("exit", exit_ty);
+    b.CreateCall(exit_fn, {ConstantInt::get(i32Ty(), 1, true)});
+    b.CreateUnreachable();
 
     b.SetInsertPoint(after_flush_bb);
     Value *pos_cur = b.CreateLoad(i32Ty(), pos_gv, "pos_cur");
@@ -4041,6 +4328,8 @@ int IR_Generator::visit(AST_GOTO_STATEMENT_RULE *goto_statement) {
 }
 
 int IR_Generator::visit(AST_READ_RULE *read_statement) {
+    FunctionType *fflush_ty = FunctionType::get(i32Ty(), {i8PtrTy()}, false);
+    FunctionCallee fflush_fn = module->getOrInsertFunction("fflush", fflush_ty);
     for (auto *var : read_statement->variables) {
         var->accept(*this);
         Value *v = ret;
@@ -4049,25 +4338,22 @@ int IR_Generator::visit(AST_READ_RULE *read_statement) {
         if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(var)) {
             static_int_intervals.erase(sv->variable_name);
         }
-#if !defined(_WIN32)
+        if (Function *flush_fn = ensureFlushStdout()) {
+            Builder.CreateCall(flush_fn, {});
+        }
+        Builder.CreateCall(fflush_fn, {ConstantPointerNull::get(i8PtrTy())});
         if (type == ShortType::Float) {
             Function *reader = ensureFastReadF64();
-            Value *cur = typedLoad(v, f64Ty(), "read_f64_default");
-            Value *parsed = Builder.CreateCall(reader, {cur}, "fastReadF64Call");
+            Value *parsed = Builder.CreateCall(reader, {}, "fastReadF64Call");
             ret = Builder.CreateStore(parsed, v);
-            continue;
         } else if (type == ShortType::Int || type == ShortType::Boolean) {
             Function *reader = ensureFastReadI32();
-            Value *cur = typedLoad(v, i32Ty(), "read_i32_default");
-            Value *parsed = Builder.CreateCall(reader, {cur}, "fastReadI32Call");
+            Value *parsed = Builder.CreateCall(reader, {}, "fastReadI32Call");
             ret = Builder.CreateStore(parsed, v);
-            continue;
+        } else {
+            ShowError("unsupported read target type reached lowering after semantic validation");
+            return 0;
         }
-#endif
-        vector<Value*> args;
-        args.push_back(Builder.CreateGlobalStringPtr(type == ShortType::Float ? "%lf" : "%d"));
-        args.push_back(v);
-        ret = Builder.CreateCall(CalleeR, args, "scanfCall");
     }
     return 0;
 }

@@ -110,7 +110,10 @@ private:
     llvm::GlobalVariable *stdin_buffer = nullptr;
     llvm::GlobalVariable *stdin_position = nullptr;
     llvm::GlobalVariable *stdin_length = nullptr;
+    llvm::GlobalVariable *stdin_ungot = nullptr;
+    llvm::Function *ensureTrapFail();
     llvm::FunctionCallee inputByteReader();
+    llvm::FunctionCallee inputByteUnreader();
     llvm::Function *ensureFastReadI32();
     llvm::Function *ensureFastReadF64();
     llvm::Function *ensureFlushStdout();
