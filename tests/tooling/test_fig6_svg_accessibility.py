@@ -135,7 +135,7 @@ class TestFig6SvgAccessibility(unittest.TestCase):
         self.assertEqual(len(bar_patterns), expected_bar_count)
         self.assertEqual(len(bar_tags), expected_bar_count)
 
-        for base, overlay, tag in zip(bar_bases, bar_patterns, bar_tags):
+        for base, overlay, tag in zip(bar_bases, bar_patterns, bar_tags, strict=True):
             series = base.attrib["data-series"]
             self.assertIn(series, expected_series)
             self.assertEqual(overlay.attrib["data-series"], series)
@@ -181,7 +181,7 @@ class TestFig6SvgAccessibility(unittest.TestCase):
         self.assertEqual(len(leg_labels), len(expected_series))
 
         seen_legend_series: set[str] = set()
-        for base, overlay, label in zip(leg_bases, leg_patterns, leg_labels):
+        for base, overlay, label in zip(leg_bases, leg_patterns, leg_labels, strict=True):
             series = base.attrib["data-series"]
             seen_legend_series.add(series)
             self.assertEqual(overlay.attrib["data-series"], series)

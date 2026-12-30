@@ -663,11 +663,35 @@ int Interpreter::visit(AST_READ_RULE *read_statement)
             return 1;
         }
         if (auto *tensor = dynamic_cast<AST_ARRAY_VARIABLE *>(variable); tensor && tensor->tensor_element) {
-            if (!std::isfinite(value.float_value) || std::abs(value.float_value) > std::numeric_limits<float>::max()) {
-                runtimeError(read_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP32 range");
-                return 1;
+            auto &buf = tensorValues.at(str);
+            const std::size_t idx = static_cast<std::size_t>(num);
+            switch (buf.spec.element_type) {
+                case shorthand::ai::ElementType::Float32:
+                    if (!std::isfinite(value.float_value) || std::abs(value.float_value) > std::numeric_limits<float>::max()) {
+                        runtimeError(read_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP32 range");
+                        return 1;
+                    }
+                    buf.f32_data.at(idx) = static_cast<float>(value.float_value);
+                    break;
+                case shorthand::ai::ElementType::Int8:
+                    buf.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
+                    break;
+                case shorthand::ai::ElementType::UInt8:
+                    buf.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
+                    break;
+                case shorthand::ai::ElementType::Int32:
+                    buf.i32_data.at(idx) = static_cast<std::int32_t>(value.int_value);
+                    break;
+                case shorthand::ai::ElementType::Int64:
+                    buf.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
+                    break;
+                case shorthand::ai::ElementType::Bool:
+                    buf.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
+                    break;
+                default:
+                    runtimeError(read_statement, diag::RuntimeInvalidState, "unsupported tensor element type for read");
+                    return 1;
             }
-            tensorValues.at(str).at(num) = static_cast<float>(value.float_value);
             continue;
         }
         if (variable->type == "array") {

@@ -264,29 +264,72 @@ InferenceResult AIRuntime::inferMultiCached(const ModelSpec &model, const std::v
         auto *backend = registry.select(routed_model);
         if (backend) {
             if (route.backend == BackendKind::OnnxRuntimeCPU) {
-                if (readCacheableSnapshot(routed_model, cache.candidate_snapshot_)) {
-                    const bool hit = cache.session_ && sameModel(cache.model_, routed_model) &&
-                                     cache.snapshot_ == cache.candidate_snapshot_;
-                    if (!hit) {
-                        InferenceConfiguration configuration;
-                        configuration.model_bytes.swap(cache.candidate_snapshot_);
-                        cache.clear();
-                        std::string error;
-                        cache.session_ = backend->prepare(routed_model, configuration, error);
-                        if (cache.session_) {
-                            cache.model_ = routed_model;
-                            cache.snapshot_ = std::move(configuration.model_bytes);
-                            ++cache.preparations_;
+                PreparedInferenceCache::FileFingerprint fingerprint;
+                if (statCacheableModel(routed_model, fingerprint)) {
+                    std::shared_ptr<PreparedInference> session;
+                    std::size_t preparations = 0;
+                    bool hit = false;
+                    {
+                        std::lock_guard<std::mutex> guard(cache.mutex_);
+                        if (cache.session_ && sameModel(cache.model_, routed_model) &&
+                            cache.fingerprint_ == fingerprint) {
+                            session = cache.session_;
+                            preparations = cache.preparations_;
+                            hit = true;
                         }
                     }
-                    if (cache.session_) {
-                        auto result = cache.session_->runMulti(inputs);
+                    if (!hit) {
+                        InferenceConfiguration configuration;
+                        std::shared_ptr<PreparedInference> prepared;
+                        if (readCacheableSnapshot(routed_model, configuration.model_bytes)) {
+                            std::string error;
+                            prepared.reset(backend->prepare(routed_model, configuration, error).release());
+                        }
+                        std::shared_ptr<PreparedInference> stale;
+                        {
+                            std::lock_guard<std::mutex> guard(cache.mutex_);
+                            if (prepared) {
+                                if (cache.session_ && sameModel(cache.model_, routed_model) &&
+                                    cache.fingerprint_ == fingerprint) {
+                                    session = cache.session_;
+                                    preparations = cache.preparations_;
+                                    hit = true;
+                                    stale = std::move(prepared);
+                                } else {
+                                    stale = std::move(cache.session_);
+                                    cache.session_ = prepared;
+                                    cache.model_ = routed_model;
+                                    cache.fingerprint_ = fingerprint;
+                                    preparations = ++cache.preparations_;
+                                    session = std::move(prepared);
+                                }
+                            } else {
+                                stale = std::move(cache.session_);
+                                cache.fingerprint_ = PreparedInferenceCache::FileFingerprint{};
+                                cache.model_ = ModelSpec{};
+                            }
+                        }
+                        stale.reset();
+                    }
+                    if (session) {
+                        auto result = session->runMulti(inputs);
                         result.evidence_json_fragment = std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":") +
-                            (hit ? "true" : "false") + ",\"preparations\":" + std::to_string(cache.preparations_) +
+                            (hit ? "true" : "false") + ",\"preparations\":" + std::to_string(preparations) +
                             ",\"route_cache_hit\":" + (resolved.cache_hit ? "true" : "false") +
                             ",\"hardware_probes\":" + std::to_string(resolved.hardware_probes) +
                             ",\"preallocated_output\":false}";
-                        if (result.status != InferenceStatus::Success) cache.clear();
+                        if (result.status != InferenceStatus::Success) {
+                            std::shared_ptr<PreparedInference> stale;
+                            {
+                                std::lock_guard<std::mutex> guard(cache.mutex_);
+                                if (cache.session_ == session) {
+                                    stale = std::move(cache.session_);
+                                    cache.fingerprint_ = PreparedInferenceCache::FileFingerprint{};
+                                    cache.model_ = ModelSpec{};
+                                }
+                            }
+                            stale.reset();
+                        }
                         return attachHardwareEvidence(std::move(result), route);
                     }
                 } else {
@@ -468,7 +511,7 @@ InferenceResult AIRuntime::inferImpl(const ModelSpec &model,const TensorBuffer &
                                 std::lock_guard<std::mutex> guard(cache->mutex_);
                                 if (cache->session_==session) {
                                     stale=std::move(cache->session_);
-                                    cache->snapshot_.clear();
+                                    cache->fingerprint_=PreparedInferenceCache::FileFingerprint{};
                                     cache->model_=ModelSpec{};
                                 }
                             }

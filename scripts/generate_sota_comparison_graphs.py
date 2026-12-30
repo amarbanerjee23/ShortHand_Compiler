@@ -611,7 +611,6 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         ("go-native", "Go 1.27.3 (go build)", PALETTE["go_native"]),
     ]
 
-    lines += svg_hatch_defs([col for _, _, col in p1_runners])
     lines += [
         "  <style>",
         '    .bar-tag { font: 600 7px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }',
@@ -637,6 +636,9 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
         '      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2 M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#0f172a" stroke-opacity="0.60" stroke-width="1.2"/>',
         "    </pattern>",
         "  </defs>",
+    ]
+    lines += svg_hatch_defs([col for _, _, col in p1_runners])
+    lines += [
         '  <text class="title" x="28" y="34">Systems Languages Benchmark — ShortHand vs. ISO C11, C++17, Rust 1.99.1 &amp; Go 1.27.3</text>',
         '  <text class="subtitle" x="28" y="54">Live multi-tier execution on Intel Xeon Platinum 8481C | 89.371% Optdigits test accuracy &amp; exact numerical parity</text>',
     ]
@@ -1126,7 +1128,15 @@ def validate_svg_contrast(
         # Walk non-<defs> elements to check all bar/swatch <rect> and text elements
         solid_rect_positions: set[str] = set()
 
-        def walk(el: ET.Element, inherited_text_fill: str | None = None) -> None:
+        def walk(
+            el: ET.Element,
+            inherited_text_fill: str | None = None,
+            *,
+            _name: str = name,
+            _solid_rect_positions: set[str] = solid_rect_positions,
+            _pattern_inks: dict[str, list[tuple[str, float]]] = pattern_inks,
+            _class_fills: dict[str, str] = class_fills,
+        ) -> None:
             tag = el.tag.rsplit("}", 1)[-1]
             if tag == "defs":
                 return
@@ -1146,27 +1156,27 @@ def validate_svg_contrast(
                         cr = contrast_ratio(composite_rgb(parse_hex_color(fill), WHITE_RGB, alpha))
                         if cr < min_bar_contrast:
                             failures.append(
-                                f"{name}: <rect {pos}> fill={fill} alpha={alpha:.2f} contrast={cr:.2f}:1 < {min_bar_contrast:.1f}:1"
+                                f"{_name}: <rect {pos}> fill={fill} alpha={alpha:.2f} contrast={cr:.2f}:1 < {min_bar_contrast:.1f}:1"
                             )
                         else:
-                            solid_rect_positions.add(pos)
+                            _solid_rect_positions.add(pos)
                     else:
                         m = url_re.match(fill)
                         if m:
                             pid = m.group(1)
-                            if pid not in pattern_inks:
-                                failures.append(f"{name}: <rect {pos}> references missing or empty pattern #{pid}")
+                            if pid not in _pattern_inks:
+                                failures.append(f"{_name}: <rect {pos}> references missing or empty pattern #{pid}")
                             else:
-                                inks = pattern_inks[pid]
-                                is_overlay = pos in solid_rect_positions
+                                inks = _pattern_inks[pid]
+                                is_overlay = pos in _solid_rect_positions
                                 if not inks and not is_overlay:
-                                    failures.append(f"{name}: <rect {pos}> references missing or empty pattern #{pid}")
+                                    failures.append(f"{_name}: <rect {pos}> references missing or empty pattern #{pid}")
                                 for ink_col, ink_alpha in inks:
                                     alpha = opacity * fill_opacity * ink_alpha
                                     cr = contrast_ratio(composite_rgb(parse_hex_color(ink_col), WHITE_RGB, alpha))
                                     if cr < min_bar_contrast:
                                         failures.append(
-                                            f"{name}: <rect {pos}> pattern=#{pid} ink={ink_col} alpha={alpha:.2f} "
+                                            f"{_name}: <rect {pos}> pattern=#{pid} ink={ink_col} alpha={alpha:.2f} "
                                             f"contrast={cr:.2f}:1 < {min_bar_contrast:.1f}:1"
                                         )
                     if stroke.startswith("#"):
@@ -1174,19 +1184,19 @@ def validate_svg_contrast(
                         scr = contrast_ratio(composite_rgb(parse_hex_color(stroke), WHITE_RGB, s_alpha))
                         if scr < min_bar_contrast:
                             failures.append(
-                                f"{name}: <rect {pos}> stroke={stroke} alpha={s_alpha:.2f} contrast={scr:.2f}:1 < {min_bar_contrast:.1f}:1"
+                                f"{_name}: <rect {pos}> stroke={stroke} alpha={s_alpha:.2f} contrast={scr:.2f}:1 < {min_bar_contrast:.1f}:1"
                             )
 
             elif tag in ("text", "tspan"):
                 cls = el.attrib.get("class", "")
-                fill = el.attrib.get("fill") or class_fills.get(cls) or inherited_text_fill
+                fill = el.attrib.get("fill") or _class_fills.get(cls) or inherited_text_fill
                 if fill and fill.startswith("#"):
                     alpha = float(el.attrib.get("opacity", "1.0")) * float(el.attrib.get("fill-opacity", "1.0"))
                     cr = contrast_ratio(composite_rgb(parse_hex_color(fill), WHITE_RGB, alpha))
                     if cr < min_text_contrast:
                         snippet = (el.text or "").strip()[:30]
                         failures.append(
-                            f"{name}: <{tag}> ({snippet!r}) fill={fill} alpha={alpha:.2f} contrast={cr:.2f}:1 < {min_text_contrast:.1f}:1"
+                            f"{_name}: <{tag}> ({snippet!r}) fill={fill} alpha={alpha:.2f} contrast={cr:.2f}:1 < {min_text_contrast:.1f}:1"
                         )
                 inherited_text_fill = fill
 

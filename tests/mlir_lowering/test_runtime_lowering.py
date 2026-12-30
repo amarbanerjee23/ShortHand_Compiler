@@ -21,7 +21,7 @@ else:
     env["LD_LIBRARY_PATH"]=str(sdk/"lib")+":"+env.get("LD_LIBRARY_PATH","")
 flags=["-fsanitize=address,undefined","-fno-omit-frame-pointer"] if os.environ.get("SHORTHAND_MLIR_SANITIZERS")=="ON" else []
 def run(*args,success=True):
-    r=subprocess.run(list(map(str,args)),text=True,capture_output=True,env=env,timeout=90)
+    r=subprocess.run(list(map(str,args)),text=True,capture_output=True,env=env,timeout=90,check=False)
     assert (r.returncode==0)==success and r.returncode>=0,(args,r.returncode,r.stderr)
     assert not any(x in r.stderr for x in ("AddressSanitizer","LeakSanitizer","runtime error:")),r.stderr
     return r

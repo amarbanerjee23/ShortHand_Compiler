@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import pathlib
 import re
 import shutil
@@ -93,7 +92,7 @@ def meter(out, name, argv):
         sampler = ComponentEnergySampler()
         sampler.start()
         active = True
-    except Exception as error:
+    except (OSError, RuntimeError, ValueError) as error:
         reason = str(error)
     try:
         execute(out, name, argv)
@@ -102,7 +101,7 @@ def meter(out, name, argv):
             try:
                 joules, samples = sampler.stop()
                 reason = 'component_energy_not_process_attributed'
-            except Exception as error:
+            except (OSError, RuntimeError, ValueError) as error:
                 reason, joules = str(error), None
     available = type(joules) in (int, float) and math.isfinite(joules) and joules > 0 and samples >= 2
     write(out / (name + '.energy.json'), dict(available=available, evidence_class='E1' if available else None,

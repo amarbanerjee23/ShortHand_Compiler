@@ -15,6 +15,30 @@
     .axis { stroke: #94a3b8; stroke-width: 1.2; }
   </style>
   <rect class="bg" x="1" y="1" width="978" height="663" rx="10"/>
+  <style>
+    .bar-tag { font: 600 7px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }
+    .bar-tag-c { font: 600 9px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }
+  </style>
+  <defs>
+    <pattern id="fig6-pat-solid" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect width="8" height="8" fill="none"/>
+    </pattern>
+    <pattern id="fig6-pat-diag-right" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2" stroke="#0f172a" stroke-opacity="0.60" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="fig6-pat-diag-left" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path d="M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="fig6-pat-hstripe" width="6" height="5" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="2.5" x2="6" y2="2.5" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="fig6-pat-vstripe" width="5" height="6" patternUnits="userSpaceOnUse">
+      <line x1="2.5" y1="0" x2="2.5" y2="6" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="fig6-pat-crosshatch" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2 M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#0f172a" stroke-opacity="0.60" stroke-width="1.2"/>
+    </pattern>
+  </defs>
   <defs>
     <pattern id="hatch-ea580c" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <rect width="6" height="6" fill="#ffffff"/>
@@ -47,30 +71,6 @@
     <pattern id="hatch-0e7490" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <rect width="6" height="6" fill="#ffffff"/>
       <line x1="0" y1="0" x2="0" y2="6" stroke="#0e7490" stroke-width="2.2"/>
-    </pattern>
-  </defs>
-  <style>
-    .bar-tag { font: 600 7px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }
-    .bar-tag-c { font: 600 9px "Inter", "Segoe UI", system-ui, sans-serif; fill: #334155; }
-  </style>
-  <defs>
-    <pattern id="fig6-pat-solid" width="8" height="8" patternUnits="userSpaceOnUse">
-      <rect width="8" height="8" fill="none"/>
-    </pattern>
-    <pattern id="fig6-pat-diag-right" width="6" height="6" patternUnits="userSpaceOnUse">
-      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2" stroke="#0f172a" stroke-opacity="0.60" stroke-width="1.5"/>
-    </pattern>
-    <pattern id="fig6-pat-diag-left" width="6" height="6" patternUnits="userSpaceOnUse">
-      <path d="M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>
-    </pattern>
-    <pattern id="fig6-pat-hstripe" width="6" height="5" patternUnits="userSpaceOnUse">
-      <line x1="0" y1="2.5" x2="6" y2="2.5" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>
-    </pattern>
-    <pattern id="fig6-pat-vstripe" width="5" height="6" patternUnits="userSpaceOnUse">
-      <line x1="2.5" y1="0" x2="2.5" y2="6" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.5"/>
-    </pattern>
-    <pattern id="fig6-pat-crosshatch" width="6" height="6" patternUnits="userSpaceOnUse">
-      <path d="M-1,1 l2,-2 M0,6 l6,-6 M5,7 l2,-2 M-1,5 l2,2 M0,0 l6,6 M5,-1 l2,2" stroke="#0f172a" stroke-opacity="0.60" stroke-width="1.2"/>
     </pattern>
   </defs>
   <text class="title" x="28" y="34">Systems Languages Benchmark — ShortHand vs. ISO C11, C++17, Rust 1.99.1 &amp; Go 1.27.3</text>

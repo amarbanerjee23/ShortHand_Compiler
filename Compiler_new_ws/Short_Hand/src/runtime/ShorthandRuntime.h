@@ -146,14 +146,14 @@ SHORTHAND_RUNTIME_API int short_ai_infer_f32(const char *model_name,
 SHORTHAND_RUNTIME_API int short_ai_prepare_handle(const char *model_name,
                                                    const char *input_name,
                                                    const char *output_name,
-                                                   void **out_handle);
+                                                   void **out_handle) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_infer_f32_handle(void *handle,
                                                      const float *input_values,
                                                      int input_count,
                                                      float *output_values,
                                                      int output_capacity,
-                                                     int *output_count);
+                                                     int *output_count) SHORTHAND_RUNTIME_NOEXCEPT;
 
 SHORTHAND_RUNTIME_API int short_ai_infer_legacy(const char *model_path,
                                                  const char *shape_csv,
@@ -168,7 +168,7 @@ SHORTHAND_RUNTIME_API int shorthand_ai_infer_typed(const char *model_name,
                                                    const char *const *output_names,
                                                    void *const *output_buffers,
                                                    const int *output_capacities,
-                                                   int *output_element_counts);
+                                                   int *output_element_counts) SHORTHAND_RUNTIME_NOEXCEPT;
 
 #ifdef __cplusplus
 }

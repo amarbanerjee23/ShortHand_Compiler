@@ -13,7 +13,7 @@ sdk = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 compiler = build / "short_hand"
 clang = os.environ.get("SHORTHAND_LLVM_CLANG", "clang++")
 llvm_dis = os.environ.get("SHORTHAND_LLVM_DIS", "llvm-dis-18")
-if not subprocess.run(["which", llvm_dis], capture_output=True).returncode == 0:
+if not subprocess.run(["which", llvm_dis], capture_output=True, check=False).returncode == 0:
     llvm_dis = "llvm-dis"
 
 env = dict(os.environ)
@@ -62,14 +62,14 @@ def has_mlir_backend(work):
     probe = work / "mlir_probe.short"
     probe.write_text("int ok; ok = 1; print ok;\n")
     r = subprocess.run([str(compiler), str(probe), "compile-mlir", "--output", str(work / "mlir_probe.ll")],
-                       cwd=work, env=env, text=True, capture_output=True)
+                       cwd=work, env=env, text=True, capture_output=True, check=False)
     return r.returncode == 0
 
 
 def run(work, *args, stdin_text=None, success=True):
     global checks
     result = subprocess.run(list(map(str, args)), cwd=work, env=env,
-                            input=stdin_text, text=True, capture_output=True, timeout=90)
+                            input=stdin_text, text=True, capture_output=True, timeout=90, check=False)
     checks += 1
     assert result.returncode >= 0 and (result.returncode == 0) == success, (
         args, result.returncode, result.stdout, result.stderr)

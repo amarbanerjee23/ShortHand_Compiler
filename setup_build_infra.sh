@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 BUILD_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/build"
-INSTALL_HINT="sudo apt-get install -y build-essential make g++ flex bison libfl-dev llvm llvm-dev clang clang-format cmake ninja-build libssl-dev openssl python3 jq"
+INSTALL_HINT="sudo apt-get install -y build-essential make g++ flex bison libfl-dev llvm llvm-dev clang clang-format cmake ninja-build ccache libssl-dev openssl python3 jq"
 ORT_VERSION="1.30.0"
 
 ENABLE_ONNX=1

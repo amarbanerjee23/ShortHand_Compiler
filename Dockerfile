@@ -10,6 +10,7 @@ RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https
     flex \
     bison \
     libfl-dev \
+    ccache \
     llvm \
     llvm-dev \
     clang \

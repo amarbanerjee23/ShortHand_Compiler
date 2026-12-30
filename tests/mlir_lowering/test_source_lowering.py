@@ -9,7 +9,7 @@ checks=0
 
 def run(*args, success=True, stdin=""):
     global checks
-    r=subprocess.run(list(map(str,args)),input=stdin,text=True,capture_output=True,timeout=60); checks+=1
+    r=subprocess.run(list(map(str,args)),input=stdin,text=True,capture_output=True,timeout=60,check=False); checks+=1
     assert (r.returncode==0)==success and r.returncode>=0, (args,r.returncode,r.stderr)
     assert not any(x in r.stderr for x in ("AddressSanitizer","LeakSanitizer","runtime error:","PLEASE submit a bug report")),r.stderr
     return r

@@ -30,7 +30,7 @@ checks = 0
 def run(*args, success=True):
     global checks
     result = subprocess.run(list(map(str, args)), cwd=work, env=env,
-                            text=True, capture_output=True, timeout=90)
+                            text=True, capture_output=True, timeout=90, check=False)
     checks += 1
     assert result.returncode >= 0 and (result.returncode == 0) == success, (
         args, result.returncode, result.stdout, result.stderr)

@@ -72,7 +72,7 @@ sudo apt-get update
 sudo apt-get install -y \
   build-essential make g++ flex bison libfl-dev \
   llvm llvm-dev clang clang-format \
-  cmake ninja-build \
+  cmake ninja-build ccache \
   libssl-dev openssl python3 jq
 ```
 
