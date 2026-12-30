@@ -72,6 +72,6 @@ if [[ -x "$(dirname "${TOOL}")/short_hand" ]]; then
 fi
 
 echo 'PASS native CPU energy qualification, training, application comparison and PR98 AI family gate'
-# The SDK must opt out before creating the vendor telemetry uploader.
-grep -Fq '"ORT_DISABLE_TELEMETRY", "1"' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"
-grep -Fq 'value.DisableTelemetryEvents();' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"
+# The SDK disables vendor telemetry events via Ort::Env without mutating process env at static init.
+! grep -Eq '\b(setenv|_putenv_s)\s*\(' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"
+grep -Fq 'value->DisableTelemetryEvents();' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"

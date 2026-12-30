@@ -3,10 +3,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BACKEND="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OnnxRuntimeBackend.cpp"
+PREPARED_SESSION="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OnnxPreparedSession.h"
 MAKEFILE="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/Makefile"
 CMAKE_FILE="${ROOT_DIR}/CMakeLists.txt"
 
 for needle in \
+  "std::shared_ptr<Ort::Env>" \
+  "DisableTelemetryEvents()" \
   "Ort::Session session" \
   "session.Run" \
   "GetInputNameAllocated" \
@@ -15,14 +18,27 @@ for needle in \
   "InferenceStatus::Success" \
   "onnxruntime_exception" \
   "onnxruntime_cpu_currently_requires_float32_input"; do
-  if ! grep -q "${needle}" "${BACKEND}"; then
+  if ! grep -Fq "${needle}" "${BACKEND}"; then
     echo "expected ONNX Runtime backend implementation to contain: ${needle}" >&2
     exit 1
   fi
 done
 
+if grep -Eq '\b(setenv|_putenv_s)\s*\(' "${BACKEND}"; then
+  echo "ONNX Runtime backend must not mutate process environment via setenv/_putenv_s" >&2
+  exit 1
+fi
+
 if grep -q "execution hook is built but model execution is not configured" "${BACKEND}"; then
   echo "old non-executing ONNX Runtime stub text is still present" >&2
+  exit 1
+fi
+
+env_line="$(grep -n 'std::shared_ptr<Ort::Env> env_;' "${PREPARED_SESSION}" | head -n 1 | cut -d: -f1)"
+session_line="$(grep -n 'std::unique_ptr<Ort::Session> session_;' "${PREPARED_SESSION}" | head -n 1 | cut -d: -f1)"
+memory_line="$(grep -n 'Ort::MemoryInfo memory_;' "${PREPARED_SESSION}" | head -n 1 | cut -d: -f1)"
+if [[ -z "${env_line}" || -z "${session_line}" || -z "${memory_line}" ]] || (( env_line >= session_line || env_line >= memory_line )); then
+  echo "expected OnnxPreparedSession to declare std::shared_ptr<Ort::Env> env_ before session_ and memory_" >&2
   exit 1
 fi
 
