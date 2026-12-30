@@ -1,8 +1,26 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### PrometheusScrapeAdapter cumulative deadlines and bounded concurrency
+
+Replaced blocking per-connection socket I/O and the single-client synchronous `accept` loop in [`PrometheusScrapeAdapter.cpp`](../Compiler_new_ws/Short_Hand/src/operations/PrometheusScrapeAdapter.cpp) with a single-threaded non-blocking `poll()` event loop (`O_NONBLOCK`, `SIGPIPE` ignored), cumulative `std::chrono::steady_clock` read/write deadlines (`408 Request Timeout` on header read timeout), and a bounded active connection cap (`kMaxConcurrentConnections = 32`, best-effort `503 Service Unavailable` overflow). Added the `slow-read-and-concurrency` regression stage to [`test_prometheus_scrape_adapter.sh`](../tests/operations/test_prometheus_scrape_adapter.sh).
+
+This operational host-adapter change does not modify compiler codegen, inference execution paths, or the frozen runtime ABI (`25` public symbols). It adds no latency, energy, or power measurements and changes no performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+Verified locally with:
+
+```bash
+bash scripts/check_prometheus_scrape_adapter.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
