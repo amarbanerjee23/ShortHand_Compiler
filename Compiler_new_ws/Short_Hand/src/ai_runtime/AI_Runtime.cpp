@@ -1,3 +1,24 @@
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#ifndef PSAPI_VERSION
+#define PSAPI_VERSION 2
+#endif
+#include <windows.h>
+#include <dxgi.h>
+#include <psapi.h>
+#ifdef ERROR
+#undef ERROR
+#endif
+#endif
+
 #include "AI_Runtime.h"
 #include "../runtime/RuntimePhaseProfile.h"
 #include "ProductionBackendQualification.h"
@@ -627,6 +648,139 @@ bool AI_Runtime::run(const TensorData &input_tensor, std::vector<float> &output)
 }
 
 std::string AI_Runtime::getLastError() const { return last_error_; }
+
+#if defined(_WIN32)
+namespace shorthand::ai::platform {
+namespace {
+
+struct WindowsAcceleratorProbeCache {
+    bool gpu_detected = false;
+    bool gpu_accessible = false;
+    std::string gpu_provider = "unknown";
+    std::size_t gpu_memory_mb = 0;
+};
+
+const WindowsAcceleratorProbeCache &cachedWindowsAcceleratorProbe() {
+    static const WindowsAcceleratorProbeCache cached = [] {
+        WindowsAcceleratorProbeCache result;
+
+        // Probe NVIDIA CUDA driver if present.
+        HMODULE cuda_mod = LoadLibraryA("nvcuda.dll");
+        if (cuda_mod) {
+            using CuInitFn = int(__stdcall *)(unsigned int);
+            using CuDeviceGetCountFn = int(__stdcall *)(int *);
+            auto cu_init = reinterpret_cast<CuInitFn>(GetProcAddress(cuda_mod, "cuInit"));
+            auto cu_device_get_count =
+                reinterpret_cast<CuDeviceGetCountFn>(GetProcAddress(cuda_mod, "cuDeviceGetCount"));
+            if (cu_init && cu_device_get_count && cu_init(0) == 0) {
+                int count = 0;
+                if (cu_device_get_count(&count) == 0 && count > 0) {
+                    result.gpu_detected = true;
+                    result.gpu_accessible = true;
+                    result.gpu_provider = "nvidia";
+                }
+            }
+            FreeLibrary(cuda_mod);
+        }
+
+        // Probe DXGI hardware adapters (also populates VRAM for CUDA GPUs when available).
+        HMODULE dxgi_mod = LoadLibraryA("dxgi.dll");
+        if (dxgi_mod) {
+            using CreateFactory1Fn = HRESULT(WINAPI *)(REFIID, void **);
+            auto create_factory =
+                reinterpret_cast<CreateFactory1Fn>(GetProcAddress(dxgi_mod, "CreateDXGIFactory1"));
+            if (create_factory) {
+                // IID_IDXGIFactory1 = {770aae78-f26f-4dba-a829-253c83d1b387}
+                static const GUID kIidDxgiFactory1 = {
+                    0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
+                IDXGIFactory1 *factory = nullptr;
+                if (SUCCEEDED(
+                        create_factory(kIidDxgiFactory1, reinterpret_cast<void **>(&factory))) &&
+                    factory != nullptr) {
+                    for (UINT idx = 0;; ++idx) {
+                        IDXGIAdapter1 *adapter = nullptr;
+                        if (factory->EnumAdapters1(idx, &adapter) == DXGI_ERROR_NOT_FOUND) {
+                            break;
+                        }
+                        if (!adapter)
+                            continue;
+                        DXGI_ADAPTER_DESC1 desc{};
+                        if (SUCCEEDED(adapter->GetDesc1(&desc)) &&
+                            (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
+                            const std::size_t vram_mb = static_cast<std::size_t>(
+                                desc.DedicatedVideoMemory / (1024ULL * 1024ULL));
+                            if (!result.gpu_detected) {
+                                result.gpu_detected = true;
+                                result.gpu_accessible = true;
+                                if (desc.VendorId == 0x10DE) {
+                                    result.gpu_provider = "nvidia";
+                                } else if (desc.VendorId == 0x1002 || desc.VendorId == 0x1022) {
+                                    result.gpu_provider = "amd";
+                                } else if (desc.VendorId == 0x8086) {
+                                    result.gpu_provider = "intel";
+                                } else {
+                                    result.gpu_provider = "dxgi";
+                                }
+                            }
+                            if (vram_mb > result.gpu_memory_mb) {
+                                result.gpu_memory_mb = vram_mb;
+                            }
+                        }
+                        adapter->Release();
+                    }
+                    factory->Release();
+                }
+            }
+            FreeLibrary(dxgi_mod);
+        }
+
+        return result;
+    }();
+    return cached;
+}
+
+} // namespace
+
+std::size_t hostTotalMemoryMb() {
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        return static_cast<std::size_t>(status.ullTotalPhys / (1024ULL * 1024ULL));
+    }
+    return 0;
+}
+
+std::uint64_t processPeakMemoryBytes() {
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = sizeof(counters);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        return static_cast<std::uint64_t>(counters.PeakWorkingSetSize);
+    }
+    return 0;
+}
+
+unsigned platformAcceleratorSignalBits() {
+    const auto &probe = cachedWindowsAcceleratorProbe();
+    unsigned bits = 0;
+    if (probe.gpu_detected)
+        bits |= (1U << 0);
+    if (probe.gpu_accessible)
+        bits |= (1U << 1);
+    return bits;
+}
+
+PlatformAcceleratorSignals probePlatformAccelerators() {
+    PlatformAcceleratorSignals signals;
+    const auto &probe = cachedWindowsAcceleratorProbe();
+    signals.gpu_detected = probe.gpu_detected;
+    signals.gpu_accessible = probe.gpu_accessible;
+    signals.gpu_provider = probe.gpu_provider;
+    signals.gpu_memory_mb = probe.gpu_memory_mb;
+    return signals;
+}
+
+} // namespace shorthand::ai::platform
+#endif
 
 // shorthand_runtime_hook_integration_ready:
 // AI_Runtime owns SDK-backed C++ inference. The public compiled-hook C ABI is
