@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Phased pre-commit hooks and changed-file CI lint gate
+
+This change adds local `pre-commit` configuration (`.pre-commit-config.yaml`), Python linting rules (`ruff.toml`), a standalone changed-file and allowlist CI lint workflow (`.github/workflows/lint.yml`), and repository agent/contributor verification instructions (`AGENTS.md`). The compiler, runtime, `.github/workflows/ci.yml`, `.github/workflows/tooling.yml`, required CI jobs, and release conditions remain unchanged. This CI and lint guardrail change adds no latency, energy, or power measurements and changes no compiler behavior, performance claim, or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local verification checks passed, including 66 pinned GitHub Actions references, 18 CI status hygiene tests, 6 benchmark report contract tests, all 11 workflow files via `actionlint`, allowlisted `ruff` and `shellcheck` targets, and all 5 `pre-commit` hooks (plus negative failure checks for `PLW1510`, `F401`, `SC2086`, invalid workflow syntax, and unpinned actions):
+
+```bash
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+ruff check tests/ai_benchmark
+shellcheck scripts/check_action_pinning.sh scripts/install_ci_ubuntu_packages.sh tests/security/*.sh
+actionlint -no-color \
+  -ignore 'unexpected key "queue" for "concurrency" section' \
+  -ignore 'shellcheck reported issue in this script: SC2129:style:' \
+  -ignore 'shellcheck reported issue in this script: SC2155:warning:' \
+  .github/workflows/*.yml
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
