@@ -1,8 +1,24 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Bound brace depth, source size, and formatted output size in SourceTools
+
+This change affects `shorthand_tool` (`Compiler_new_ws/Short_Hand/src/tooling/SourceTools.h`, `SourceTools.cpp`, `SourceToolMain.cpp`) and `scripts/check_formatter_linter.sh` only. It enforces explicit ceilings aligned with `ParserLimits.h` (`kMaxSourceBytes = 4 MiB`, `kMaxBraceDepth = 256`, `kMaxFormattedBytes = 16 MiB`), uses chunked bounded reads in `readFile`, and replaces per-line indentation string allocation in `lintSource` with an O(1)-memory prefix check so adversarial inputs cannot trigger quadratic heap allocation (CWE-400).
+
+Local validation built `shorthand_tool` with zero warnings under GCC (`-std=c++17 -O2 -Wall -Wextra -Wpedantic`), Clang (`-std=c++17 -O2 -Wall -Wextra -Wpedantic`), and GCC ASan+UBSan (`-fsanitize=address,undefined`). Verified existing `formatter_messy.short` -> `formatter_expected.short` formatting, idempotence, `shorthand.lint.v1` JSON diagnostics, exact `256`/`257` depth boundary, fast exit-code-`2` rejection without partial output for excessive brace nesting (`10000` `{` + `500` lines), oversized inputs (`> 4 MiB`), and formatted output amplification (`> 16 MiB` at depth `256`), plus edge cases (`> 256` `{` in strings/comments and excess `}`). This tooling security change adds no latency, energy, or power measurements and changes no compiler runtime behavior, performance claim, or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+make -C Compiler_new_ws/Short_Hand/src/tooling clean all
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
