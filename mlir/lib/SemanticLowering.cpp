@@ -210,7 +210,12 @@ struct Generator {
         }
         case E::Kind::Project: {
             const auto &source=e.operands[0]; auto loaded=expr(source);
-            auto value=b.create<UnrealizedConversionCastOp>(c.loc,TypeRange{composites.at(source.composite)},ValueRange{loaded}).getResult(0);
+            auto ct=composites.at(source.composite);
+            auto value=b.create<UnrealizedConversionCastOp>(c.loc,TypeRange{ct},ValueRange{loaded}).getResult(0);
+            if(ct.getKind()=="slice" && e.integer==1) {
+                auto len64=op<ir::ProjectOp>(TypeRange{b.getI64Type()},ValueRange{value},{attr("index",b.getI64IntegerAttr(1))}).getResult();
+                return b.create<LLVM::TruncOp>(c.loc,b.getI32Type(),len64);
+            }
             return op<ir::ProjectOp>(TypeRange{type(e.type)},ValueRange{value},{attr("index",b.getI64IntegerAttr(e.integer))}).getResult();
         }
         case E::Kind::Slice: {

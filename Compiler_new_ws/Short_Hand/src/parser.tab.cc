@@ -78,12 +78,15 @@
 #include "./parser/ParseSession.h"
 #include "./visitors/DiagnosticCodes.h"
 #include <vector>
+#include <charconv>
+#include <limits>
 #include <string>
 #include <unordered_set>
 static ModelDeclarationData current_model;
 static GreenAIContractData current_contract;
 static GreenAIMeasurementData current_measure;
 static C3EcoDeclarationData current_c3eco;
+static AST_COMPOSITE_TYPE_DECLARATION current_composite;
 static std::string current_module_path;
 static std::string current_import_alias;
 using namespace std;
@@ -98,7 +101,7 @@ extern class AST_PROGRAM * main_program;
 extern class AST_MODULE_PREAMBLE * main_module_preamble;
 extern const char *shorthand_source_path;
 
-#line 102 "parser.tab.cc"
+#line 105 "parser.tab.cc"
 
 # ifndef YY_CAST
 #  ifdef __cplusplus
@@ -148,186 +151,203 @@ enum yysymbol_kind_t
   YYSYMBOL_UMINUS = 19,                    /* UMINUS  */
   YYSYMBOL_STRING_LITERAL = 20,            /* STRING_LITERAL  */
   YYSYMBOL_IDENTIFIER = 21,                /* IDENTIFIER  */
-  YYSYMBOL_AI_INFER_BUILTIN = 22,          /* AI_INFER_BUILTIN  */
-  YYSYMBOL_GREENAI_REPORT_BUILTIN = 23,    /* GREENAI_REPORT_BUILTIN  */
-  YYSYMBOL_INT_LITERAL = 24,               /* INT_LITERAL  */
-  YYSYMBOL_FLOAT_LITERAL = 25,             /* FLOAT_LITERAL  */
-  YYSYMBOL_READ = 26,                      /* READ  */
-  YYSYMBOL_PRINT = 27,                     /* PRINT  */
-  YYSYMBOL_GOTO = 28,                      /* GOTO  */
-  YYSYMBOL_BREAK = 29,                     /* BREAK  */
-  YYSYMBOL_WHILE = 30,                     /* WHILE  */
-  YYSYMBOL_LOOP = 31,                      /* LOOP  */
-  YYSYMBOL_ELSE = 32,                      /* ELSE  */
-  YYSYMBOL_IF = 33,                        /* IF  */
-  YYSYMBOL_DEF = 34,                       /* DEF  */
-  YYSYMBOL_INT = 35,                       /* INT  */
-  YYSYMBOL_FLOAT = 36,                     /* FLOAT  */
-  YYSYMBOL_STRING = 37,                    /* STRING  */
-  YYSYMBOL_VOID = 38,                      /* VOID  */
-  YYSYMBOL_BOOL = 39,                      /* BOOL  */
-  YYSYMBOL_DOUBLE = 40,                    /* DOUBLE  */
-  YYSYMBOL_RETURN = 41,                    /* RETURN  */
-  YYSYMBOL_CONTINUE = 42,                  /* CONTINUE  */
-  YYSYMBOL_TRUE = 43,                      /* TRUE  */
-  YYSYMBOL_FALSE = 44,                     /* FALSE  */
-  YYSYMBOL_PACKAGE = 45,                   /* PACKAGE  */
-  YYSYMBOL_MODULE = 46,                    /* MODULE  */
-  YYSYMBOL_IMPORT = 47,                    /* IMPORT  */
-  YYSYMBOL_AS = 48,                        /* AS  */
-  YYSYMBOL_MODEL = 49,                     /* MODEL  */
-  YYSYMBOL_FORMAT = 50,                    /* FORMAT  */
-  YYSYMBOL_PATH = 51,                      /* PATH  */
-  YYSYMBOL_TASK = 52,                      /* TASK  */
-  YYSYMBOL_PRECISION = 53,                 /* PRECISION  */
-  YYSYMBOL_INPUT_SHAPE = 54,               /* INPUT_SHAPE  */
-  YYSYMBOL_OUTPUT_SHAPE = 55,              /* OUTPUT_SHAPE  */
-  YYSYMBOL_BACKEND_PREFERENCE = 56,        /* BACKEND_PREFERENCE  */
-  YYSYMBOL_COMPACT = 57,                   /* COMPACT  */
-  YYSYMBOL_QUALITY_GUARDRAIL = 58,         /* QUALITY_GUARDRAIL  */
-  YYSYMBOL_GREENAI_CONTRACT_T = 59,        /* GREENAI_CONTRACT_T  */
-  YYSYMBOL_FUNCTIONAL_UNIT = 60,           /* FUNCTIONAL_UNIT  */
-  YYSYMBOL_SUCCESS_CRITERIA = 61,          /* SUCCESS_CRITERIA  */
-  YYSYMBOL_BOUNDARY = 62,                  /* BOUNDARY  */
-  YYSYMBOL_MEASUREMENT_QUALITY = 63,       /* MEASUREMENT_QUALITY  */
-  YYSYMBOL_DATA_QUALITY = 64,              /* DATA_QUALITY  */
-  YYSYMBOL_CARBON_FACTOR = 65,             /* CARBON_FACTOR  */
-  YYSYMBOL_ENERGY_BUDGET_J = 66,           /* ENERGY_BUDGET_J  */
-  YYSYMBOL_CARBON_BUDGET_GCO2E = 67,       /* CARBON_BUDGET_GCO2E  */
-  YYSYMBOL_EVIDENCE_RETENTION = 68,        /* EVIDENCE_RETENTION  */
-  YYSYMBOL_CLAIMS_MODE = 69,               /* CLAIMS_MODE  */
-  YYSYMBOL_EVIDENCE_ONLY = 70,             /* EVIDENCE_ONLY  */
-  YYSYMBOL_GREENAI_MEASURE = 71,           /* GREENAI_MEASURE  */
-  YYSYMBOL_INFER = 72,                     /* INFER  */
-  YYSYMBOL_TENSOR = 73,                    /* TENSOR  */
-  YYSYMBOL_CERTIFICATION_PROFILE = 74,     /* CERTIFICATION_PROFILE  */
-  YYSYMBOL_CERTIFICATION = 75,             /* CERTIFICATION  */
-  YYSYMBOL_WORKLOAD = 76,                  /* WORKLOAD  */
-  YYSYMBOL_MEASUREMENT_PLAN = 77,          /* MEASUREMENT_PLAN  */
-  YYSYMBOL_AI_LIFECYCLE = 78,              /* AI_LIFECYCLE  */
-  YYSYMBOL_RAG_PIPELINE = 79,              /* RAG_PIPELINE  */
-  YYSYMBOL_TOKEN_BUDGET = 80,              /* TOKEN_BUDGET  */
-  YYSYMBOL_MODEL_ROUTING = 81,             /* MODEL_ROUTING  */
-  YYSYMBOL_GUARDRAILS = 82,                /* GUARDRAILS  */
-  YYSYMBOL_INT8 = 83,                      /* INT8  */
-  YYSYMBOL_FP16 = 84,                      /* FP16  */
-  YYSYMBOL_FP32 = 85,                      /* FP32  */
-  YYSYMBOL_BF16 = 86,                      /* BF16  */
-  YYSYMBOL_INT4 = 87,                      /* INT4  */
-  YYSYMBOL_FP64 = 88,                      /* FP64  */
-  YYSYMBOL_ONNX = 89,                      /* ONNX  */
-  YYSYMBOL_ENGINE = 90,                    /* ENGINE  */
-  YYSYMBOL_TORCHSCRIPT = 91,               /* TORCHSCRIPT  */
-  YYSYMBOL_OPENVINO_IR = 92,               /* OPENVINO_IR  */
-  YYSYMBOL_GGUF = 93,                      /* GGUF  */
-  YYSYMBOL_TENSORRT = 94,                  /* TENSORRT  */
-  YYSYMBOL_ONNXRUNTIME_TENSORRT = 95,      /* ONNXRUNTIME_TENSORRT  */
-  YYSYMBOL_ONNXRUNTIME_CUDA = 96,          /* ONNXRUNTIME_CUDA  */
-  YYSYMBOL_ONNXRUNTIME_CPU = 97,           /* ONNXRUNTIME_CPU  */
-  YYSYMBOL_OPENVINO = 98,                  /* OPENVINO  */
-  YYSYMBOL_LIBTORCH = 99,                  /* LIBTORCH  */
-  YYSYMBOL_LLAMACPP = 100,                 /* LLAMACPP  */
-  YYSYMBOL_FALLBACK = 101,                 /* FALLBACK  */
-  YYSYMBOL_MQ1 = 102,                      /* MQ1  */
-  YYSYMBOL_MQ2 = 103,                      /* MQ2  */
-  YYSYMBOL_MQ3 = 104,                      /* MQ3  */
-  YYSYMBOL_MQ4 = 105,                      /* MQ4  */
-  YYSYMBOL_DQ1 = 106,                      /* DQ1  */
-  YYSYMBOL_DQ2 = 107,                      /* DQ2  */
-  YYSYMBOL_DQ3 = 108,                      /* DQ3  */
-  YYSYMBOL_DQ4 = 109,                      /* DQ4  */
-  YYSYMBOL_LOCATION = 110,                 /* LOCATION  */
-  YYSYMBOL_CI_CD = 111,                    /* CI_CD  */
-  YYSYMBOL_THIRDPARTY = 112,               /* THIRDPARTY  */
-  YYSYMBOL_ACCELERATOR = 113,              /* ACCELERATOR  */
-  YYSYMBOL_COMPUTE = 114,                  /* COMPUTE  */
-  YYSYMBOL_STORAGE = 115,                  /* STORAGE  */
-  YYSYMBOL_NETWORK = 116,                  /* NETWORK  */
-  YYSYMBOL_117_ = 117,                     /* ';'  */
-  YYSYMBOL_118_ = 118,                     /* '.'  */
-  YYSYMBOL_119_ = 119,                     /* '('  */
-  YYSYMBOL_120_ = 120,                     /* ')'  */
-  YYSYMBOL_121_ = 121,                     /* ','  */
-  YYSYMBOL_122_ = 122,                     /* '['  */
-  YYSYMBOL_123_ = 123,                     /* ']'  */
-  YYSYMBOL_124_ = 124,                     /* '{'  */
-  YYSYMBOL_125_ = 125,                     /* '}'  */
-  YYSYMBOL_126_ = 126,                     /* ':'  */
-  YYSYMBOL_YYACCEPT = 127,                 /* $accept  */
-  YYSYMBOL_PROGRAMME_RULE = 128,           /* PROGRAMME_RULE  */
-  YYSYMBOL_MODULE_PREAMBLE_RULE = 129,     /* MODULE_PREAMBLE_RULE  */
-  YYSYMBOL_PACKAGE_DECLARATION = 130,      /* PACKAGE_DECLARATION  */
-  YYSYMBOL_MODULE_DECLARATION = 131,       /* MODULE_DECLARATION  */
-  YYSYMBOL_IMPORT_DECLARATION = 132,       /* IMPORT_DECLARATION  */
-  YYSYMBOL_MODULE_PATH = 133,              /* MODULE_PATH  */
-  YYSYMBOL_IMPORT_ALIAS_OPT = 134,         /* IMPORT_ALIAS_OPT  */
-  YYSYMBOL_FUNCTION_LIST_RULE = 135,       /* FUNCTION_LIST_RULE  */
-  YYSYMBOL_FUNCTION_RULE = 136,            /* FUNCTION_RULE  */
-  YYSYMBOL_FUNCTION_PARAMETER_LIST_RULE = 137, /* FUNCTION_PARAMETER_LIST_RULE  */
-  YYSYMBOL_DECLARATION_STATEMENT_LIST_RULE = 138, /* DECLARATION_STATEMENT_LIST_RULE  */
-  YYSYMBOL_ShortType = 139,                /* ShortType  */
-  YYSYMBOL_DECLARATION_STATEMENT_RULE = 140, /* DECLARATION_STATEMENT_RULE  */
-  YYSYMBOL_DECLARATION_VARIABLE_LIST_RULE = 141, /* DECLARATION_VARIABLE_LIST_RULE  */
-  YYSYMBOL_LOGIC_BLOCK = 142,              /* LOGIC_BLOCK  */
-  YYSYMBOL_TOP_LEVEL_STATEMENT_LIST_RULE = 143, /* TOP_LEVEL_STATEMENT_LIST_RULE  */
-  YYSYMBOL_STATEMENT_BLOCK_RULE = 144,     /* STATEMENT_BLOCK_RULE  */
-  YYSYMBOL_STATEMENT_LIST_RULE = 145,      /* STATEMENT_LIST_RULE  */
-  YYSYMBOL_STATEMENT_RULE = 146,           /* STATEMENT_RULE  */
-  YYSYMBOL_EXECUTABLE_STATEMENT_RULE = 147, /* EXECUTABLE_STATEMENT_RULE  */
-  YYSYMBOL_RETURN_STATEMENT = 148,         /* RETURN_STATEMENT  */
-  YYSYMBOL_INFER_STATEMENT = 149,          /* INFER_STATEMENT  */
-  YYSYMBOL_TENSOR_DECLARATION = 150,       /* TENSOR_DECLARATION  */
-  YYSYMBOL_MODEL_DECLARATION = 151,        /* MODEL_DECLARATION  */
-  YYSYMBOL_152_1 = 152,                    /* $@1  */
-  YYSYMBOL_MODEL_FIELD_LIST = 153,         /* MODEL_FIELD_LIST  */
-  YYSYMBOL_MODEL_FIELD = 154,              /* MODEL_FIELD  */
-  YYSYMBOL_BACKEND_LIST = 155,             /* BACKEND_LIST  */
-  YYSYMBOL_GREENAI_CONTRACT = 156,         /* GREENAI_CONTRACT  */
-  YYSYMBOL_157_2 = 157,                    /* $@2  */
-  YYSYMBOL_CONTRACT_FIELD_LIST = 158,      /* CONTRACT_FIELD_LIST  */
-  YYSYMBOL_CONTRACT_FIELD = 159,           /* CONTRACT_FIELD  */
-  YYSYMBOL_BOUNDARY_LIST = 160,            /* BOUNDARY_LIST  */
-  YYSYMBOL_GREENAI_MEASUREMENT = 161,      /* GREENAI_MEASUREMENT  */
-  YYSYMBOL_162_3 = 162,                    /* $@3  */
-  YYSYMBOL_MEASURE_FIELD_LIST = 163,       /* MEASURE_FIELD_LIST  */
-  YYSYMBOL_MEASURE_FIELD = 164,            /* MEASURE_FIELD  */
-  YYSYMBOL_C3ECO_DECLARATION = 165,        /* C3ECO_DECLARATION  */
-  YYSYMBOL_166_4 = 166,                    /* $@4  */
-  YYSYMBOL_167_5 = 167,                    /* $@5  */
-  YYSYMBOL_168_6 = 168,                    /* $@6  */
-  YYSYMBOL_169_7 = 169,                    /* $@7  */
-  YYSYMBOL_170_8 = 170,                    /* $@8  */
-  YYSYMBOL_171_9 = 171,                    /* $@9  */
-  YYSYMBOL_172_10 = 172,                   /* $@10  */
-  YYSYMBOL_173_11 = 173,                   /* $@11  */
-  YYSYMBOL_174_12 = 174,                   /* $@12  */
-  YYSYMBOL_175_13 = 175,                   /* $@13  */
-  YYSYMBOL_176_14 = 176,                   /* $@14  */
-  YYSYMBOL_C3ECO_FIELD_LIST = 177,         /* C3ECO_FIELD_LIST  */
-  YYSYMBOL_C3ECO_FIELD = 178,              /* C3ECO_FIELD  */
-  YYSYMBOL_C3ECO_FIELD_NAME = 179,         /* C3ECO_FIELD_NAME  */
-  YYSYMBOL_C3ECO_IDENTIFIER_VALUE = 180,   /* C3ECO_IDENTIFIER_VALUE  */
-  YYSYMBOL_FORMAT_NAME = 181,              /* FORMAT_NAME  */
-  YYSYMBOL_PRECISION_NAME = 182,           /* PRECISION_NAME  */
-  YYSYMBOL_BACKEND_NAME = 183,             /* BACKEND_NAME  */
-  YYSYMBOL_MQ_NAME = 184,                  /* MQ_NAME  */
-  YYSYMBOL_DQ_NAME = 185,                  /* DQ_NAME  */
-  YYSYMBOL_BOUNDARY_NAME = 186,            /* BOUNDARY_NAME  */
-  YYSYMBOL_AI_INFER_RULE = 187,            /* AI_INFER_RULE  */
-  YYSYMBOL_GREENAI_REPORT_RULE = 188,      /* GREENAI_REPORT_RULE  */
-  YYSYMBOL_EXPRESSION_RULE = 189,          /* EXPRESSION_RULE  */
-  YYSYMBOL_EXPRESSION_LIST_OPT = 190,      /* EXPRESSION_LIST_OPT  */
-  YYSYMBOL_EXPRESSION_LIST_RULE = 191,     /* EXPRESSION_LIST_RULE  */
-  YYSYMBOL_VARIABLE_RULE = 192,            /* VARIABLE_RULE  */
-  YYSYMBOL_READ_VARIABLE_LIST_RULE = 193,  /* READ_VARIABLE_LIST_RULE  */
-  YYSYMBOL_PRINT_VARIABLE_LIST_RULE = 194  /* PRINT_VARIABLE_LIST_RULE  */
+  YYSYMBOL_TYPE_IDENTIFIER = 22,           /* TYPE_IDENTIFIER  */
+  YYSYMBOL_AI_INFER_BUILTIN = 23,          /* AI_INFER_BUILTIN  */
+  YYSYMBOL_GREENAI_REPORT_BUILTIN = 24,    /* GREENAI_REPORT_BUILTIN  */
+  YYSYMBOL_INT_LITERAL = 25,               /* INT_LITERAL  */
+  YYSYMBOL_FLOAT_LITERAL = 26,             /* FLOAT_LITERAL  */
+  YYSYMBOL_READ = 27,                      /* READ  */
+  YYSYMBOL_PRINT = 28,                     /* PRINT  */
+  YYSYMBOL_GOTO = 29,                      /* GOTO  */
+  YYSYMBOL_BREAK = 30,                     /* BREAK  */
+  YYSYMBOL_WHILE = 31,                     /* WHILE  */
+  YYSYMBOL_LOOP = 32,                      /* LOOP  */
+  YYSYMBOL_ELSE = 33,                      /* ELSE  */
+  YYSYMBOL_IF = 34,                        /* IF  */
+  YYSYMBOL_DEF = 35,                       /* DEF  */
+  YYSYMBOL_INT = 36,                       /* INT  */
+  YYSYMBOL_FLOAT = 37,                     /* FLOAT  */
+  YYSYMBOL_STRING = 38,                    /* STRING  */
+  YYSYMBOL_VOID = 39,                      /* VOID  */
+  YYSYMBOL_BOOL = 40,                      /* BOOL  */
+  YYSYMBOL_DOUBLE = 41,                    /* DOUBLE  */
+  YYSYMBOL_RETURN = 42,                    /* RETURN  */
+  YYSYMBOL_CONTINUE = 43,                  /* CONTINUE  */
+  YYSYMBOL_TRUE = 44,                      /* TRUE  */
+  YYSYMBOL_FALSE = 45,                     /* FALSE  */
+  YYSYMBOL_RECORD = 46,                    /* RECORD  */
+  YYSYMBOL_ENUM = 47,                      /* ENUM  */
+  YYSYMBOL_OPTION = 48,                    /* OPTION  */
+  YYSYMBOL_RESULT = 49,                    /* RESULT  */
+  YYSYMBOL_SLICE = 50,                     /* SLICE  */
+  YYSYMBOL_PACKAGE = 51,                   /* PACKAGE  */
+  YYSYMBOL_MODULE = 52,                    /* MODULE  */
+  YYSYMBOL_IMPORT = 53,                    /* IMPORT  */
+  YYSYMBOL_AS = 54,                        /* AS  */
+  YYSYMBOL_MODEL = 55,                     /* MODEL  */
+  YYSYMBOL_FORMAT = 56,                    /* FORMAT  */
+  YYSYMBOL_PATH = 57,                      /* PATH  */
+  YYSYMBOL_TASK = 58,                      /* TASK  */
+  YYSYMBOL_PRECISION = 59,                 /* PRECISION  */
+  YYSYMBOL_INPUT_SHAPE = 60,               /* INPUT_SHAPE  */
+  YYSYMBOL_OUTPUT_SHAPE = 61,              /* OUTPUT_SHAPE  */
+  YYSYMBOL_BACKEND_PREFERENCE = 62,        /* BACKEND_PREFERENCE  */
+  YYSYMBOL_COMPACT = 63,                   /* COMPACT  */
+  YYSYMBOL_QUALITY_GUARDRAIL = 64,         /* QUALITY_GUARDRAIL  */
+  YYSYMBOL_GREENAI_CONTRACT_T = 65,        /* GREENAI_CONTRACT_T  */
+  YYSYMBOL_FUNCTIONAL_UNIT = 66,           /* FUNCTIONAL_UNIT  */
+  YYSYMBOL_SUCCESS_CRITERIA = 67,          /* SUCCESS_CRITERIA  */
+  YYSYMBOL_BOUNDARY = 68,                  /* BOUNDARY  */
+  YYSYMBOL_MEASUREMENT_QUALITY = 69,       /* MEASUREMENT_QUALITY  */
+  YYSYMBOL_DATA_QUALITY = 70,              /* DATA_QUALITY  */
+  YYSYMBOL_CARBON_FACTOR = 71,             /* CARBON_FACTOR  */
+  YYSYMBOL_ENERGY_BUDGET_J = 72,           /* ENERGY_BUDGET_J  */
+  YYSYMBOL_CARBON_BUDGET_GCO2E = 73,       /* CARBON_BUDGET_GCO2E  */
+  YYSYMBOL_EVIDENCE_RETENTION = 74,        /* EVIDENCE_RETENTION  */
+  YYSYMBOL_CLAIMS_MODE = 75,               /* CLAIMS_MODE  */
+  YYSYMBOL_EVIDENCE_ONLY = 76,             /* EVIDENCE_ONLY  */
+  YYSYMBOL_GREENAI_MEASURE = 77,           /* GREENAI_MEASURE  */
+  YYSYMBOL_INFER = 78,                     /* INFER  */
+  YYSYMBOL_TENSOR = 79,                    /* TENSOR  */
+  YYSYMBOL_CERTIFICATION_PROFILE = 80,     /* CERTIFICATION_PROFILE  */
+  YYSYMBOL_CERTIFICATION = 81,             /* CERTIFICATION  */
+  YYSYMBOL_WORKLOAD = 82,                  /* WORKLOAD  */
+  YYSYMBOL_MEASUREMENT_PLAN = 83,          /* MEASUREMENT_PLAN  */
+  YYSYMBOL_AI_LIFECYCLE = 84,              /* AI_LIFECYCLE  */
+  YYSYMBOL_RAG_PIPELINE = 85,              /* RAG_PIPELINE  */
+  YYSYMBOL_TOKEN_BUDGET = 86,              /* TOKEN_BUDGET  */
+  YYSYMBOL_MODEL_ROUTING = 87,             /* MODEL_ROUTING  */
+  YYSYMBOL_GUARDRAILS = 88,                /* GUARDRAILS  */
+  YYSYMBOL_INT8 = 89,                      /* INT8  */
+  YYSYMBOL_FP16 = 90,                      /* FP16  */
+  YYSYMBOL_FP32 = 91,                      /* FP32  */
+  YYSYMBOL_BF16 = 92,                      /* BF16  */
+  YYSYMBOL_INT4 = 93,                      /* INT4  */
+  YYSYMBOL_FP64 = 94,                      /* FP64  */
+  YYSYMBOL_ONNX = 95,                      /* ONNX  */
+  YYSYMBOL_ENGINE = 96,                    /* ENGINE  */
+  YYSYMBOL_TORCHSCRIPT = 97,               /* TORCHSCRIPT  */
+  YYSYMBOL_OPENVINO_IR = 98,               /* OPENVINO_IR  */
+  YYSYMBOL_GGUF = 99,                      /* GGUF  */
+  YYSYMBOL_TENSORRT = 100,                 /* TENSORRT  */
+  YYSYMBOL_ONNXRUNTIME_TENSORRT = 101,     /* ONNXRUNTIME_TENSORRT  */
+  YYSYMBOL_ONNXRUNTIME_CUDA = 102,         /* ONNXRUNTIME_CUDA  */
+  YYSYMBOL_ONNXRUNTIME_CPU = 103,          /* ONNXRUNTIME_CPU  */
+  YYSYMBOL_OPENVINO = 104,                 /* OPENVINO  */
+  YYSYMBOL_LIBTORCH = 105,                 /* LIBTORCH  */
+  YYSYMBOL_LLAMACPP = 106,                 /* LLAMACPP  */
+  YYSYMBOL_FALLBACK = 107,                 /* FALLBACK  */
+  YYSYMBOL_MQ1 = 108,                      /* MQ1  */
+  YYSYMBOL_MQ2 = 109,                      /* MQ2  */
+  YYSYMBOL_MQ3 = 110,                      /* MQ3  */
+  YYSYMBOL_MQ4 = 111,                      /* MQ4  */
+  YYSYMBOL_DQ1 = 112,                      /* DQ1  */
+  YYSYMBOL_DQ2 = 113,                      /* DQ2  */
+  YYSYMBOL_DQ3 = 114,                      /* DQ3  */
+  YYSYMBOL_DQ4 = 115,                      /* DQ4  */
+  YYSYMBOL_LOCATION = 116,                 /* LOCATION  */
+  YYSYMBOL_CI_CD = 117,                    /* CI_CD  */
+  YYSYMBOL_THIRDPARTY = 118,               /* THIRDPARTY  */
+  YYSYMBOL_ACCELERATOR = 119,              /* ACCELERATOR  */
+  YYSYMBOL_COMPUTE = 120,                  /* COMPUTE  */
+  YYSYMBOL_STORAGE = 121,                  /* STORAGE  */
+  YYSYMBOL_NETWORK = 122,                  /* NETWORK  */
+  YYSYMBOL_123_ = 123,                     /* ';'  */
+  YYSYMBOL_124_ = 124,                     /* '.'  */
+  YYSYMBOL_125_ = 125,                     /* '('  */
+  YYSYMBOL_126_ = 126,                     /* ')'  */
+  YYSYMBOL_127_ = 127,                     /* '{'  */
+  YYSYMBOL_128_ = 128,                     /* '}'  */
+  YYSYMBOL_129_ = 129,                     /* ','  */
+  YYSYMBOL_130_ = 130,                     /* '['  */
+  YYSYMBOL_131_ = 131,                     /* ']'  */
+  YYSYMBOL_132_ = 132,                     /* ':'  */
+  YYSYMBOL_YYACCEPT = 133,                 /* $accept  */
+  YYSYMBOL_PROGRAMME_RULE = 134,           /* PROGRAMME_RULE  */
+  YYSYMBOL_MODULE_PREAMBLE_RULE = 135,     /* MODULE_PREAMBLE_RULE  */
+  YYSYMBOL_PACKAGE_DECLARATION = 136,      /* PACKAGE_DECLARATION  */
+  YYSYMBOL_MODULE_DECLARATION = 137,       /* MODULE_DECLARATION  */
+  YYSYMBOL_IMPORT_DECLARATION = 138,       /* IMPORT_DECLARATION  */
+  YYSYMBOL_IDENT_TOKEN = 139,              /* IDENT_TOKEN  */
+  YYSYMBOL_MODULE_PATH = 140,              /* MODULE_PATH  */
+  YYSYMBOL_IMPORT_ALIAS_OPT = 141,         /* IMPORT_ALIAS_OPT  */
+  YYSYMBOL_FUNCTION_LIST_RULE = 142,       /* FUNCTION_LIST_RULE  */
+  YYSYMBOL_FUNCTION_RULE = 143,            /* FUNCTION_RULE  */
+  YYSYMBOL_FUNCTION_PARAMETER_LIST_RULE = 144, /* FUNCTION_PARAMETER_LIST_RULE  */
+  YYSYMBOL_DECLARATION_STATEMENT_LIST_RULE = 145, /* DECLARATION_STATEMENT_LIST_RULE  */
+  YYSYMBOL_ShortType = 146,                /* ShortType  */
+  YYSYMBOL_COMPOSITE_TYPE_DECLARATION = 147, /* COMPOSITE_TYPE_DECLARATION  */
+  YYSYMBOL_148_1 = 148,                    /* $@1  */
+  YYSYMBOL_149_2 = 149,                    /* $@2  */
+  YYSYMBOL_RECORD_FIELD_LIST = 150,        /* RECORD_FIELD_LIST  */
+  YYSYMBOL_RECORD_FIELD = 151,             /* RECORD_FIELD  */
+  YYSYMBOL_ENUM_VARIANT_LIST = 152,        /* ENUM_VARIANT_LIST  */
+  YYSYMBOL_ENUM_VARIANT = 153,             /* ENUM_VARIANT  */
+  YYSYMBOL_DECLARATION_STATEMENT_RULE = 154, /* DECLARATION_STATEMENT_RULE  */
+  YYSYMBOL_DECLARATION_VARIABLE_LIST_RULE = 155, /* DECLARATION_VARIABLE_LIST_RULE  */
+  YYSYMBOL_LOGIC_BLOCK = 156,              /* LOGIC_BLOCK  */
+  YYSYMBOL_TOP_LEVEL_STATEMENT_LIST_RULE = 157, /* TOP_LEVEL_STATEMENT_LIST_RULE  */
+  YYSYMBOL_STATEMENT_BLOCK_RULE = 158,     /* STATEMENT_BLOCK_RULE  */
+  YYSYMBOL_STATEMENT_LIST_RULE = 159,      /* STATEMENT_LIST_RULE  */
+  YYSYMBOL_STATEMENT_RULE = 160,           /* STATEMENT_RULE  */
+  YYSYMBOL_EXECUTABLE_STATEMENT_RULE = 161, /* EXECUTABLE_STATEMENT_RULE  */
+  YYSYMBOL_RETURN_STATEMENT = 162,         /* RETURN_STATEMENT  */
+  YYSYMBOL_INFER_STATEMENT = 163,          /* INFER_STATEMENT  */
+  YYSYMBOL_TENSOR_DECLARATION = 164,       /* TENSOR_DECLARATION  */
+  YYSYMBOL_TENSOR_INITIALIZER = 165,       /* TENSOR_INITIALIZER  */
+  YYSYMBOL_TENSOR_VALUES = 166,            /* TENSOR_VALUES  */
+  YYSYMBOL_TENSOR_NUMBER = 167,            /* TENSOR_NUMBER  */
+  YYSYMBOL_MODEL_DECLARATION = 168,        /* MODEL_DECLARATION  */
+  YYSYMBOL_169_3 = 169,                    /* $@3  */
+  YYSYMBOL_MODEL_FIELD_LIST = 170,         /* MODEL_FIELD_LIST  */
+  YYSYMBOL_MODEL_FIELD = 171,              /* MODEL_FIELD  */
+  YYSYMBOL_BACKEND_LIST = 172,             /* BACKEND_LIST  */
+  YYSYMBOL_GREENAI_CONTRACT = 173,         /* GREENAI_CONTRACT  */
+  YYSYMBOL_174_4 = 174,                    /* $@4  */
+  YYSYMBOL_CONTRACT_FIELD_LIST = 175,      /* CONTRACT_FIELD_LIST  */
+  YYSYMBOL_CONTRACT_FIELD = 176,           /* CONTRACT_FIELD  */
+  YYSYMBOL_BOUNDARY_LIST = 177,            /* BOUNDARY_LIST  */
+  YYSYMBOL_GREENAI_MEASUREMENT = 178,      /* GREENAI_MEASUREMENT  */
+  YYSYMBOL_179_5 = 179,                    /* $@5  */
+  YYSYMBOL_MEASURE_FIELD_LIST = 180,       /* MEASURE_FIELD_LIST  */
+  YYSYMBOL_MEASURE_FIELD = 181,            /* MEASURE_FIELD  */
+  YYSYMBOL_C3ECO_DECLARATION = 182,        /* C3ECO_DECLARATION  */
+  YYSYMBOL_183_6 = 183,                    /* $@6  */
+  YYSYMBOL_184_7 = 184,                    /* $@7  */
+  YYSYMBOL_185_8 = 185,                    /* $@8  */
+  YYSYMBOL_186_9 = 186,                    /* $@9  */
+  YYSYMBOL_187_10 = 187,                   /* $@10  */
+  YYSYMBOL_188_11 = 188,                   /* $@11  */
+  YYSYMBOL_189_12 = 189,                   /* $@12  */
+  YYSYMBOL_190_13 = 190,                   /* $@13  */
+  YYSYMBOL_191_14 = 191,                   /* $@14  */
+  YYSYMBOL_192_15 = 192,                   /* $@15  */
+  YYSYMBOL_193_16 = 193,                   /* $@16  */
+  YYSYMBOL_C3ECO_FIELD_LIST = 194,         /* C3ECO_FIELD_LIST  */
+  YYSYMBOL_C3ECO_FIELD = 195,              /* C3ECO_FIELD  */
+  YYSYMBOL_C3ECO_FIELD_NAME = 196,         /* C3ECO_FIELD_NAME  */
+  YYSYMBOL_C3ECO_IDENTIFIER_VALUE = 197,   /* C3ECO_IDENTIFIER_VALUE  */
+  YYSYMBOL_FORMAT_NAME = 198,              /* FORMAT_NAME  */
+  YYSYMBOL_PRECISION_NAME = 199,           /* PRECISION_NAME  */
+  YYSYMBOL_BACKEND_NAME = 200,             /* BACKEND_NAME  */
+  YYSYMBOL_MQ_NAME = 201,                  /* MQ_NAME  */
+  YYSYMBOL_DQ_NAME = 202,                  /* DQ_NAME  */
+  YYSYMBOL_BOUNDARY_NAME = 203,            /* BOUNDARY_NAME  */
+  YYSYMBOL_AI_INFER_RULE = 204,            /* AI_INFER_RULE  */
+  YYSYMBOL_GREENAI_REPORT_RULE = 205,      /* GREENAI_REPORT_RULE  */
+  YYSYMBOL_EXPRESSION_RULE = 206,          /* EXPRESSION_RULE  */
+  YYSYMBOL_EXPRESSION_LIST_OPT = 207,      /* EXPRESSION_LIST_OPT  */
+  YYSYMBOL_EXPRESSION_LIST_RULE = 208,     /* EXPRESSION_LIST_RULE  */
+  YYSYMBOL_VARIABLE_RULE = 209,            /* VARIABLE_RULE  */
+  YYSYMBOL_READ_VARIABLE_LIST_RULE = 210,  /* READ_VARIABLE_LIST_RULE  */
+  YYSYMBOL_PRINT_VARIABLE_LIST_RULE = 211  /* PRINT_VARIABLE_LIST_RULE  */
 };
 typedef enum yysymbol_kind_t yysymbol_kind_t;
 
 
 
 /* Unqualified %code blocks.  */
-#line 34 "scanner_parser/parser.yy"
+#line 37 "scanner_parser/parser.yy"
 
 struct ShorthandParserAllocation {
     void *pointer;
@@ -479,7 +499,7 @@ static std::string shorthand_decimal_text(double value) {
     return std::string(buffer);
 }
 
-#line 483 "parser.tab.cc"
+#line 503 "parser.tab.cc"
 
 #ifdef short
 # undef short
@@ -805,19 +825,19 @@ union yyalloc
 /* YYFINAL -- State number of the termination state.  */
 #define YYFINAL  3
 /* YYLAST -- Last index in YYTABLE.  */
-#define YYLAST   837
+#define YYLAST   1010
 
 /* YYNTOKENS -- Number of terminals.  */
-#define YYNTOKENS  127
+#define YYNTOKENS  133
 /* YYNNTS -- Number of nonterminals.  */
-#define YYNNTS  68
+#define YYNNTS  79
 /* YYNRULES -- Number of rules.  */
-#define YYNRULES  220
+#define YYNRULES  255
 /* YYNSTATES -- Number of states.  */
-#define YYNSTATES  454
+#define YYNSTATES  539
 
 /* YYMAXUTOK -- Last valid token kind.  */
-#define YYMAXUTOK   365
+#define YYMAXUTOK   371
 
 
 /* YYTRANSLATE(TOKEN-NUM) -- Symbol number corresponding to TOKEN-NUM
@@ -829,21 +849,21 @@ union yyalloc
 
 /* YYTRANSLATE[TOKEN-NUM] -- Symbol number corresponding to TOKEN-NUM
    as returned by yylex.  */
-static const yytype_int8 yytranslate[] =
+static const yytype_uint8 yytranslate[] =
 {
        0,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,    18,     2,     2,
-     119,   120,    16,    14,   121,    15,   118,    17,     2,     2,
-       2,     2,     2,     2,     2,     2,     2,     2,   126,   117,
+     125,   126,    16,    14,   129,    15,   124,    17,     2,     2,
+       2,     2,     2,     2,     2,     2,     2,     2,   132,   123,
        2,     4,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
-       2,   122,     2,   123,     2,     2,     2,     2,     2,     2,
+       2,   130,     2,   131,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
-       2,     2,     2,   124,     2,   125,     2,     2,     2,     2,
+       2,     2,     2,   127,     2,   128,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
        2,     2,     2,     2,     2,     2,     2,     2,     2,     2,
@@ -867,36 +887,40 @@ static const yytype_int8 yytranslate[] =
       81,    82,    83,    84,    85,    86,    87,    88,    89,    90,
       91,    92,    93,    94,    95,    96,    97,    98,    99,   100,
      101,   102,   103,   104,   105,   106,   107,   108,   109,   110,
-     111,   112,   113,   114,   115,   116
+     111,   112,   113,   114,   115,   116,   117,   118,   119,   120,
+     121,   122
 };
 
 #if YYDEBUG
 /* YYRLINE[YYN] -- Source line where rule number YYN was defined.  */
 static const yytype_int16 yyrline[] =
 {
-       0,   237,   237,   252,   253,   254,   255,   257,   273,   289,
-     311,   312,   315,   316,   319,   320,   322,   326,   327,   330,
-     331,   333,   333,   333,   333,   333,   333,   335,   338,   339,
-     340,   341,   342,   351,   353,   354,   355,   357,   358,   361,
-     362,   365,   366,   367,   368,   369,   370,   371,   372,   373,
-     374,   375,   376,   377,   378,   379,   380,   381,   382,   383,
-     384,   385,   386,   387,   388,   389,   392,   393,   396,   397,
-     399,   405,   405,   406,   406,   407,   407,   407,   407,   407,
-     407,   407,   407,   407,   407,   408,   408,   410,   410,   411,
-     411,   412,   412,   412,   412,   412,   412,   412,   412,   412,
-     412,   412,   413,   413,   415,   415,   416,   416,   417,   417,
-     420,   420,   421,   421,   422,   422,   423,   423,   424,   424,
-     425,   425,   426,   426,   427,   427,   428,   428,   429,   429,
-     430,   430,   431,   431,   433,   434,   435,   436,   437,   438,
-     440,   441,   442,   443,   444,   445,   448,   449,   450,   451,
-     452,   453,   454,   456,   456,   456,   456,   456,   457,   457,
-     457,   457,   457,   457,   457,   458,   458,   458,   458,   458,
-     458,   458,   458,   459,   459,   459,   459,   460,   460,   460,
-     460,   461,   461,   461,   461,   461,   461,   463,   472,   482,
-     483,   484,   485,   486,   487,   488,   489,   490,   491,   492,
-     493,   494,   495,   496,   497,   498,   499,   500,   501,   502,
-     503,   506,   507,   510,   511,   514,   515,   518,   519,   522,
-     523
+       0,   243,   243,   258,   259,   260,   261,   263,   279,   295,
+     317,   318,   321,   322,   323,   324,   327,   328,   331,   332,
+     334,   336,   340,   341,   344,   345,   347,   347,   347,   347,
+     347,   347,   350,   350,   352,   352,   354,   356,   358,   362,
+     363,   366,   369,   370,   373,   376,   377,   378,   381,   382,
+     383,   384,   385,   394,   396,   397,   398,   400,   401,   404,
+     405,   408,   409,   410,   411,   412,   413,   414,   415,   416,
+     417,   418,   419,   420,   421,   422,   423,   424,   425,   426,
+     427,   428,   429,   430,   431,   432,   433,   436,   437,   440,
+     441,   443,   463,   483,   484,   485,   486,   487,   491,   492,
+     493,   494,   496,   496,   497,   497,   498,   498,   498,   498,
+     498,   498,   498,   498,   498,   498,   499,   499,   501,   501,
+     502,   502,   503,   503,   503,   503,   503,   503,   503,   503,
+     503,   503,   503,   504,   504,   506,   506,   507,   507,   508,
+     508,   508,   511,   511,   512,   512,   513,   513,   514,   514,
+     515,   515,   516,   516,   517,   517,   518,   518,   519,   519,
+     520,   520,   521,   521,   522,   522,   524,   525,   526,   527,
+     528,   529,   531,   532,   533,   534,   535,   536,   539,   540,
+     541,   542,   543,   544,   545,   547,   547,   547,   547,   547,
+     548,   548,   548,   548,   548,   548,   548,   549,   549,   549,
+     549,   549,   549,   549,   549,   550,   550,   550,   550,   551,
+     551,   551,   551,   552,   552,   552,   552,   552,   552,   554,
+     563,   573,   574,   575,   576,   577,   578,   579,   580,   581,
+     582,   583,   584,   585,   586,   587,   588,   589,   590,   591,
+     592,   593,   594,   595,   598,   599,   602,   603,   606,   607,
+     608,   609,   612,   613,   616,   617
 };
 #endif
 
@@ -915,40 +939,42 @@ static const char *const yytname[] =
   "\"end of file\"", "error", "\"invalid token\"", "ETOK", "'='", "OR",
   "AND", "EQUAL", "NOT_EQUAL", "LESS", "LESS_OR_EQUAL", "GREATER",
   "GREATER_OR_EQUAL", "ARROW", "'+'", "'-'", "'*'", "'/'", "'%'", "UMINUS",
-  "STRING_LITERAL", "IDENTIFIER", "AI_INFER_BUILTIN",
+  "STRING_LITERAL", "IDENTIFIER", "TYPE_IDENTIFIER", "AI_INFER_BUILTIN",
   "GREENAI_REPORT_BUILTIN", "INT_LITERAL", "FLOAT_LITERAL", "READ",
   "PRINT", "GOTO", "BREAK", "WHILE", "LOOP", "ELSE", "IF", "DEF", "INT",
   "FLOAT", "STRING", "VOID", "BOOL", "DOUBLE", "RETURN", "CONTINUE",
-  "TRUE", "FALSE", "PACKAGE", "MODULE", "IMPORT", "AS", "MODEL", "FORMAT",
-  "PATH", "TASK", "PRECISION", "INPUT_SHAPE", "OUTPUT_SHAPE",
-  "BACKEND_PREFERENCE", "COMPACT", "QUALITY_GUARDRAIL",
-  "GREENAI_CONTRACT_T", "FUNCTIONAL_UNIT", "SUCCESS_CRITERIA", "BOUNDARY",
-  "MEASUREMENT_QUALITY", "DATA_QUALITY", "CARBON_FACTOR",
-  "ENERGY_BUDGET_J", "CARBON_BUDGET_GCO2E", "EVIDENCE_RETENTION",
-  "CLAIMS_MODE", "EVIDENCE_ONLY", "GREENAI_MEASURE", "INFER", "TENSOR",
-  "CERTIFICATION_PROFILE", "CERTIFICATION", "WORKLOAD", "MEASUREMENT_PLAN",
-  "AI_LIFECYCLE", "RAG_PIPELINE", "TOKEN_BUDGET", "MODEL_ROUTING",
-  "GUARDRAILS", "INT8", "FP16", "FP32", "BF16", "INT4", "FP64", "ONNX",
-  "ENGINE", "TORCHSCRIPT", "OPENVINO_IR", "GGUF", "TENSORRT",
-  "ONNXRUNTIME_TENSORRT", "ONNXRUNTIME_CUDA", "ONNXRUNTIME_CPU",
-  "OPENVINO", "LIBTORCH", "LLAMACPP", "FALLBACK", "MQ1", "MQ2", "MQ3",
-  "MQ4", "DQ1", "DQ2", "DQ3", "DQ4", "LOCATION", "CI_CD", "THIRDPARTY",
-  "ACCELERATOR", "COMPUTE", "STORAGE", "NETWORK", "';'", "'.'", "'('",
-  "')'", "','", "'['", "']'", "'{'", "'}'", "':'", "$accept",
+  "TRUE", "FALSE", "RECORD", "ENUM", "OPTION", "RESULT", "SLICE",
+  "PACKAGE", "MODULE", "IMPORT", "AS", "MODEL", "FORMAT", "PATH", "TASK",
+  "PRECISION", "INPUT_SHAPE", "OUTPUT_SHAPE", "BACKEND_PREFERENCE",
+  "COMPACT", "QUALITY_GUARDRAIL", "GREENAI_CONTRACT_T", "FUNCTIONAL_UNIT",
+  "SUCCESS_CRITERIA", "BOUNDARY", "MEASUREMENT_QUALITY", "DATA_QUALITY",
+  "CARBON_FACTOR", "ENERGY_BUDGET_J", "CARBON_BUDGET_GCO2E",
+  "EVIDENCE_RETENTION", "CLAIMS_MODE", "EVIDENCE_ONLY", "GREENAI_MEASURE",
+  "INFER", "TENSOR", "CERTIFICATION_PROFILE", "CERTIFICATION", "WORKLOAD",
+  "MEASUREMENT_PLAN", "AI_LIFECYCLE", "RAG_PIPELINE", "TOKEN_BUDGET",
+  "MODEL_ROUTING", "GUARDRAILS", "INT8", "FP16", "FP32", "BF16", "INT4",
+  "FP64", "ONNX", "ENGINE", "TORCHSCRIPT", "OPENVINO_IR", "GGUF",
+  "TENSORRT", "ONNXRUNTIME_TENSORRT", "ONNXRUNTIME_CUDA",
+  "ONNXRUNTIME_CPU", "OPENVINO", "LIBTORCH", "LLAMACPP", "FALLBACK", "MQ1",
+  "MQ2", "MQ3", "MQ4", "DQ1", "DQ2", "DQ3", "DQ4", "LOCATION", "CI_CD",
+  "THIRDPARTY", "ACCELERATOR", "COMPUTE", "STORAGE", "NETWORK", "';'",
+  "'.'", "'('", "')'", "'{'", "'}'", "','", "'['", "']'", "':'", "$accept",
   "PROGRAMME_RULE", "MODULE_PREAMBLE_RULE", "PACKAGE_DECLARATION",
-  "MODULE_DECLARATION", "IMPORT_DECLARATION", "MODULE_PATH",
+  "MODULE_DECLARATION", "IMPORT_DECLARATION", "IDENT_TOKEN", "MODULE_PATH",
   "IMPORT_ALIAS_OPT", "FUNCTION_LIST_RULE", "FUNCTION_RULE",
   "FUNCTION_PARAMETER_LIST_RULE", "DECLARATION_STATEMENT_LIST_RULE",
-  "ShortType", "DECLARATION_STATEMENT_RULE",
-  "DECLARATION_VARIABLE_LIST_RULE", "LOGIC_BLOCK",
-  "TOP_LEVEL_STATEMENT_LIST_RULE", "STATEMENT_BLOCK_RULE",
+  "ShortType", "COMPOSITE_TYPE_DECLARATION", "$@1", "$@2",
+  "RECORD_FIELD_LIST", "RECORD_FIELD", "ENUM_VARIANT_LIST", "ENUM_VARIANT",
+  "DECLARATION_STATEMENT_RULE", "DECLARATION_VARIABLE_LIST_RULE",
+  "LOGIC_BLOCK", "TOP_LEVEL_STATEMENT_LIST_RULE", "STATEMENT_BLOCK_RULE",
   "STATEMENT_LIST_RULE", "STATEMENT_RULE", "EXECUTABLE_STATEMENT_RULE",
   "RETURN_STATEMENT", "INFER_STATEMENT", "TENSOR_DECLARATION",
-  "MODEL_DECLARATION", "$@1", "MODEL_FIELD_LIST", "MODEL_FIELD",
-  "BACKEND_LIST", "GREENAI_CONTRACT", "$@2", "CONTRACT_FIELD_LIST",
-  "CONTRACT_FIELD", "BOUNDARY_LIST", "GREENAI_MEASUREMENT", "$@3",
-  "MEASURE_FIELD_LIST", "MEASURE_FIELD", "C3ECO_DECLARATION", "$@4", "$@5",
-  "$@6", "$@7", "$@8", "$@9", "$@10", "$@11", "$@12", "$@13", "$@14",
+  "TENSOR_INITIALIZER", "TENSOR_VALUES", "TENSOR_NUMBER",
+  "MODEL_DECLARATION", "$@3", "MODEL_FIELD_LIST", "MODEL_FIELD",
+  "BACKEND_LIST", "GREENAI_CONTRACT", "$@4", "CONTRACT_FIELD_LIST",
+  "CONTRACT_FIELD", "BOUNDARY_LIST", "GREENAI_MEASUREMENT", "$@5",
+  "MEASURE_FIELD_LIST", "MEASURE_FIELD", "C3ECO_DECLARATION", "$@6", "$@7",
+  "$@8", "$@9", "$@10", "$@11", "$@12", "$@13", "$@14", "$@15", "$@16",
   "C3ECO_FIELD_LIST", "C3ECO_FIELD", "C3ECO_FIELD_NAME",
   "C3ECO_IDENTIFIER_VALUE", "FORMAT_NAME", "PRECISION_NAME",
   "BACKEND_NAME", "MQ_NAME", "DQ_NAME", "BOUNDARY_NAME", "AI_INFER_RULE",
@@ -964,7 +990,7 @@ yysymbol_name (yysymbol_kind_t yysymbol)
 }
 #endif
 
-#define YYPACT_NINF (-305)
+#define YYPACT_NINF (-369)
 
 #define yypact_value_is_default(Yyn) \
   ((Yyn) == YYPACT_NINF)
@@ -978,52 +1004,60 @@ yysymbol_name (yysymbol_kind_t yysymbol)
    STATE-NUM.  */
 static const yytype_int16 yypact[] =
 {
-    -305,    16,   780,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-      24,    24,    24,  -305,  -305,  -305,   153,    52,  -104,  -305,
-    -111,   -84,   -31,   464,   -17,     4,    25,  -305,  -305,   155,
-    -305,   164,    77,   576,  -305,     9,    85,   106,  -305,  -305,
-     210,   576,   223,   123,   576,   576,   153,   507,   151,  -305,
-    -305,   312,   321,   322,   333,   335,   348,   350,   353,   354,
-     357,   358,   359,   360,   361,   366,   368,  -305,   576,   395,
-     268,  -305,   533,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-    -305,  -305,   273,   274,   241,   388,  -305,   369,   386,  -305,
-    -305,  -305,   -62,  -305,  -305,   576,   576,  -305,   389,   391,
-     290,  -305,     6,   776,     8,   -24,  -305,    32,   409,    32,
-     393,  -305,   255,  -305,   301,   303,   305,   316,   318,   326,
-     -32,   323,   327,   328,   332,   356,   370,   372,   375,   376,
-     191,   336,   324,  -305,  -305,  -305,  -305,  -305,  -305,   576,
-     576,   576,   576,   576,   576,   576,   576,   576,   576,   576,
-     576,   576,  -305,   576,   355,   379,   776,   330,   325,    60,
-     362,   381,  -305,   210,  -305,   576,   576,  -305,  -305,   576,
-     449,   363,  -305,  -305,  -305,  -305,  -305,  -305,   482,  -305,
-    -305,  -305,  -305,  -305,  -305,  -305,   484,  -305,  -305,  -305,
-    -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-     721,    87,   819,   819,   219,   219,   219,   219,   136,   136,
-    -305,  -305,  -305,   271,  -305,   485,  -305,   576,  -305,   490,
-     576,  -305,   776,   291,    74,   387,   153,  -305,  -305,  -305,
-    -305,  -305,   396,   398,  -305,  -305,  -305,  -305,  -305,  -305,
-    -305,  -305,  -305,  -305,   394,   776,   397,   133,  -305,   576,
-    -305,   400,   153,   107,   252,   269,   563,     5,   317,  -305,
-     569,   577,   578,   596,   609,   624,   625,   647,   655,  -305,
-     501,   576,    13,   387,   233,   505,   509,   -32,   510,   513,
-     364,   231,   526,   417,  -305,   528,   532,   543,    99,   190,
-     229,   455,   544,   545,   547,   500,   454,  -305,  -305,  -305,
-    -305,  -305,  -305,  -305,   456,  -305,   698,   461,   221,   462,
-    -305,   551,   559,   468,   469,   470,   472,   477,   486,   499,
-     515,   516,   498,   163,   576,  -305,  -305,  -305,  -305,  -305,
-    -305,  -305,   524,   527,   530,   531,   534,   536,  -305,  -305,
-    -305,  -305,  -305,  -305,  -305,  -305,    65,  -305,   538,   542,
-     590,  -305,   610,   546,   548,  -305,  -305,  -305,  -305,  -305,
-    -305,   122,  -305,  -305,  -305,  -305,  -305,   549,  -305,  -305,
-    -305,  -305,   555,   636,   556,   558,   560,   564,  -305,  -305,
-     574,  -305,   575,   579,   581,   582,  -305,  -305,  -305,   583,
-    -305,  -305,  -305,  -305,   584,   587,  -305,   589,   591,  -305,
-    -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,   576,
-      32,  -305,  -305,  -305,  -305,  -305,  -305,  -305,   364,  -305,
-    -305,   638,   656,  -305,  -305,  -305,    99,  -305,  -305,   594,
-    -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-    -305,  -305,  -305,  -305,   212,  -305,  -305,   597,   599,  -305,
-    -305,  -305,  -305,  -305
+    -369,    19,   888,  -369,   -14,  -369,  -369,  -369,  -369,  -369,
+    -369,     1,    36,    67,    87,    90,    10,    10,    10,  -369,
+    -369,  -369,   383,   -14,  -369,   -78,    14,    22,    21,    31,
+     104,   169,   175,  -369,  -369,   121,   215,   -27,   607,    77,
+      22,  -369,   199,   217,  -369,  -369,   238,   238,   238,  -369,
+     117,  -369,   247,   157,    89,  -369,   -65,   167,   178,  -369,
+    -369,   261,    89,   335,   195,    89,    89,   477,   372,   209,
+    -369,  -369,   325,   332,   337,   375,   391,   404,   367,   405,
+     406,   416,   417,   419,   420,   422,   434,   436,  -369,    89,
+     533,   295,  -369,   681,  -369,  -369,  -369,  -369,  -369,  -369,
+    -369,  -369,  -369,   336,   352,   290,   472,  -369,   350,   353,
+    -369,  -369,   473,   357,   476,  -369,  -369,  -369,  -369,   -62,
+    -369,  -369,   467,    89,    89,  -369,   474,   478,   -43,  -369,
+     -17,   965,    13,   -16,   459,  -369,   225,   492,   225,   479,
+     498,  -369,   305,  -369,   409,   418,   423,   437,   439,   421,
+     310,   310,   441,   458,   460,   470,   475,   480,   481,   482,
+     496,   241,   463,   424,  -369,  -369,  -369,  -369,  -369,  -369,
+      89,    89,    89,    89,    89,    89,    89,    89,    89,    89,
+      89,    89,    89,  -369,    89,  -369,   518,    15,     7,  -369,
+     238,  -369,   -59,   965,   499,   415,    32,   471,   495,   582,
+    -369,   261,  -369,    89,    89,  -369,    89,  -369,    89,   571,
+     501,   504,  -369,  -369,  -369,  -369,  -369,  -369,   584,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,   586,   618,  -369,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,
+    -369,   992,   935,   523,   523,   150,   150,   150,   150,   144,
+     144,  -369,  -369,  -369,   319,   509,  -369,   622,  -369,   521,
+    -369,  -369,   634,    89,    89,  -369,    89,  -369,   626,    89,
+     517,  -369,   965,   354,   368,   165,   526,   383,   383,  -369,
+    -369,  -369,  -369,  -369,   522,   650,   650,  -369,  -369,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,   532,  -369,
+    -369,   531,    68,   965,   530,   180,  -369,  -369,    89,  -369,
+     535,   383,   537,   227,   456,   414,   648,     4,    92,   534,
+     542,   543,   677,   706,   717,   729,   757,   769,   780,   788,
+     794,  -369,  -369,  -369,   647,    89,    84,   526,   526,   109,
+     651,   654,   310,   656,   657,   489,   346,   658,   545,  -369,
+     659,   661,   662,   289,   234,   236,   562,   672,   675,   663,
+     627,   594,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,
+     595,  -369,  -369,   847,   597,     9,   700,   599,  -369,   708,
+     710,    -2,  -369,  -369,   610,   612,   614,   617,   619,   621,
+     629,   630,   631,   645,   211,    89,  -369,  -369,  -369,  -369,
+    -369,  -369,  -369,  -369,   633,   652,   664,   666,   669,   671,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,    17,  -369,
+     673,   676,   745,  -369,   761,   680,   684,  -369,  -369,  -369,
+    -369,  -369,  -369,    24,  -369,  -369,  -369,  -369,  -369,   688,
+    -369,  -369,  -369,  -369,   689,   755,   691,   694,   695,   696,
+    -369,  -369,   697,  -369,   699,   703,   704,   707,  -369,  -369,
+    -369,   709,  -369,  -369,  -369,  -369,   715,   716,   718,  -369,
+     719,   720,   369,  -369,  -369,  -369,    26,  -369,  -369,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,    89,   225,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,   489,  -369,  -369,
+     773,   804,  -369,  -369,  -369,   289,  -369,  -369,   724,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,    -5,  -369,   255,  -369,
+    -369,   726,   727,  -369,  -369,  -369,  -369,  -369,  -369
 };
 
 /* YYDEFACT[STATE-NUM] -- Default reduction number in state STATE-NUM.
@@ -1031,76 +1065,86 @@ static const yytype_int16 yypact[] =
    means the default is an error.  */
 static const yytype_uint8 yydefact[] =
 {
-       3,     0,     0,     1,    21,    22,    24,    25,    26,    23,
-       0,     0,     0,     4,     5,     6,    15,    32,     0,    10,
-       0,     0,    12,     0,     0,    30,    27,    20,     7,     0,
-       8,     0,     0,     0,   208,   215,     0,     0,   206,   207,
-       0,     0,     0,     0,     0,     0,     0,     0,     0,   209,
-     210,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,     0,     0,     0,     0,    65,     0,     0,
-       0,     2,    33,    51,    35,    47,    46,    42,    41,    43,
-      44,    45,     0,     0,     0,   205,    19,     0,     0,    11,
-      13,     9,   215,   202,   205,   212,     0,    64,     0,     0,
-     215,   218,     0,   220,     0,     0,    60,     0,   205,     0,
-       0,    67,     0,    48,     0,     0,     0,     0,     0,     0,
+       3,     0,     0,     1,    52,    26,    27,    29,    30,    31,
+      28,     0,     0,     0,     0,     0,     0,     0,     0,     4,
+       5,     6,    19,    52,    47,     0,    50,    46,     0,     0,
+       0,     0,     0,    12,    13,     0,     0,    16,     0,     0,
+      45,    25,     0,     0,    32,    34,     0,     0,     0,     7,
+       0,     8,     0,     0,     0,   241,   248,     0,     0,   239,
+     240,     0,     0,     0,     0,     0,     0,     0,     0,     0,
+     242,   243,     0,     0,     0,     0,     0,     0,     0,     0,
+       0,     0,     0,     0,     0,     0,     0,     0,    86,     0,
+       0,     0,     2,    53,    71,    55,    67,    66,    62,    61,
+      63,    64,    65,     0,     0,     0,   238,    24,     0,    48,
+      40,    43,     0,     0,     0,    14,    15,    17,     9,   248,
+     234,   238,     0,   245,     0,    85,     0,     0,   248,   253,
+       0,   255,     0,     0,     0,    81,     0,   238,     0,     0,
+       0,    88,     0,    68,     0,     0,     0,     0,     0,     0,
        0,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,    38,    39,    14,    34,    63,    62,     0,
+       0,     0,     0,     0,    58,    59,    18,    54,    84,    83,
        0,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,    49,     0,     0,    28,   214,     0,   211,     0,
-       0,     0,    59,     0,    61,     0,     0,    57,    56,     0,
-      52,     0,    66,    71,    87,   114,   118,   104,     0,   164,
-     158,   160,   161,   162,   159,   163,     0,   110,   112,   116,
-     120,   122,   124,   126,   128,   130,   203,    40,    36,    37,
-     200,   201,   198,   199,   194,   195,   196,   197,   189,   190,
-     191,   192,   193,     0,    31,     0,   204,     0,   216,     0,
-       0,   217,   219,     0,     0,     0,    18,    74,    90,   133,
-     133,   107,     0,     0,   133,   133,   133,   133,   133,   133,
-     133,   133,   133,    50,     0,   213,     0,     0,    58,     0,
-      53,     0,    17,     0,     0,     0,     0,     0,     0,    70,
-       0,     0,     0,     0,     0,     0,     0,     0,     0,    29,
+       0,     0,     0,    69,     0,    51,     0,     0,     0,    36,
+       0,    38,   250,   247,     0,   244,     0,     0,     0,     0,
+      80,     0,    82,     0,     0,    77,     0,    76,     0,    72,
+       0,     0,    87,   102,   118,   146,   150,   135,     0,   196,
+     190,   192,   193,   194,   191,   195,     0,     0,   142,   144,
+     148,   152,   154,   156,   158,   160,   162,   235,    60,    56,
+      57,   232,   233,   230,   231,   226,   227,   228,   229,   221,
+     222,   223,   224,   225,     0,     0,    33,     0,    39,     0,
+      35,    42,     0,   245,     0,   236,     0,   249,     0,     0,
+     250,   252,   254,     0,     0,     0,     0,    23,    23,   105,
+     121,   165,   165,   138,     0,    93,    93,   165,   165,   165,
+     165,   165,   165,   165,   165,   165,    70,    49,     0,    44,
+      37,     0,     0,   246,     0,     0,    78,    79,     0,    73,
+       0,    22,     0,     0,     0,     0,     0,     0,     0,     0,
        0,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,     0,    73,     0,     0,     0,     0,     0,
-       0,     0,     0,     0,     0,     0,     0,    89,   140,   143,
-     144,   145,   141,   142,     0,   132,     0,     0,     0,     0,
-     106,     0,     0,     0,     0,     0,     0,     0,     0,     0,
-       0,     0,     0,     0,     0,    54,    16,   153,   154,   155,
-     156,   157,     0,     0,     0,     0,     0,     0,   165,   166,
-     167,   168,   169,   170,   171,   172,     0,    86,     0,     0,
-       0,    72,     0,     0,     0,   185,   186,   182,   181,   183,
-     184,     0,   103,   173,   174,   175,   176,     0,   177,   178,
-     179,   180,     0,     0,     0,     0,     0,     0,    88,   115,
-       0,   146,     0,     0,     0,     0,   151,   152,   150,     0,
-     148,   149,   147,   119,     0,     0,   105,     0,     0,   111,
-     113,   117,   121,   123,   125,   127,   129,   131,   187,     0,
-       0,    75,    76,    77,    78,    79,    80,    81,     0,    82,
-      83,     0,     0,    91,    92,    93,     0,    94,    95,     0,
-      97,    98,   100,   101,   134,   136,   137,   138,   139,   135,
-     109,   108,    69,    68,     0,    55,    85,     0,     0,   102,
-      96,   188,    84,    99
+       0,    41,   237,   251,     0,     0,     0,     0,     0,     0,
+       0,     0,     0,     0,     0,     0,     0,     0,     0,   104,
+       0,     0,     0,     0,     0,     0,     0,     0,     0,     0,
+       0,     0,   120,    10,    11,   175,   176,   177,   173,   174,
+       0,   172,   164,     0,     0,     0,     0,     0,   137,     0,
+       0,     0,    91,    92,     0,     0,     0,     0,     0,     0,
+       0,     0,     0,     0,     0,     0,    74,    21,    20,   185,
+     186,   187,   188,   189,     0,     0,     0,     0,     0,     0,
+     197,   198,   199,   200,   201,   202,   203,   204,     0,   117,
+       0,     0,     0,   103,     0,     0,     0,   217,   218,   214,
+     213,   215,   216,     0,   134,   205,   206,   207,   208,     0,
+     209,   210,   211,   212,     0,     0,     0,     0,     0,     0,
+     119,   147,     0,   178,     0,     0,     0,     0,   183,   184,
+     182,     0,   180,   181,   179,   151,     0,     0,     0,   136,
+       0,     0,     0,    98,    99,    95,     0,    96,   143,   145,
+     149,   153,   155,   157,   159,   161,   163,   219,     0,     0,
+     106,   107,   108,   109,   110,   111,   112,     0,   113,   114,
+       0,     0,   122,   123,   124,     0,   125,   126,     0,   128,
+     129,   131,   132,   166,   168,   169,   170,   171,   167,   140,
+     139,   141,    90,    89,   100,   101,     0,    94,     0,    75,
+     116,     0,     0,   133,   127,    97,   220,   115,   130
 };
 
 /* YYPGOTO[NTERM-NUM].  */
 static const yytype_int16 yypgoto[] =
 {
-    -305,  -305,  -305,  -305,  -305,  -305,   329,  -305,  -305,  -305,
-    -305,   423,   678,   -11,  -305,  -305,  -305,  -106,  -305,   561,
-     -13,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-    -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-    -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,  -305,
-     523,  -305,  -305,  -305,  -305,   463,   334,   437,   438,  -304,
-    -305,  -305,   -33,  -305,  -305,    -8,  -305,  -305
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,   397,  -369,  -369,
+    -369,   508,   829,   -31,  -369,  -369,  -369,  -369,  -369,  -369,
+    -369,   -18,   759,  -369,  -369,  -135,  -369,   690,   -29,  -369,
+    -369,  -369,   569,  -369,   340,  -369,  -369,  -369,  -369,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,
+    -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,  -369,
+    -369,   702,  -369,  -369,  -369,  -369,  -149,   364,   490,   497,
+    -368,  -369,  -369,   -54,   606,  -369,   -32,  -369,  -369
 };
 
 /* YYDEFGOTO[NTERM-NUM].  */
 static const yytype_int16 yydefgoto[] =
 {
-       0,     1,     2,    13,    14,    15,    20,    32,    23,    70,
-     251,    16,    17,    18,    26,    71,    72,    73,   132,   133,
-     134,    75,    76,    77,    78,   227,   253,   284,   346,    79,
-     228,   254,   297,   361,    80,   231,   257,   310,    81,   234,
-     235,   229,   236,   230,   237,   238,   239,   240,   241,   242,
-     255,   305,   306,   389,   332,   186,   347,   367,   372,   362,
-      82,    83,    84,   157,   158,    94,   102,   104
+       0,     1,     2,    19,    20,    21,   371,    35,    53,    38,
+      91,   310,   311,    23,    24,   110,   111,   187,   258,   188,
+     261,    25,    27,    92,    93,    94,   163,   164,   165,    96,
+      97,    98,   320,   476,   477,    99,   279,   313,   349,   418,
+     100,   280,   314,   362,   433,   101,   283,   317,   378,   102,
+     287,   288,   281,   289,   282,   290,   291,   292,   293,   294,
+     295,   315,   372,   373,   461,   404,   226,   419,   439,   444,
+     434,   103,   104,   105,   194,   195,   121,   130,   132
 };
 
 /* YYTABLE[YYPACT[STATE-NUM]] -- What to do in state STATE-NUM.  If
@@ -1108,286 +1152,336 @@ static const yytype_int16 yydefgoto[] =
    number is the opposite.  If YYTABLE_NINF, syntax error.  */
 static const yytype_int16 yytable[] =
 {
-      93,   168,   392,   170,   179,    24,    28,    29,   103,   166,
-      74,   107,   109,    27,   112,    85,     3,    31,   139,   140,
-     141,   142,   143,   144,   145,   146,   308,   147,   148,   149,
-     150,   151,   101,    30,    29,   130,   108,   139,   140,   141,
-     142,   143,   144,   145,   146,    19,   147,   148,   149,   150,
-     151,   180,   181,   182,   183,   184,   185,    95,   131,   136,
-      96,    85,   156,   159,    85,   139,   140,   141,   142,   143,
-     144,   145,   146,    25,   147,   148,   149,   150,   151,   139,
-     140,   141,   142,   143,   144,   145,   146,    29,   147,   148,
-     149,   150,   151,   167,   141,   142,   143,   144,   145,   146,
-      86,   147,   148,   149,   150,   151,   200,   201,   202,   203,
-     204,   205,   206,   207,   208,   209,   210,   211,   212,   250,
-     213,   131,   449,   162,    85,   164,    87,   163,    95,   165,
-     309,    96,   222,   223,   324,    97,   224,    69,   139,   140,
-     141,   142,   143,   144,   145,   146,    88,   147,   148,   149,
-     150,   151,   149,   150,   151,   221,    69,   274,   275,   276,
-     277,   278,   279,   280,   281,   282,   325,   326,   139,   140,
-     141,   142,   143,   144,   145,   146,    89,   147,   148,   149,
-     150,   151,   417,   218,   245,    90,   418,   247,     4,     5,
-       6,     7,     8,     9,    91,   249,   139,   140,   141,   142,
-     143,   144,   145,   146,    98,   147,   148,   149,   150,   151,
-     355,   356,   357,   358,   359,   360,   272,   139,   140,   141,
-     142,   143,   144,   145,   146,    99,   147,   148,   149,   150,
-     151,   100,   283,   147,   148,   149,   150,   151,   323,   425,
-     106,    24,   394,   426,   105,   395,   139,   140,   141,   142,
-     143,   144,   145,   146,   271,   147,   148,   149,   150,   151,
-     139,   140,   141,   142,   143,   144,   145,   146,   113,   147,
-     148,   149,   150,   151,   348,   349,   139,   140,   141,   142,
-     143,   144,   145,   146,   409,   147,   148,   149,   150,   151,
-     298,   410,   363,   364,   365,   366,   139,   140,   141,   142,
-     143,   144,   145,   146,   445,   147,   148,   149,   150,   151,
-     285,   196,   286,   287,   288,   289,   290,   291,   292,   293,
-     294,   295,   327,   328,   329,   330,   331,   299,   311,   300,
-     312,   301,   451,   114,   302,   368,   369,   370,   371,    33,
-      21,    22,   115,   116,    34,    35,    36,    37,    38,    39,
-      40,    41,    42,    43,   117,    44,   118,    45,   152,     4,
-       5,     6,     7,     8,     9,    47,    48,    49,    50,   119,
-     303,   120,   172,    51,   121,   122,   444,   296,   123,   124,
-     125,   126,   127,    52,    53,   135,    54,   128,   243,   129,
-     137,   138,   153,   154,   304,    55,    56,    57,    58,    59,
-      60,    61,    62,    63,    64,    65,    66,   155,   248,   160,
-      33,   161,    96,   169,   171,    34,    35,    36,    37,    38,
-      39,    40,    41,    42,    43,   173,    44,   174,    45,   175,
-       4,     5,     6,     7,     8,     9,    47,    48,    49,    50,
-     176,    67,   177,    68,    51,   178,   217,   187,    69,   198,
-     216,   188,   189,   197,    52,    53,   190,    54,   338,   339,
-     340,   341,   342,   343,   344,   345,    55,    56,    57,    58,
-      59,    60,    61,    62,    63,    64,    65,    66,   214,    33,
-     191,   225,   226,   219,    34,    35,    36,    37,    38,    39,
-      40,    41,    42,    43,   192,    44,   193,    45,    46,   194,
-     195,   215,   220,   232,   233,    47,    48,    49,    50,   244,
-     246,    69,    67,    51,    68,   259,   258,   269,   270,    69,
-     273,   322,    33,    52,    53,   333,    54,    34,    92,   334,
-     336,    38,    39,   337,   351,    55,    56,    57,    58,    59,
-      60,    61,    62,    63,    64,    65,    66,   350,    33,   352,
-      49,    50,   353,    34,    35,    36,    37,    38,    39,    40,
-      41,    42,    43,   354,    44,   373,    45,   376,   374,   375,
-     377,   378,   397,   379,    47,    48,    49,    50,   393,   396,
-     398,    67,    51,    68,   298,   399,   400,   401,    69,   402,
-     298,    33,    52,    53,   403,    54,    34,    92,   298,   298,
-      38,    39,   421,   404,    55,    56,    57,    58,    59,    60,
-      61,    62,    63,    64,    65,    66,   405,   298,   408,    49,
-      50,   299,   422,   300,   111,   301,    68,   299,   302,   300,
-     298,   301,   406,   407,   302,   299,   299,   300,   300,   301,
-     301,   411,   302,   302,   412,   298,   298,   413,   414,   252,
-      67,   415,    68,   416,   299,   419,   300,    69,   301,   420,
-     429,   302,   447,   423,   303,   424,   427,   299,   298,   300,
-     303,   301,   428,   430,   302,   431,   298,   432,   303,   303,
-     448,   433,   299,   299,   300,   300,   301,   301,   307,   302,
-     302,   434,   435,   199,   313,    68,   436,   303,   437,   438,
-     439,   440,   314,   315,   441,   299,   442,   300,   443,   301,
-     303,   450,   302,   299,   452,   300,   453,   301,   380,   381,
-     302,   316,   382,   383,   110,   303,   303,   140,   141,   142,
-     143,   144,   145,   146,   317,   147,   148,   149,   150,   151,
-     335,   384,   385,   390,   391,     0,     0,     0,   303,   318,
-     319,     0,   446,   256,     0,     0,   303,   260,   261,   262,
-     263,   264,   265,   266,   267,   268,     0,     0,   386,     0,
-       0,     0,   320,     0,     0,     0,     0,     0,     0,     0,
-     321,   139,   140,   141,   142,   143,   144,   145,   146,     0,
-     147,   148,   149,   150,   151,     0,     0,     0,     0,   387,
-     363,   364,   365,   366,   368,   369,   370,   371,   388,   355,
-     356,   357,   358,   359,   360,     4,     5,     6,     7,     8,
-       9,     0,     0,     0,     0,    10,    11,    12,   143,   144,
-     145,   146,     0,   147,   148,   149,   150,   151
+     120,   207,   227,   209,    39,   464,   106,    26,   131,    95,
+     472,   136,   138,   472,   142,   112,   113,   114,   204,     3,
+     473,   474,    28,   473,   474,   375,   376,    52,   259,   129,
+     466,    33,    34,   137,   467,   161,   140,   170,   171,   172,
+     173,   174,   175,   176,   177,    41,   178,   179,   180,   181,
+     182,     5,     6,     7,     8,     9,    10,    29,   106,   122,
+     123,   106,   122,   123,   167,   124,   263,   125,   124,   193,
+     196,   264,   162,   170,   171,   172,   173,   174,   175,   176,
+     177,   199,   178,   179,   180,   181,   182,   124,    30,   170,
+     171,   172,   173,   174,   175,   176,   177,    50,   178,   179,
+     180,   181,   182,   379,    54,   380,   200,   205,    31,    55,
+     119,    32,   201,    46,    59,    60,   241,   242,   243,   244,
+     245,   246,   247,   248,   249,   250,   251,   252,   253,   475,
+     254,   106,   377,    70,    71,   260,   202,   533,   115,   116,
+     496,   309,   203,   256,    42,   162,   497,   504,    44,   272,
+     273,    43,   274,   505,   275,   526,   257,   527,    45,   262,
+     180,   181,   182,   267,   178,   179,   180,   181,   182,   271,
+     170,   171,   172,   173,   174,   175,   176,   177,    47,   178,
+     179,   180,   181,   182,    48,   170,   171,   172,   173,   174,
+     175,   176,   177,   407,   178,   179,   180,   181,   182,   333,
+     107,   396,   397,   398,   399,   400,   401,   402,   403,   193,
+     302,    90,   303,   395,    89,   305,   170,   171,   172,   173,
+     174,   175,   176,   177,   108,   178,   179,   180,   181,   182,
+     170,   171,   172,   173,   174,   175,   176,   177,   109,   178,
+     179,   180,   181,   182,    49,    50,   170,   171,   172,   173,
+     174,   175,   176,   177,   336,   178,   179,   180,   181,   182,
+     170,   171,   172,   173,   174,   175,   176,   177,   117,   178,
+     179,   180,   181,   182,     5,     6,     7,     8,     9,    10,
+     118,   394,   128,   339,   340,   341,   342,   343,   344,   345,
+     346,   347,   126,    39,   308,   170,   171,   172,   173,   174,
+     175,   176,   177,   127,   178,   179,   180,   181,   182,   335,
+     170,   171,   172,   173,   174,   175,   176,   177,   135,   178,
+     179,   180,   181,   182,   170,   171,   172,   173,   174,   175,
+     176,   177,   143,   178,   179,   180,   181,   182,    51,    50,
+     488,   489,   435,   436,   437,   438,   144,   219,   440,   441,
+     442,   443,    90,   145,   529,   348,   133,   134,   146,   170,
+     171,   172,   173,   174,   175,   176,   177,   237,   178,   179,
+     180,   181,   182,   170,   171,   172,   173,   174,   175,   176,
+     177,   536,   178,   179,   180,   181,   182,    54,   150,   151,
+     420,   421,    55,   119,   524,   525,   147,    59,    60,   220,
+     221,   222,   223,   224,   225,     4,   427,   428,   429,   430,
+     431,   432,   148,   183,    36,    37,    70,    71,   166,     5,
+       6,     7,     8,     9,    10,   149,   152,   153,   212,    11,
+      12,    13,    14,    15,   528,   363,   364,   154,   155,    54,
+     156,   157,   296,   158,    55,    56,     4,    57,    58,    59,
+      60,    61,    62,    63,    64,   159,    65,   160,    66,   168,
+       5,     6,     7,     8,     9,    10,    68,    69,    70,    71,
+      11,    12,    13,    14,    15,   169,   184,   306,   365,    72,
+     366,   185,   367,   186,   189,   368,   190,   191,   192,    73,
+      74,   307,    75,   206,   197,   141,   208,    89,   198,   139,
+     210,    76,    77,    78,    79,    80,    81,    82,    83,    84,
+      85,    86,    87,     5,     6,     7,     8,     9,    10,   211,
+     350,   369,   351,   352,   353,   354,   355,   356,   357,   358,
+     359,   360,   174,   175,   176,   177,   213,   178,   179,   180,
+     181,   182,   370,   255,   266,   214,   218,    88,    54,    89,
+     215,    90,   239,    55,    56,     4,    57,    58,    59,    60,
+      61,    62,    63,    64,   216,    65,   217,    66,   228,     5,
+       6,     7,     8,     9,    10,    68,    69,    70,    71,    11,
+      12,    13,    14,    15,   361,   229,   238,   230,    72,   410,
+     411,   412,   413,   414,   415,   416,   417,   231,    73,    74,
+     268,    75,   232,   270,   276,   284,   285,   233,   234,   235,
+      76,    77,    78,    79,    80,    81,    82,    83,    84,    85,
+      86,    87,    54,   236,   269,   265,   277,    55,    56,   278,
+      57,    58,    59,    60,    61,    62,    63,    64,   286,    65,
+     297,    66,    67,   298,   299,   300,   304,   264,   318,    68,
+      69,    70,    71,    90,   319,   331,    88,   332,    89,   334,
+      90,   337,    72,   338,   381,   382,   383,   393,   423,   363,
+     364,   405,    73,    74,   406,    75,   408,   409,   445,   422,
+     424,   425,   426,   448,    76,    77,    78,    79,    80,    81,
+      82,    83,    84,    85,    86,    87,    54,   446,   363,   364,
+     447,    55,    56,   449,    57,    58,    59,    60,    61,    62,
+      63,    64,   365,    65,   366,    66,   367,   450,   451,   368,
+     465,   468,   469,    68,    69,    70,    71,   363,   364,   470,
+      88,   471,    89,   478,    90,   479,    72,   480,   363,   364,
+     481,   365,   482,   366,   483,   367,    73,    74,   368,    75,
+     363,   364,   484,   485,   486,   369,   490,   500,    76,    77,
+      78,    79,    80,    81,    82,    83,    84,    85,    86,    87,
+     365,   487,   366,   501,   367,   491,   374,   368,   363,   364,
+     508,   365,    40,   366,   369,   367,   312,   492,   368,   493,
+     363,   364,   494,   365,   495,   366,   498,   367,   531,   499,
+     368,   363,   364,   502,    88,   384,    89,   503,    90,   363,
+     364,   506,   507,   369,   509,   363,   364,   510,   511,   512,
+     513,   365,   514,   366,   369,   367,   515,   516,   368,   532,
+     517,    22,   518,   365,   385,   366,   369,   367,   519,   520,
+     368,   521,   522,   523,   365,   386,   366,   534,   367,   537,
+     538,   368,   365,   240,   366,   321,   367,   387,   365,   368,
+     366,   530,   367,   462,   369,   368,   535,   452,   453,   301,
+     463,     0,   454,   455,     0,     0,   369,     0,     0,     0,
+       0,     0,     0,     0,     0,   388,     0,   369,     0,     0,
+       0,   456,   457,     0,     0,   369,     0,   389,     0,     0,
+       0,   369,     0,     0,     0,     0,     0,     0,   390,     0,
+       4,     0,     0,     0,     0,     0,   391,     0,     0,     0,
+       0,     0,   392,   458,     5,     6,     7,     8,     9,    10,
+       0,     0,     0,     0,    11,    12,    13,    14,    15,    16,
+      17,    18,   172,   173,   174,   175,   176,   177,     0,   178,
+     179,   180,   181,   182,   459,   435,   436,   437,   438,   440,
+     441,   442,   443,   460,   427,   428,   429,   430,   431,   432,
+     170,   171,   172,   173,   174,   175,   176,   177,     0,   178,
+     179,   180,   181,   182,   316,     0,     0,     0,     0,   322,
+     323,   324,   325,   326,   327,   328,   329,   330,   171,   172,
+     173,   174,   175,   176,   177,     0,   178,   179,   180,   181,
+     182
 };
 
 static const yytype_int16 yycheck[] =
 {
-      33,   107,   306,   109,    36,    16,   117,   118,    41,    33,
-      23,    44,    45,   117,    47,    23,     0,    48,     5,     6,
-       7,     8,     9,    10,    11,    12,    21,    14,    15,    16,
-      17,    18,    40,   117,   118,    68,    44,     5,     6,     7,
-       8,     9,    10,    11,    12,    21,    14,    15,    16,    17,
-      18,    83,    84,    85,    86,    87,    88,   119,    69,    72,
-     122,    69,    95,    96,    72,     5,     6,     7,     8,     9,
-      10,    11,    12,    21,    14,    15,    16,    17,    18,     5,
-       6,     7,     8,     9,    10,    11,    12,   118,    14,    15,
-      16,    17,    18,   117,     7,     8,     9,    10,    11,    12,
-     117,    14,    15,    16,    17,    18,   139,   140,   141,   142,
-     143,   144,   145,   146,   147,   148,   149,   150,   151,   225,
-     153,   132,   426,   117,   132,   117,   122,   121,   119,   121,
-     125,   122,   165,   166,   121,   126,   169,   124,     5,     6,
-       7,     8,     9,    10,    11,    12,   121,    14,    15,    16,
-      17,    18,    16,    17,    18,   163,   124,    50,    51,    52,
-      53,    54,    55,    56,    57,    58,   272,   273,     5,     6,
-       7,     8,     9,    10,    11,    12,    21,    14,    15,    16,
-      17,    18,   117,   123,   217,    21,   121,   220,    35,    36,
-      37,    38,    39,    40,   117,   121,     5,     6,     7,     8,
-       9,    10,    11,    12,   119,    14,    15,    16,    17,    18,
-     111,   112,   113,   114,   115,   116,   249,     5,     6,     7,
-       8,     9,    10,    11,    12,   119,    14,    15,    16,    17,
-      18,    21,   125,    14,    15,    16,    17,    18,   271,   117,
-     117,   252,    21,   121,    21,    24,     5,     6,     7,     8,
-       9,    10,    11,    12,   121,    14,    15,    16,    17,    18,
-       5,     6,     7,     8,     9,    10,    11,    12,   117,    14,
-      15,    16,    17,    18,    43,    44,     5,     6,     7,     8,
-       9,    10,    11,    12,   121,    14,    15,    16,    17,    18,
-      21,   324,   102,   103,   104,   105,     5,     6,     7,     8,
-       9,    10,    11,    12,   410,    14,    15,    16,    17,    18,
-      58,   120,    60,    61,    62,    63,    64,    65,    66,    67,
-      68,    69,    89,    90,    91,    92,    93,    58,    11,    60,
-      13,    62,   120,    21,    65,   106,   107,   108,   109,    15,
-      11,    12,    21,    21,    20,    21,    22,    23,    24,    25,
-      26,    27,    28,    29,    21,    31,    21,    33,   117,    35,
-      36,    37,    38,    39,    40,    41,    42,    43,    44,    21,
-     101,    21,   117,    49,    21,    21,   409,   125,    21,    21,
-      21,    21,    21,    59,    60,   117,    62,    21,   117,    21,
-     117,   117,     4,    24,   125,    71,    72,    73,    74,    75,
-      76,    77,    78,    79,    80,    81,    82,    21,   117,    20,
-      15,    20,   122,     4,    21,    20,    21,    22,    23,    24,
-      25,    26,    27,    28,    29,   124,    31,   124,    33,   124,
-      35,    36,    37,    38,    39,    40,    41,    42,    43,    44,
-     124,   117,   124,   119,    49,   119,   121,   124,   124,   125,
-     120,   124,   124,   117,    59,    60,   124,    62,    94,    95,
-      96,    97,    98,    99,   100,   101,    71,    72,    73,    74,
-      75,    76,    77,    78,    79,    80,    81,    82,   123,    15,
-     124,    32,   119,   121,    20,    21,    22,    23,    24,    25,
-      26,    27,    28,    29,   124,    31,   124,    33,    34,   124,
-     124,   122,   121,    21,    20,    41,    42,    43,    44,    24,
-      20,   124,   117,    49,   119,   117,   120,   123,   121,   124,
-     120,    20,    15,    59,    60,    20,    62,    20,    21,    20,
-      20,    24,    25,    20,   117,    71,    72,    73,    74,    75,
-      76,    77,    78,    79,    80,    81,    82,    21,    15,    21,
-      43,    44,    20,    20,    21,    22,    23,    24,    25,    26,
-      27,    28,    29,    20,    31,   110,    33,    20,    24,    24,
-      70,   117,    21,   117,    41,    42,    43,    44,   117,   117,
-      21,   117,    49,   119,    21,   117,   117,   117,   124,   117,
-      21,    15,    59,    60,   117,    62,    20,    21,    21,    21,
-      24,    25,    12,   117,    71,    72,    73,    74,    75,    76,
-      77,    78,    79,    80,    81,    82,   117,    21,   120,    43,
-      44,    58,    12,    60,   117,    62,   119,    58,    65,    60,
-      21,    62,   117,   117,    65,    58,    58,    60,    60,    62,
-      62,   117,    65,    65,   117,    21,    21,   117,   117,   226,
-     117,   117,   119,   117,    58,   117,    60,   124,    62,   117,
-      24,    65,    24,   117,   101,   117,   117,    58,    21,    60,
-     101,    62,   117,   117,    65,   117,    21,   117,   101,   101,
-      24,   117,    58,    58,    60,    60,    62,    62,   125,    65,
-      65,   117,   117,   132,   125,   119,   117,   101,   117,   117,
-     117,   117,   125,   125,   117,    58,   117,    60,   117,    62,
-     101,   117,    65,    58,   117,    60,   117,    62,    20,    21,
-      65,   125,    24,    25,    46,   101,   101,     6,     7,     8,
-       9,    10,    11,    12,   125,    14,    15,    16,    17,    18,
-     277,    43,    44,   306,   306,    -1,    -1,    -1,   101,   125,
-     125,    -1,   418,   230,    -1,    -1,   101,   234,   235,   236,
-     237,   238,   239,   240,   241,   242,    -1,    -1,    70,    -1,
-      -1,    -1,   125,    -1,    -1,    -1,    -1,    -1,    -1,    -1,
-     125,     5,     6,     7,     8,     9,    10,    11,    12,    -1,
-      14,    15,    16,    17,    18,    -1,    -1,    -1,    -1,   101,
-     102,   103,   104,   105,   106,   107,   108,   109,   110,   111,
-     112,   113,   114,   115,   116,    35,    36,    37,    38,    39,
-      40,    -1,    -1,    -1,    -1,    45,    46,    47,     9,    10,
-      11,    12,    -1,    14,    15,    16,    17,    18
+      54,   136,   151,   138,    22,   373,    38,    21,    62,    38,
+      15,    65,    66,    15,    68,    46,    47,    48,    34,     0,
+      25,    26,    21,    25,    26,    21,    22,    54,    21,    61,
+      21,    21,    22,    65,    25,    89,    67,     5,     6,     7,
+       8,     9,    10,    11,    12,   123,    14,    15,    16,    17,
+      18,    36,    37,    38,    39,    40,    41,    21,    90,   124,
+     125,    93,   124,   125,    93,   130,   125,   132,   130,   123,
+     124,   130,    90,     5,     6,     7,     8,     9,    10,    11,
+      12,   124,    14,    15,    16,    17,    18,   130,    21,     5,
+       6,     7,     8,     9,    10,    11,    12,   124,    14,    15,
+      16,    17,    18,    11,    15,    13,   123,   123,    21,    20,
+      21,    21,   129,     9,    25,    26,   170,   171,   172,   173,
+     174,   175,   176,   177,   178,   179,   180,   181,   182,   131,
+     184,   163,   128,    44,    45,   128,   123,   505,    21,    22,
+     123,   276,   129,   128,   130,   163,   129,   123,   127,   203,
+     204,   129,   206,   129,   208,   129,   187,   131,   127,   190,
+      16,    17,    18,   131,    14,    15,    16,    17,    18,   201,
+       5,     6,     7,     8,     9,    10,    11,    12,     9,    14,
+      15,    16,    17,    18,     9,     5,     6,     7,     8,     9,
+      10,    11,    12,   342,    14,    15,    16,    17,    18,   131,
+     123,   336,   337,   338,    95,    96,    97,    98,    99,   263,
+     264,   127,   266,   129,   125,   269,     5,     6,     7,     8,
+       9,    10,    11,    12,    25,    14,    15,    16,    17,    18,
+       5,     6,     7,     8,     9,    10,    11,    12,    21,    14,
+      15,    16,    17,    18,   123,   124,     5,     6,     7,     8,
+       9,    10,    11,    12,   308,    14,    15,    16,    17,    18,
+       5,     6,     7,     8,     9,    10,    11,    12,    21,    14,
+      15,    16,    17,    18,    36,    37,    38,    39,    40,    41,
+     123,   335,    21,    56,    57,    58,    59,    60,    61,    62,
+      63,    64,   125,   311,   129,     5,     6,     7,     8,     9,
+      10,    11,    12,   125,    14,    15,    16,    17,    18,   129,
+       5,     6,     7,     8,     9,    10,    11,    12,   123,    14,
+      15,    16,    17,    18,     5,     6,     7,     8,     9,    10,
+      11,    12,   123,    14,    15,    16,    17,    18,   123,   124,
+     129,   395,   108,   109,   110,   111,    21,    37,   112,   113,
+     114,   115,   127,    21,   489,   128,    21,    22,    21,     5,
+       6,     7,     8,     9,    10,    11,    12,   126,    14,    15,
+      16,    17,    18,     5,     6,     7,     8,     9,    10,    11,
+      12,   126,    14,    15,    16,    17,    18,    15,    21,    22,
+      44,    45,    20,    21,    25,    26,    21,    25,    26,    89,
+      90,    91,    92,    93,    94,    22,   117,   118,   119,   120,
+     121,   122,    21,   123,    17,    18,    44,    45,   123,    36,
+      37,    38,    39,    40,    41,    21,    21,    21,   123,    46,
+      47,    48,    49,    50,   488,    21,    22,    21,    21,    15,
+      21,    21,   123,    21,    20,    21,    22,    23,    24,    25,
+      26,    27,    28,    29,    30,    21,    32,    21,    34,   123,
+      36,    37,    38,    39,    40,    41,    42,    43,    44,    45,
+      46,    47,    48,    49,    50,   123,     4,   123,    64,    55,
+      66,   131,    68,   130,    11,    71,   129,    11,    21,    65,
+      66,   123,    68,    34,    20,   123,     4,   125,    20,    22,
+      21,    77,    78,    79,    80,    81,    82,    83,    84,    85,
+      86,    87,    88,    36,    37,    38,    39,    40,    41,    21,
+      64,   107,    66,    67,    68,    69,    70,    71,    72,    73,
+      74,    75,     9,    10,    11,    12,   127,    14,    15,    16,
+      17,    18,   128,    25,   129,   127,   125,   123,    15,   125,
+     127,   127,   128,    20,    21,    22,    23,    24,    25,    26,
+      27,    28,    29,    30,   127,    32,   127,    34,   127,    36,
+      37,    38,    39,    40,    41,    42,    43,    44,    45,    46,
+      47,    48,    49,    50,   128,   127,   123,   127,    55,   100,
+     101,   102,   103,   104,   105,   106,   107,   127,    65,    66,
+     129,    68,   127,    21,    33,    21,    20,   127,   127,   127,
+      77,    78,    79,    80,    81,    82,    83,    84,    85,    86,
+      87,    88,    15,   127,   129,   126,   125,    20,    21,   125,
+      23,    24,    25,    26,    27,    28,    29,    30,    20,    32,
+     131,    34,    35,    21,   123,    11,    20,   130,   126,    42,
+      43,    44,    45,   127,     4,   123,   123,   126,   125,   129,
+     127,   126,    55,   126,   130,   123,   123,    20,   123,    21,
+      22,    20,    65,    66,    20,    68,    20,    20,   116,    21,
+      21,    20,    20,    20,    77,    78,    79,    80,    81,    82,
+      83,    84,    85,    86,    87,    88,    15,    25,    21,    22,
+      25,    20,    21,    76,    23,    24,    25,    26,    27,    28,
+      29,    30,    64,    32,    66,    34,    68,   123,   123,    71,
+     123,    21,   123,    42,    43,    44,    45,    21,    22,    21,
+     123,    21,   125,   123,   127,   123,    55,   123,    21,    22,
+     123,    64,   123,    66,   123,    68,    65,    66,    71,    68,
+      21,    22,   123,   123,   123,   107,   123,    12,    77,    78,
+      79,    80,    81,    82,    83,    84,    85,    86,    87,    88,
+      64,   126,    66,    12,    68,   123,   128,    71,    21,    22,
+      25,    64,    23,    66,   107,    68,   278,   123,    71,   123,
+      21,    22,   123,    64,   123,    66,   123,    68,    25,   123,
+      71,    21,    22,   123,   123,   128,   125,   123,   127,    21,
+      22,   123,   123,   107,   123,    21,    22,   123,   123,   123,
+     123,    64,   123,    66,   107,    68,   123,   123,    71,    25,
+     123,     2,   123,    64,   128,    66,   107,    68,   123,   123,
+      71,   123,   123,   123,    64,   128,    66,   123,    68,   123,
+     123,    71,    64,   163,    66,   286,    68,   128,    64,    71,
+      66,   497,    68,   373,   107,    71,   526,    20,    21,   263,
+     373,    -1,    25,    26,    -1,    -1,   107,    -1,    -1,    -1,
+      -1,    -1,    -1,    -1,    -1,   128,    -1,   107,    -1,    -1,
+      -1,    44,    45,    -1,    -1,   107,    -1,   128,    -1,    -1,
+      -1,   107,    -1,    -1,    -1,    -1,    -1,    -1,   128,    -1,
+      22,    -1,    -1,    -1,    -1,    -1,   128,    -1,    -1,    -1,
+      -1,    -1,   128,    76,    36,    37,    38,    39,    40,    41,
+      -1,    -1,    -1,    -1,    46,    47,    48,    49,    50,    51,
+      52,    53,     7,     8,     9,    10,    11,    12,    -1,    14,
+      15,    16,    17,    18,   107,   108,   109,   110,   111,   112,
+     113,   114,   115,   116,   117,   118,   119,   120,   121,   122,
+       5,     6,     7,     8,     9,    10,    11,    12,    -1,    14,
+      15,    16,    17,    18,   282,    -1,    -1,    -1,    -1,   287,
+     288,   289,   290,   291,   292,   293,   294,   295,     6,     7,
+       8,     9,    10,    11,    12,    -1,    14,    15,    16,    17,
+      18
 };
 
 /* YYSTOS[STATE-NUM] -- The symbol kind of the accessing symbol of
    state STATE-NUM.  */
 static const yytype_uint8 yystos[] =
 {
-       0,   128,   129,     0,    35,    36,    37,    38,    39,    40,
-      45,    46,    47,   130,   131,   132,   138,   139,   140,    21,
-     133,   133,   133,   135,   140,    21,   141,   117,   117,   118,
-     117,    48,   134,    15,    20,    21,    22,    23,    24,    25,
-      26,    27,    28,    29,    31,    33,    34,    41,    42,    43,
-      44,    49,    59,    60,    62,    71,    72,    73,    74,    75,
-      76,    77,    78,    79,    80,    81,    82,   117,   119,   124,
-     136,   142,   143,   144,   147,   148,   149,   150,   151,   156,
-     161,   165,   187,   188,   189,   192,   117,   122,   121,    21,
-      21,   117,    21,   189,   192,   119,   122,   126,   119,   119,
-      21,   192,   193,   189,   194,    21,   117,   189,   192,   189,
-     139,   117,   189,   117,    21,    21,    21,    21,    21,    21,
-      21,    21,    21,    21,    21,    21,    21,    21,    21,    21,
-     189,   140,   145,   146,   147,   117,   147,   117,   117,     5,
-       6,     7,     8,     9,    10,    11,    12,    14,    15,    16,
-      17,    18,   117,     4,    24,    21,   189,   190,   191,   189,
-      20,    20,   117,   121,   117,   121,    33,   117,   144,     4,
-     144,    21,   117,   124,   124,   124,   124,   124,   119,    36,
-      83,    84,    85,    86,    87,    88,   182,   124,   124,   124,
-     124,   124,   124,   124,   124,   124,   120,   117,   125,   146,
-     189,   189,   189,   189,   189,   189,   189,   189,   189,   189,
-     189,   189,   189,   189,   123,   122,   120,   121,   123,   121,
-     121,   192,   189,   189,   189,    32,   119,   152,   157,   168,
-     170,   162,    21,    20,   166,   167,   169,   171,   172,   173,
-     174,   175,   176,   117,    24,   189,    20,   189,   117,   121,
-     144,   137,   138,   153,   158,   177,   177,   163,   120,   117,
-     177,   177,   177,   177,   177,   177,   177,   177,   177,   123,
-     121,   121,   189,   120,    50,    51,    52,    53,    54,    55,
-      56,    57,    58,   125,   154,    58,    60,    61,    62,    63,
-      64,    65,    66,    67,    68,    69,   125,   159,    21,    58,
-      60,    62,    65,   101,   125,   178,   179,   125,    21,   125,
-     164,    11,    13,   125,   125,   125,   125,   125,   125,   125,
-     125,   125,    20,   189,   121,   144,   144,    89,    90,    91,
-      92,    93,   181,    20,    20,   182,    20,    20,    94,    95,
-      96,    97,    98,    99,   100,   101,   155,   183,    43,    44,
-      21,   117,    21,    20,    20,   111,   112,   113,   114,   115,
-     116,   160,   186,   102,   103,   104,   105,   184,   106,   107,
-     108,   109,   185,   110,    24,    24,    20,    70,   117,   117,
-      20,    21,    24,    25,    43,    44,    70,   101,   110,   180,
-     184,   185,   186,   117,    21,    24,   117,    21,    21,   117,
-     117,   117,   117,   117,   117,   117,   117,   117,   120,   121,
-     189,   117,   117,   117,   117,   117,   117,   117,   121,   117,
-     117,    12,    12,   117,   117,   117,   121,   117,   117,    24,
-     117,   117,   117,   117,   117,   117,   117,   117,   117,   117,
-     117,   117,   117,   117,   189,   144,   183,    24,    24,   186,
-     117,   120,   117,   117
+       0,   134,   135,     0,    22,    36,    37,    38,    39,    40,
+      41,    46,    47,    48,    49,    50,    51,    52,    53,   136,
+     137,   138,   145,   146,   147,   154,    21,   155,    21,    21,
+      21,    21,    21,    21,    22,   140,   140,   140,   142,   154,
+     155,   123,   130,   129,   127,   127,     9,     9,     9,   123,
+     124,   123,    54,   141,    15,    20,    21,    23,    24,    25,
+      26,    27,    28,    29,    30,    32,    34,    35,    42,    43,
+      44,    45,    55,    65,    66,    68,    77,    78,    79,    80,
+      81,    82,    83,    84,    85,    86,    87,    88,   123,   125,
+     127,   143,   156,   157,   158,   161,   162,   163,   164,   168,
+     173,   178,   182,   204,   205,   206,   209,   123,    25,    21,
+     148,   149,   146,   146,   146,    21,    22,    21,   123,    21,
+     206,   209,   124,   125,   130,   132,   125,   125,    21,   209,
+     210,   206,   211,    21,    22,   123,   206,   209,   206,    22,
+     146,   123,   206,   123,    21,    21,    21,    21,    21,    21,
+      21,    22,    21,    21,    21,    21,    21,    21,    21,    21,
+      21,   206,   154,   159,   160,   161,   123,   161,   123,   123,
+       5,     6,     7,     8,     9,    10,    11,    12,    14,    15,
+      16,    17,    18,   123,     4,   131,   130,   150,   152,    11,
+     129,    11,    21,   206,   207,   208,   206,    20,    20,   124,
+     123,   129,   123,   129,    34,   123,    34,   158,     4,   158,
+      21,    21,   123,   127,   127,   127,   127,   127,   125,    37,
+      89,    90,    91,    92,    93,    94,   199,   199,   127,   127,
+     127,   127,   127,   127,   127,   127,   127,   126,   123,   128,
+     160,   206,   206,   206,   206,   206,   206,   206,   206,   206,
+     206,   206,   206,   206,   206,    25,   128,   146,   151,    21,
+     128,   153,   146,   125,   130,   126,   129,   131,   129,   129,
+      21,   209,   206,   206,   206,   206,    33,   125,   125,   169,
+     174,   185,   187,   179,    21,    20,    20,   183,   184,   186,
+     188,   189,   190,   191,   192,   193,   123,   131,    21,   123,
+      11,   207,   206,   206,    20,   206,   123,   123,   129,   158,
+     144,   145,   144,   170,   175,   194,   194,   180,   126,     4,
+     165,   165,   194,   194,   194,   194,   194,   194,   194,   194,
+     194,   123,   126,   131,   129,   129,   206,   126,   126,    56,
+      57,    58,    59,    60,    61,    62,    63,    64,   128,   171,
+      64,    66,    67,    68,    69,    70,    71,    72,    73,    74,
+      75,   128,   176,    21,    22,    64,    66,    68,    71,   107,
+     128,   139,   195,   196,   128,    21,    22,   128,   181,    11,
+      13,   130,   123,   123,   128,   128,   128,   128,   128,   128,
+     128,   128,   128,    20,   206,   129,   158,   158,   158,    95,
+      96,    97,    98,    99,   198,    20,    20,   199,    20,    20,
+     100,   101,   102,   103,   104,   105,   106,   107,   172,   200,
+      44,    45,    21,   123,    21,    20,    20,   117,   118,   119,
+     120,   121,   122,   177,   203,   108,   109,   110,   111,   201,
+     112,   113,   114,   115,   202,   116,    25,    25,    20,    76,
+     123,   123,    20,    21,    25,    26,    44,    45,    76,   107,
+     116,   197,   201,   202,   203,   123,    21,    25,    21,   123,
+      21,    21,    15,    25,    26,   131,   166,   167,   123,   123,
+     123,   123,   123,   123,   123,   123,   123,   126,   129,   206,
+     123,   123,   123,   123,   123,   123,   123,   129,   123,   123,
+      12,    12,   123,   123,   123,   129,   123,   123,    25,   123,
+     123,   123,   123,   123,   123,   123,   123,   123,   123,   123,
+     123,   123,   123,   123,    25,    26,   129,   131,   206,   158,
+     200,    25,    25,   203,   123,   167,   126,   123,   123
 };
 
 /* YYR1[RULE-NUM] -- Symbol kind of the left-hand side of rule RULE-NUM.  */
 static const yytype_uint8 yyr1[] =
 {
-       0,   127,   128,   129,   129,   129,   129,   130,   131,   132,
-     133,   133,   134,   134,   135,   135,   136,   137,   137,   138,
-     138,   139,   139,   139,   139,   139,   139,   140,   141,   141,
-     141,   141,   141,   142,   143,   143,   144,   145,   145,   146,
-     146,   147,   147,   147,   147,   147,   147,   147,   147,   147,
-     147,   147,   147,   147,   147,   147,   147,   147,   147,   147,
-     147,   147,   147,   147,   147,   147,   148,   148,   149,   149,
-     150,   152,   151,   153,   153,   154,   154,   154,   154,   154,
-     154,   154,   154,   154,   154,   155,   155,   157,   156,   158,
-     158,   159,   159,   159,   159,   159,   159,   159,   159,   159,
-     159,   159,   160,   160,   162,   161,   163,   163,   164,   164,
-     166,   165,   167,   165,   168,   165,   169,   165,   170,   165,
-     171,   165,   172,   165,   173,   165,   174,   165,   175,   165,
-     176,   165,   177,   177,   178,   178,   178,   178,   178,   178,
-     179,   179,   179,   179,   179,   179,   180,   180,   180,   180,
-     180,   180,   180,   181,   181,   181,   181,   181,   182,   182,
-     182,   182,   182,   182,   182,   183,   183,   183,   183,   183,
-     183,   183,   183,   184,   184,   184,   184,   185,   185,   185,
-     185,   186,   186,   186,   186,   186,   186,   187,   188,   189,
-     189,   189,   189,   189,   189,   189,   189,   189,   189,   189,
-     189,   189,   189,   189,   189,   189,   189,   189,   189,   189,
-     189,   190,   190,   191,   191,   192,   192,   193,   193,   194,
-     194
+       0,   133,   134,   135,   135,   135,   135,   136,   137,   138,
+     139,   139,   140,   140,   140,   140,   141,   141,   142,   142,
+     143,   143,   144,   144,   145,   145,   146,   146,   146,   146,
+     146,   146,   148,   147,   149,   147,   147,   147,   147,   150,
+     150,   151,   152,   152,   153,   154,   154,   154,   155,   155,
+     155,   155,   155,   156,   157,   157,   158,   159,   159,   160,
+     160,   161,   161,   161,   161,   161,   161,   161,   161,   161,
+     161,   161,   161,   161,   161,   161,   161,   161,   161,   161,
+     161,   161,   161,   161,   161,   161,   161,   162,   162,   163,
+     163,   164,   164,   165,   165,   165,   166,   166,   167,   167,
+     167,   167,   169,   168,   170,   170,   171,   171,   171,   171,
+     171,   171,   171,   171,   171,   171,   172,   172,   174,   173,
+     175,   175,   176,   176,   176,   176,   176,   176,   176,   176,
+     176,   176,   176,   177,   177,   179,   178,   180,   180,   181,
+     181,   181,   183,   182,   184,   182,   185,   182,   186,   182,
+     187,   182,   188,   182,   189,   182,   190,   182,   191,   182,
+     192,   182,   193,   182,   194,   194,   195,   195,   195,   195,
+     195,   195,   196,   196,   196,   196,   196,   196,   197,   197,
+     197,   197,   197,   197,   197,   198,   198,   198,   198,   198,
+     199,   199,   199,   199,   199,   199,   199,   200,   200,   200,
+     200,   200,   200,   200,   200,   201,   201,   201,   201,   202,
+     202,   202,   202,   203,   203,   203,   203,   203,   203,   204,
+     205,   206,   206,   206,   206,   206,   206,   206,   206,   206,
+     206,   206,   206,   206,   206,   206,   206,   206,   206,   206,
+     206,   206,   206,   206,   207,   207,   208,   208,   209,   209,
+     209,   209,   210,   210,   211,   211
 };
 
 /* YYR2[RULE-NUM] -- Number of symbols on the right-hand side of rule RULE-NUM.  */
 static const yytype_int8 yyr2[] =
 {
        0,     2,     4,     0,     2,     2,     2,     3,     3,     4,
-       1,     3,     0,     2,     3,     0,     7,     1,     0,     3,
-       2,     1,     1,     1,     1,     1,     1,     2,     3,     6,
+       1,     1,     1,     1,     3,     3,     0,     2,     3,     0,
+       7,     7,     1,     0,     3,     2,     1,     1,     1,     1,
+       1,     1,     0,     6,     0,     6,     5,     7,     5,     2,
+       0,     3,     2,     0,     2,     2,     2,     1,     3,     6,
        1,     4,     0,     1,     2,     1,     3,     2,     1,     1,
        2,     1,     1,     1,     1,     1,     1,     1,     2,     2,
-       4,     1,     3,     5,     7,     9,     3,     3,     5,     3,
-       2,     3,     2,     2,     2,     1,     3,     2,     8,     8,
-       5,     0,     7,     2,     0,     3,     3,     3,     3,     3,
-       3,     3,     3,     3,     5,     3,     1,     0,     7,     2,
-       0,     3,     3,     3,     3,     3,     4,     3,     3,     5,
-       3,     3,     3,     1,     0,     7,     2,     0,     3,     3,
+       4,     1,     3,     5,     7,     9,     3,     3,     5,     5,
+       3,     2,     3,     2,     2,     2,     1,     3,     2,     8,
+       8,     6,     6,     0,     4,     3,     1,     3,     1,     1,
+       2,     2,     0,     7,     2,     0,     3,     3,     3,     3,
+       3,     3,     3,     3,     3,     5,     3,     1,     0,     7,
+       2,     0,     3,     3,     3,     3,     3,     4,     3,     3,
+       5,     3,     3,     3,     1,     0,     7,     2,     0,     3,
+       3,     3,     0,     7,     0,     7,     0,     7,     0,     7,
        0,     7,     0,     7,     0,     7,     0,     7,     0,     7,
-       0,     7,     0,     7,     0,     7,     0,     7,     0,     7,
-       0,     7,     2,     0,     3,     3,     3,     3,     3,     3,
+       0,     7,     0,     7,     2,     0,     3,     3,     3,     3,
+       3,     3,     1,     1,     1,     1,     1,     1,     1,     1,
        1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
        1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
        1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
-       1,     1,     1,     1,     1,     1,     1,     1,     1,     1,
-       1,     1,     1,     1,     1,     1,     1,     8,    10,     3,
-       3,     3,     3,     3,     3,     3,     3,     3,     3,     3,
-       3,     3,     2,     3,     4,     1,     1,     1,     1,     1,
-       1,     1,     0,     3,     1,     1,     4,     3,     1,     3,
-       1
+       1,     1,     1,     1,     1,     1,     1,     1,     1,     8,
+      10,     3,     3,     3,     3,     3,     3,     3,     3,     3,
+       3,     3,     3,     3,     2,     3,     4,     6,     1,     1,
+       1,     1,     1,     1,     1,     0,     3,     1,     1,     4,
+       3,     6,     3,     1,     3,     1
 };
 
 
@@ -1964,7 +2058,7 @@ yyreduce:
   switch (yyn)
     {
   case 2: /* PROGRAMME_RULE: MODULE_PREAMBLE_RULE DECLARATION_STATEMENT_LIST_RULE FUNCTION_LIST_RULE LOGIC_BLOCK  */
-#line 238 "scanner_parser/parser.yy"
+#line 244 "scanner_parser/parser.yy"
     {
         AST_MODULE_PREAMBLE *preamble = shorthand_ensure_module_preamble((yylsp[-3]));
         if (preamble->hasAnyDeclaration() && !preamble->hasModule()) {
@@ -1977,17 +2071,17 @@ yyreduce:
         (yyval.program) = located(new AST_PROGRAM((yyvsp[-2].decl_block),(yyvsp[-1].functions),(yyvsp[0].code_block)), (yyloc));
         main_program = (yyval.program);
     }
-#line 1981 "parser.tab.cc"
+#line 2075 "parser.tab.cc"
     break;
 
   case 3: /* MODULE_PREAMBLE_RULE: %empty  */
-#line 252 "scanner_parser/parser.yy"
+#line 258 "scanner_parser/parser.yy"
              { shorthand_ensure_module_preamble((yyloc)); }
-#line 1987 "parser.tab.cc"
+#line 2081 "parser.tab.cc"
     break;
 
   case 7: /* PACKAGE_DECLARATION: PACKAGE MODULE_PATH ';'  */
-#line 258 "scanner_parser/parser.yy"
+#line 264 "scanner_parser/parser.yy"
     {
         AST_MODULE_PREAMBLE *preamble = shorthand_ensure_module_preamble((yyloc));
         if (preamble->hasPackage()) {
@@ -2002,11 +2096,11 @@ yyreduce:
         }
         preamble->setPackage(current_module_path, shorthand_range((yyloc)));
     }
-#line 2006 "parser.tab.cc"
+#line 2100 "parser.tab.cc"
     break;
 
   case 8: /* MODULE_DECLARATION: MODULE MODULE_PATH ';'  */
-#line 274 "scanner_parser/parser.yy"
+#line 280 "scanner_parser/parser.yy"
     {
         AST_MODULE_PREAMBLE *preamble = shorthand_ensure_module_preamble((yyloc));
         if (preamble->hasModule()) {
@@ -2021,11 +2115,11 @@ yyreduce:
         }
         preamble->setModule(current_module_path, shorthand_range((yyloc)));
     }
-#line 2025 "parser.tab.cc"
+#line 2119 "parser.tab.cc"
     break;
 
   case 9: /* IMPORT_DECLARATION: IMPORT MODULE_PATH IMPORT_ALIAS_OPT ';'  */
-#line 290 "scanner_parser/parser.yy"
+#line 296 "scanner_parser/parser.yy"
     {
         AST_MODULE_PREAMBLE *preamble = shorthand_ensure_module_preamble((yyloc));
         if (!preamble->hasModule()) {
@@ -2045,1023 +2139,1228 @@ yyreduce:
         }
         preamble->addImport(current_module_path, current_import_alias, shorthand_range((yyloc)));
     }
-#line 2049 "parser.tab.cc"
+#line 2143 "parser.tab.cc"
     break;
 
-  case 10: /* MODULE_PATH: IDENTIFIER  */
-#line 311 "scanner_parser/parser.yy"
+  case 10: /* IDENT_TOKEN: IDENTIFIER  */
+#line 317 "scanner_parser/parser.yy"
+                 { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 2149 "parser.tab.cc"
+    break;
+
+  case 11: /* IDENT_TOKEN: TYPE_IDENTIFIER  */
+#line 318 "scanner_parser/parser.yy"
+                      { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 2155 "parser.tab.cc"
+    break;
+
+  case 12: /* MODULE_PATH: IDENTIFIER  */
+#line 321 "scanner_parser/parser.yy"
                  { current_module_path = string((yyvsp[0].string_val)); }
-#line 2055 "parser.tab.cc"
+#line 2161 "parser.tab.cc"
     break;
 
-  case 11: /* MODULE_PATH: MODULE_PATH '.' IDENTIFIER  */
-#line 312 "scanner_parser/parser.yy"
-                                 { current_module_path += "."; current_module_path += string((yyvsp[0].string_val)); }
-#line 2061 "parser.tab.cc"
+  case 13: /* MODULE_PATH: TYPE_IDENTIFIER  */
+#line 322 "scanner_parser/parser.yy"
+                      { current_module_path = string((yyvsp[0].string_val)); }
+#line 2167 "parser.tab.cc"
     break;
 
-  case 12: /* IMPORT_ALIAS_OPT: %empty  */
-#line 315 "scanner_parser/parser.yy"
-             { current_import_alias.clear(); }
-#line 2067 "parser.tab.cc"
-    break;
-
-  case 13: /* IMPORT_ALIAS_OPT: AS IDENTIFIER  */
-#line 316 "scanner_parser/parser.yy"
-                    { current_import_alias = string((yyvsp[0].string_val)); }
-#line 2073 "parser.tab.cc"
-    break;
-
-  case 14: /* FUNCTION_LIST_RULE: FUNCTION_LIST_RULE FUNCTION_RULE ';'  */
-#line 319 "scanner_parser/parser.yy"
-                                           { (yyval.functions)=(yyvsp[-2].functions); (yyval.functions)->push_back((yyvsp[-1].function)); located((yyval.functions), (yyloc)); }
-#line 2079 "parser.tab.cc"
-    break;
-
-  case 15: /* FUNCTION_LIST_RULE: %empty  */
-#line 320 "scanner_parser/parser.yy"
-             { (yyval.functions)=located(new AST_FUNCTION_LIST_RULE(), (yyloc)); }
-#line 2085 "parser.tab.cc"
-    break;
-
-  case 16: /* FUNCTION_RULE: DEF ShortType IDENTIFIER '(' FUNCTION_PARAMETER_LIST_RULE ')' STATEMENT_BLOCK_RULE  */
+  case 14: /* MODULE_PATH: MODULE_PATH '.' IDENTIFIER  */
 #line 323 "scanner_parser/parser.yy"
-    { (yyvsp[0].block_statement)->setLexicalScope(false); (yyval.function)=located(new AST_FUNCTION_RULE((yyvsp[-5].type),(yyvsp[-4].string_val),(yyvsp[-2].decl_block),(yyvsp[0].block_statement)), (yyloc)); }
-#line 2091 "parser.tab.cc"
+                                 { current_module_path += "."; current_module_path += string((yyvsp[0].string_val)); }
+#line 2173 "parser.tab.cc"
     break;
 
-  case 17: /* FUNCTION_PARAMETER_LIST_RULE: DECLARATION_STATEMENT_LIST_RULE  */
-#line 326 "scanner_parser/parser.yy"
-                                      { (yyval.decl_block)=(yyvsp[0].decl_block); }
-#line 2097 "parser.tab.cc"
+  case 15: /* MODULE_PATH: MODULE_PATH '.' TYPE_IDENTIFIER  */
+#line 324 "scanner_parser/parser.yy"
+                                      { current_module_path += "."; current_module_path += string((yyvsp[0].string_val)); }
+#line 2179 "parser.tab.cc"
     break;
 
-  case 18: /* FUNCTION_PARAMETER_LIST_RULE: %empty  */
+  case 16: /* IMPORT_ALIAS_OPT: %empty  */
 #line 327 "scanner_parser/parser.yy"
-             { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); }
-#line 2103 "parser.tab.cc"
+             { current_import_alias.clear(); }
+#line 2185 "parser.tab.cc"
     break;
 
-  case 19: /* DECLARATION_STATEMENT_LIST_RULE: DECLARATION_STATEMENT_LIST_RULE DECLARATION_STATEMENT_RULE ';'  */
-#line 330 "scanner_parser/parser.yy"
-                                                                     { (yyval.decl_block)=(yyvsp[-2].decl_block); (yyval.decl_block)->push_back((yyvsp[-1].decl_block)); located((yyval.decl_block), (yyloc)); }
-#line 2109 "parser.tab.cc"
+  case 17: /* IMPORT_ALIAS_OPT: AS IDENTIFIER  */
+#line 328 "scanner_parser/parser.yy"
+                    { current_import_alias = string((yyvsp[0].string_val)); }
+#line 2191 "parser.tab.cc"
     break;
 
-  case 20: /* DECLARATION_STATEMENT_LIST_RULE: DECLARATION_STATEMENT_RULE ';'  */
+  case 18: /* FUNCTION_LIST_RULE: FUNCTION_LIST_RULE FUNCTION_RULE ';'  */
 #line 331 "scanner_parser/parser.yy"
-                                     { (yyval.decl_block)=(yyvsp[-1].decl_block); located((yyval.decl_block), (yyloc)); }
-#line 2115 "parser.tab.cc"
+                                           { (yyval.functions)=(yyvsp[-2].functions); (yyval.functions)->push_back((yyvsp[-1].function)); located((yyval.functions), (yyloc)); }
+#line 2197 "parser.tab.cc"
     break;
 
-  case 21: /* ShortType: INT  */
-#line 333 "scanner_parser/parser.yy"
-               {(yyval.type)=ShortType::Int;}
-#line 2121 "parser.tab.cc"
+  case 19: /* FUNCTION_LIST_RULE: %empty  */
+#line 332 "scanner_parser/parser.yy"
+             { (yyval.functions)=located(new AST_FUNCTION_LIST_RULE(), (yyloc)); }
+#line 2203 "parser.tab.cc"
     break;
 
-  case 22: /* ShortType: FLOAT  */
-#line 333 "scanner_parser/parser.yy"
-                                            {(yyval.type)=ShortType::Float;}
-#line 2127 "parser.tab.cc"
-    break;
-
-  case 23: /* ShortType: DOUBLE  */
-#line 333 "scanner_parser/parser.yy"
-                                                                            {(yyval.type)=ShortType::Float;}
-#line 2133 "parser.tab.cc"
-    break;
-
-  case 24: /* ShortType: STRING  */
-#line 333 "scanner_parser/parser.yy"
-                                                                                                            {(yyval.type)=ShortType::String;}
-#line 2139 "parser.tab.cc"
-    break;
-
-  case 25: /* ShortType: VOID  */
-#line 333 "scanner_parser/parser.yy"
-                                                                                                                                           {(yyval.type)=ShortType::Void;}
-#line 2145 "parser.tab.cc"
-    break;
-
-  case 26: /* ShortType: BOOL  */
-#line 333 "scanner_parser/parser.yy"
-                                                                                                                                                                        {(yyval.type)=ShortType::Boolean;}
-#line 2151 "parser.tab.cc"
-    break;
-
-  case 27: /* DECLARATION_STATEMENT_RULE: ShortType DECLARATION_VARIABLE_LIST_RULE  */
+  case 20: /* FUNCTION_RULE: DEF ShortType IDENTIFIER '(' FUNCTION_PARAMETER_LIST_RULE ')' STATEMENT_BLOCK_RULE  */
 #line 335 "scanner_parser/parser.yy"
-                                                                     { (yyval.decl_block)=(yyvsp[0].decl_block); (yyval.decl_block)->setType((yyvsp[-1].type)); located((yyval.decl_block), (yyloc)); }
-#line 2157 "parser.tab.cc"
+    { (yyvsp[0].block_statement)->setLexicalScope(false); (yyval.function)=located(new AST_FUNCTION_RULE((yyvsp[-5].type),(yyvsp[-4].string_val),(yyvsp[-2].decl_block),(yyvsp[0].block_statement)), (yyloc)); }
+#line 2209 "parser.tab.cc"
     break;
 
-  case 28: /* DECLARATION_VARIABLE_LIST_RULE: DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER  */
-#line 338 "scanner_parser/parser.yy"
-                                                    { (yyval.decl_block)=(yyvsp[-2].decl_block); (yyval.decl_block)->push_back(string((yyvsp[0].string_val))); located((yyval.decl_block), (yyloc)); }
-#line 2163 "parser.tab.cc"
+  case 21: /* FUNCTION_RULE: DEF TYPE_IDENTIFIER IDENTIFIER '(' FUNCTION_PARAMETER_LIST_RULE ')' STATEMENT_BLOCK_RULE  */
+#line 337 "scanner_parser/parser.yy"
+    { (yyvsp[0].block_statement)->setLexicalScope(false); (yyval.function)=located(new AST_FUNCTION_RULE(string((yyvsp[-5].string_val)),(yyvsp[-4].string_val),(yyvsp[-2].decl_block),(yyvsp[0].block_statement)), (yyloc)); }
+#line 2215 "parser.tab.cc"
     break;
 
-  case 29: /* DECLARATION_VARIABLE_LIST_RULE: DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER '[' INT_LITERAL ']'  */
-#line 339 "scanner_parser/parser.yy"
-                                                                        { (yyval.decl_block)=(yyvsp[-5].decl_block); (yyval.decl_block)->push_back(string((yyvsp[-3].string_val)),(yyvsp[-1].int_val)); located((yyval.decl_block), (yyloc)); }
-#line 2169 "parser.tab.cc"
-    break;
-
-  case 30: /* DECLARATION_VARIABLE_LIST_RULE: IDENTIFIER  */
+  case 22: /* FUNCTION_PARAMETER_LIST_RULE: DECLARATION_STATEMENT_LIST_RULE  */
 #line 340 "scanner_parser/parser.yy"
-                 { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(string((yyvsp[0].string_val))); }
-#line 2175 "parser.tab.cc"
+                                      { (yyval.decl_block)=(yyvsp[0].decl_block); }
+#line 2221 "parser.tab.cc"
     break;
 
-  case 31: /* DECLARATION_VARIABLE_LIST_RULE: IDENTIFIER '[' INT_LITERAL ']'  */
+  case 23: /* FUNCTION_PARAMETER_LIST_RULE: %empty  */
 #line 341 "scanner_parser/parser.yy"
-                                     { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(string((yyvsp[-3].string_val)),(yyvsp[-1].int_val)); }
-#line 2181 "parser.tab.cc"
-    break;
-
-  case 32: /* DECLARATION_VARIABLE_LIST_RULE: %empty  */
-#line 342 "scanner_parser/parser.yy"
              { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); }
-#line 2187 "parser.tab.cc"
+#line 2227 "parser.tab.cc"
     break;
 
-  case 33: /* LOGIC_BLOCK: TOP_LEVEL_STATEMENT_LIST_RULE  */
+  case 24: /* DECLARATION_STATEMENT_LIST_RULE: DECLARATION_STATEMENT_LIST_RULE DECLARATION_STATEMENT_RULE ';'  */
+#line 344 "scanner_parser/parser.yy"
+                                                                     { (yyval.decl_block)=(yyvsp[-2].decl_block); (yyval.decl_block)->push_back((yyvsp[-1].decl_block)); located((yyval.decl_block), (yyloc)); }
+#line 2233 "parser.tab.cc"
+    break;
+
+  case 25: /* DECLARATION_STATEMENT_LIST_RULE: DECLARATION_STATEMENT_RULE ';'  */
+#line 345 "scanner_parser/parser.yy"
+                                     { (yyval.decl_block)=(yyvsp[-1].decl_block); located((yyval.decl_block), (yyloc)); }
+#line 2239 "parser.tab.cc"
+    break;
+
+  case 26: /* ShortType: INT  */
+#line 347 "scanner_parser/parser.yy"
+               {(yyval.type)=ShortType::Int;}
+#line 2245 "parser.tab.cc"
+    break;
+
+  case 27: /* ShortType: FLOAT  */
+#line 347 "scanner_parser/parser.yy"
+                                            {(yyval.type)=ShortType::Float;}
+#line 2251 "parser.tab.cc"
+    break;
+
+  case 28: /* ShortType: DOUBLE  */
+#line 347 "scanner_parser/parser.yy"
+                                                                            {(yyval.type)=ShortType::Float;}
+#line 2257 "parser.tab.cc"
+    break;
+
+  case 29: /* ShortType: STRING  */
+#line 347 "scanner_parser/parser.yy"
+                                                                                                            {(yyval.type)=ShortType::String;}
+#line 2263 "parser.tab.cc"
+    break;
+
+  case 30: /* ShortType: VOID  */
+#line 347 "scanner_parser/parser.yy"
+                                                                                                                                           {(yyval.type)=ShortType::Void;}
+#line 2269 "parser.tab.cc"
+    break;
+
+  case 31: /* ShortType: BOOL  */
+#line 347 "scanner_parser/parser.yy"
+                                                                                                                                                                        {(yyval.type)=ShortType::Boolean;}
+#line 2275 "parser.tab.cc"
+    break;
+
+  case 32: /* $@1: %empty  */
+#line 350 "scanner_parser/parser.yy"
+                            { current_composite = AST_COMPOSITE_TYPE_DECLARATION(); current_composite.kind = CompositeTypeKind::Record; current_composite.name = string((yyvsp[-1].string_val)); }
+#line 2281 "parser.tab.cc"
+    break;
+
+  case 33: /* COMPOSITE_TYPE_DECLARATION: RECORD IDENTIFIER '{' $@1 RECORD_FIELD_LIST '}'  */
 #line 351 "scanner_parser/parser.yy"
-                                           { (yyval.code_block)=located(new AST_LOGIC_BLOCK((yyvsp[0].block_statement)), (yyloc)); }
-#line 2193 "parser.tab.cc"
+      { (yyval.decl_block) = located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(current_composite); }
+#line 2287 "parser.tab.cc"
     break;
 
-  case 34: /* TOP_LEVEL_STATEMENT_LIST_RULE: TOP_LEVEL_STATEMENT_LIST_RULE EXECUTABLE_STATEMENT_RULE  */
+  case 34: /* $@2: %empty  */
+#line 352 "scanner_parser/parser.yy"
+                          { current_composite = AST_COMPOSITE_TYPE_DECLARATION(); current_composite.kind = CompositeTypeKind::Enum; current_composite.name = string((yyvsp[-1].string_val)); }
+#line 2293 "parser.tab.cc"
+    break;
+
+  case 35: /* COMPOSITE_TYPE_DECLARATION: ENUM IDENTIFIER '{' $@2 ENUM_VARIANT_LIST '}'  */
 #line 353 "scanner_parser/parser.yy"
-                                                              { (yyval.block_statement)=(yyvsp[-1].block_statement); (yyval.block_statement)->push_back((yyvsp[0].statement)); located((yyval.block_statement), (yyloc)); }
-#line 2199 "parser.tab.cc"
+      { (yyval.decl_block) = located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(current_composite); }
+#line 2299 "parser.tab.cc"
     break;
 
-  case 35: /* TOP_LEVEL_STATEMENT_LIST_RULE: EXECUTABLE_STATEMENT_RULE  */
-#line 354 "scanner_parser/parser.yy"
-                                { (yyval.block_statement)=located(new AST_STATEMENTS_BLOCK(), (yyloc)); (yyval.block_statement)->push_back((yyvsp[0].statement)); }
-#line 2205 "parser.tab.cc"
-    break;
-
-  case 36: /* STATEMENT_BLOCK_RULE: '{' STATEMENT_LIST_RULE '}'  */
+  case 36: /* COMPOSITE_TYPE_DECLARATION: OPTION IDENTIFIER LESS ShortType GREATER  */
 #line 355 "scanner_parser/parser.yy"
-                                                  { (yyval.block_statement)=(yyvsp[-1].block_statement); (yyval.block_statement)->setLexicalScope(true); located((yyval.block_statement), (yyloc)); }
-#line 2211 "parser.tab.cc"
+      { AST_COMPOSITE_TYPE_DECLARATION d; d.kind = CompositeTypeKind::Option; d.name = string((yyvsp[-3].string_val)); d.payload_type = (yyvsp[-1].type); (yyval.decl_block) = located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(d); }
+#line 2305 "parser.tab.cc"
     break;
 
-  case 37: /* STATEMENT_LIST_RULE: STATEMENT_LIST_RULE STATEMENT_RULE  */
+  case 37: /* COMPOSITE_TYPE_DECLARATION: RESULT IDENTIFIER LESS ShortType ',' ShortType GREATER  */
 #line 357 "scanner_parser/parser.yy"
-                                         { (yyval.block_statement)=(yyvsp[-1].block_statement); (yyval.block_statement)->push_back((yyvsp[0].statement)); located((yyval.block_statement), (yyloc)); }
-#line 2217 "parser.tab.cc"
+      { AST_COMPOSITE_TYPE_DECLARATION d; d.kind = CompositeTypeKind::Result; d.name = string((yyvsp[-5].string_val)); d.payload_type = (yyvsp[-3].type); d.error_type = (yyvsp[-1].type); (yyval.decl_block) = located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(d); }
+#line 2311 "parser.tab.cc"
     break;
 
-  case 38: /* STATEMENT_LIST_RULE: STATEMENT_RULE  */
-#line 358 "scanner_parser/parser.yy"
-                     { (yyval.block_statement)=located(new AST_STATEMENTS_BLOCK(), (yyloc)); (yyval.block_statement)->push_back((yyvsp[0].statement)); }
-#line 2223 "parser.tab.cc"
+  case 38: /* COMPOSITE_TYPE_DECLARATION: SLICE IDENTIFIER LESS ShortType GREATER  */
+#line 359 "scanner_parser/parser.yy"
+      { AST_COMPOSITE_TYPE_DECLARATION d; d.kind = CompositeTypeKind::Slice; d.name = string((yyvsp[-3].string_val)); d.payload_type = (yyvsp[-1].type); (yyval.decl_block) = located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(d); }
+#line 2317 "parser.tab.cc"
     break;
 
-  case 39: /* STATEMENT_RULE: EXECUTABLE_STATEMENT_RULE  */
-#line 361 "scanner_parser/parser.yy"
-                                { (yyval.statement)=(yyvsp[0].statement); }
-#line 2229 "parser.tab.cc"
-    break;
-
-  case 40: /* STATEMENT_RULE: DECLARATION_STATEMENT_RULE ';'  */
-#line 362 "scanner_parser/parser.yy"
-                                     { (yyval.statement)=(yyvsp[-1].decl_block); located((yyval.statement), (yyloc)); }
-#line 2235 "parser.tab.cc"
-    break;
-
-  case 41: /* EXECUTABLE_STATEMENT_RULE: MODEL_DECLARATION  */
-#line 365 "scanner_parser/parser.yy"
-                        { (yyval.statement)=(yyvsp[0].model_decl); }
-#line 2241 "parser.tab.cc"
-    break;
-
-  case 42: /* EXECUTABLE_STATEMENT_RULE: TENSOR_DECLARATION  */
+  case 41: /* RECORD_FIELD: ShortType IDENTIFIER ';'  */
 #line 366 "scanner_parser/parser.yy"
-                         { (yyval.statement)=(yyvsp[0].tensor_decl); }
-#line 2247 "parser.tab.cc"
+                               { current_composite.fields.push_back(AST_COMPOSITE_FIELD{string((yyvsp[-1].string_val)), (yyvsp[-2].type)}); }
+#line 2323 "parser.tab.cc"
     break;
 
-  case 43: /* EXECUTABLE_STATEMENT_RULE: GREENAI_CONTRACT  */
-#line 367 "scanner_parser/parser.yy"
-                       { (yyval.statement)=(yyvsp[0].greenai_contract); }
-#line 2253 "parser.tab.cc"
-    break;
-
-  case 44: /* EXECUTABLE_STATEMENT_RULE: GREENAI_MEASUREMENT  */
-#line 368 "scanner_parser/parser.yy"
-                          { (yyval.statement)=(yyvsp[0].greenai_measure); }
-#line 2259 "parser.tab.cc"
-    break;
-
-  case 45: /* EXECUTABLE_STATEMENT_RULE: C3ECO_DECLARATION  */
-#line 369 "scanner_parser/parser.yy"
-                        { (yyval.statement)=(yyvsp[0].c3eco_decl); }
-#line 2265 "parser.tab.cc"
-    break;
-
-  case 46: /* EXECUTABLE_STATEMENT_RULE: INFER_STATEMENT  */
-#line 370 "scanner_parser/parser.yy"
-                      { (yyval.statement)=(yyvsp[0].infer_statement); }
-#line 2271 "parser.tab.cc"
-    break;
-
-  case 47: /* EXECUTABLE_STATEMENT_RULE: RETURN_STATEMENT  */
-#line 371 "scanner_parser/parser.yy"
-                       { (yyval.statement)=(yyvsp[0].return_statement); }
-#line 2277 "parser.tab.cc"
-    break;
-
-  case 48: /* EXECUTABLE_STATEMENT_RULE: CONTINUE ';'  */
-#line 372 "scanner_parser/parser.yy"
-                   { (yyval.statement)=located(new AST_CONTINUE(), (yyloc)); }
-#line 2283 "parser.tab.cc"
-    break;
-
-  case 49: /* EXECUTABLE_STATEMENT_RULE: EXPRESSION_RULE ';'  */
+  case 44: /* ENUM_VARIANT: IDENTIFIER ';'  */
 #line 373 "scanner_parser/parser.yy"
-                          { (yyval.statement)=located(new AST_EXPRESSION_STATEMENT_RULE((yyvsp[-1].expression)), (yyloc)); }
-#line 2289 "parser.tab.cc"
+                     { current_composite.variants.push_back(string((yyvsp[-1].string_val))); }
+#line 2329 "parser.tab.cc"
     break;
 
-  case 50: /* EXECUTABLE_STATEMENT_RULE: VARIABLE_RULE '=' EXPRESSION_RULE ';'  */
-#line 374 "scanner_parser/parser.yy"
-                                            { (yyval.statement)=located(new AST_ASSIGNMENT_RULE((yyvsp[-3].variable),(yyvsp[-1].expression)), (yyloc)); }
-#line 2295 "parser.tab.cc"
-    break;
-
-  case 51: /* EXECUTABLE_STATEMENT_RULE: STATEMENT_BLOCK_RULE  */
-#line 375 "scanner_parser/parser.yy"
-                           { (yyval.statement)=(yyvsp[0].block_statement); }
-#line 2301 "parser.tab.cc"
-    break;
-
-  case 52: /* EXECUTABLE_STATEMENT_RULE: IF EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
+  case 45: /* DECLARATION_STATEMENT_RULE: ShortType DECLARATION_VARIABLE_LIST_RULE  */
 #line 376 "scanner_parser/parser.yy"
-                                              { (yyval.statement)=located(new AST_IF_STATEMENT((yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
-#line 2307 "parser.tab.cc"
+                                               { (yyval.decl_block)=(yyvsp[0].decl_block); (yyval.decl_block)->setType((yyvsp[-1].type)); located((yyval.decl_block), (yyloc)); }
+#line 2335 "parser.tab.cc"
     break;
 
-  case 53: /* EXECUTABLE_STATEMENT_RULE: IF EXPRESSION_RULE STATEMENT_BLOCK_RULE ELSE STATEMENT_BLOCK_RULE  */
+  case 46: /* DECLARATION_STATEMENT_RULE: TYPE_IDENTIFIER DECLARATION_VARIABLE_LIST_RULE  */
 #line 377 "scanner_parser/parser.yy"
-                                                                        { (yyval.statement)=located(new AST_IF_ELSE_STATEMENT((yyvsp[-3].expression),(yyvsp[-2].block_statement),(yyvsp[0].block_statement)), (yyloc)); }
-#line 2313 "parser.tab.cc"
+                                                     { (yyval.decl_block)=(yyvsp[0].decl_block); (yyval.decl_block)->setCompositeType(string((yyvsp[-1].string_val))); located((yyval.decl_block), (yyloc)); }
+#line 2341 "parser.tab.cc"
     break;
 
-  case 54: /* EXECUTABLE_STATEMENT_RULE: LOOP VARIABLE_RULE '=' EXPRESSION_RULE ',' EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
+  case 47: /* DECLARATION_STATEMENT_RULE: COMPOSITE_TYPE_DECLARATION  */
 #line 378 "scanner_parser/parser.yy"
-                                                                                      { (yyval.statement)=located(new AST_FOR_LOOP_STATEMENT_RULE((yyvsp[-5].variable),(yyvsp[-3].expression),(yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
-#line 2319 "parser.tab.cc"
+                                 { (yyval.decl_block)=(yyvsp[0].decl_block); located((yyval.decl_block), (yyloc)); }
+#line 2347 "parser.tab.cc"
     break;
 
-  case 55: /* EXECUTABLE_STATEMENT_RULE: LOOP VARIABLE_RULE '=' EXPRESSION_RULE ',' EXPRESSION_RULE ',' EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
-#line 379 "scanner_parser/parser.yy"
-                                                                                                          { (yyval.statement)=located(new AST_FOR_LOOP_STATEMENT_RULE((yyvsp[-7].variable),(yyvsp[-5].expression),(yyvsp[-3].expression),(yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
-#line 2325 "parser.tab.cc"
-    break;
-
-  case 56: /* EXECUTABLE_STATEMENT_RULE: LOOP EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
-#line 380 "scanner_parser/parser.yy"
-                                                { (yyval.statement)=located(new AST_WHILE_LOOP_STATEMENT_RULE((yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
-#line 2331 "parser.tab.cc"
-    break;
-
-  case 57: /* EXECUTABLE_STATEMENT_RULE: GOTO IDENTIFIER ';'  */
+  case 48: /* DECLARATION_VARIABLE_LIST_RULE: DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER  */
 #line 381 "scanner_parser/parser.yy"
-                          { (yyval.statement)=located(new AST_GOTO_STATEMENT_RULE(string((yyvsp[-1].string_val))), (yyloc)); }
-#line 2337 "parser.tab.cc"
+                                                    { (yyval.decl_block)=(yyvsp[-2].decl_block); (yyval.decl_block)->push_back(string((yyvsp[0].string_val))); located((yyval.decl_block), (yyloc)); }
+#line 2353 "parser.tab.cc"
     break;
 
-  case 58: /* EXECUTABLE_STATEMENT_RULE: GOTO IDENTIFIER IF EXPRESSION_RULE ';'  */
+  case 49: /* DECLARATION_VARIABLE_LIST_RULE: DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER '[' INT_LITERAL ']'  */
 #line 382 "scanner_parser/parser.yy"
-                                             { (yyval.statement)=located(new AST_GOTO_STATEMENT_RULE((yyvsp[-1].expression),string((yyvsp[-3].string_val))), (yyloc)); }
-#line 2343 "parser.tab.cc"
+                                                                        { (yyval.decl_block)=(yyvsp[-5].decl_block); (yyval.decl_block)->push_back(string((yyvsp[-3].string_val)),(yyvsp[-1].integer_token)); located((yyval.decl_block), (yyloc)); }
+#line 2359 "parser.tab.cc"
     break;
 
-  case 59: /* EXECUTABLE_STATEMENT_RULE: READ READ_VARIABLE_LIST_RULE ';'  */
+  case 50: /* DECLARATION_VARIABLE_LIST_RULE: IDENTIFIER  */
 #line 383 "scanner_parser/parser.yy"
-                                       { (yyval.statement)=(yyvsp[-1].read_statement); located((yyval.statement), (yyloc)); }
-#line 2349 "parser.tab.cc"
+                 { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(string((yyvsp[0].string_val))); }
+#line 2365 "parser.tab.cc"
     break;
 
-  case 60: /* EXECUTABLE_STATEMENT_RULE: BREAK ';'  */
+  case 51: /* DECLARATION_VARIABLE_LIST_RULE: IDENTIFIER '[' INT_LITERAL ']'  */
 #line 384 "scanner_parser/parser.yy"
-                { (yyval.statement)=located(new AST_BREAK(), (yyloc)); }
-#line 2355 "parser.tab.cc"
+                                     { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); (yyval.decl_block)->push_back(string((yyvsp[-3].string_val)),(yyvsp[-1].integer_token)); }
+#line 2371 "parser.tab.cc"
     break;
 
-  case 61: /* EXECUTABLE_STATEMENT_RULE: PRINT PRINT_VARIABLE_LIST_RULE ';'  */
+  case 52: /* DECLARATION_VARIABLE_LIST_RULE: %empty  */
 #line 385 "scanner_parser/parser.yy"
-                                         { (yyval.statement)=(yyvsp[-1].print_statement); located((yyval.statement), (yyloc)); }
-#line 2361 "parser.tab.cc"
+             { (yyval.decl_block)=located(new AST_DATA_DECLARATION_BLOCK(), (yyloc)); }
+#line 2377 "parser.tab.cc"
     break;
 
-  case 62: /* EXECUTABLE_STATEMENT_RULE: GREENAI_REPORT_RULE ';'  */
-#line 386 "scanner_parser/parser.yy"
-                              { (yyval.statement)=(yyvsp[-1].greenai_report); located((yyval.statement), (yyloc)); }
-#line 2367 "parser.tab.cc"
+  case 53: /* LOGIC_BLOCK: TOP_LEVEL_STATEMENT_LIST_RULE  */
+#line 394 "scanner_parser/parser.yy"
+                                           { (yyval.code_block)=located(new AST_LOGIC_BLOCK((yyvsp[0].block_statement)), (yyloc)); }
+#line 2383 "parser.tab.cc"
     break;
 
-  case 63: /* EXECUTABLE_STATEMENT_RULE: AI_INFER_RULE ';'  */
-#line 387 "scanner_parser/parser.yy"
-                        { (yyval.statement)=(yyvsp[-1].ai_infer); located((yyval.statement), (yyloc)); }
-#line 2373 "parser.tab.cc"
-    break;
-
-  case 64: /* EXECUTABLE_STATEMENT_RULE: IDENTIFIER ':'  */
-#line 388 "scanner_parser/parser.yy"
-                     { (yyval.statement)=located(new AST_LABEL_RULE(string((yyvsp[-1].string_val))), (yyloc)); }
-#line 2379 "parser.tab.cc"
-    break;
-
-  case 65: /* EXECUTABLE_STATEMENT_RULE: ';'  */
-#line 389 "scanner_parser/parser.yy"
-          { (yyval.statement)=located(new AST_EXPRESSION_STATEMENT_RULE(located(new AST_LITERAL(1), (yyloc))), (yyloc)); }
-#line 2385 "parser.tab.cc"
-    break;
-
-  case 66: /* RETURN_STATEMENT: RETURN EXPRESSION_RULE ';'  */
-#line 392 "scanner_parser/parser.yy"
-                                 { (yyval.return_statement)=located(new AST_RETURN_STATEMENT((yyvsp[-1].expression)), (yyloc)); }
-#line 2391 "parser.tab.cc"
-    break;
-
-  case 67: /* RETURN_STATEMENT: RETURN ';'  */
-#line 393 "scanner_parser/parser.yy"
-                 { (yyval.return_statement)=located(new AST_RETURN_STATEMENT(), (yyloc)); }
-#line 2397 "parser.tab.cc"
-    break;
-
-  case 68: /* INFER_STATEMENT: INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ';'  */
+  case 54: /* TOP_LEVEL_STATEMENT_LIST_RULE: TOP_LEVEL_STATEMENT_LIST_RULE EXECUTABLE_STATEMENT_RULE  */
 #line 396 "scanner_parser/parser.yy"
-                                                               { (yyval.infer_statement)=located(new AST_INFER_STATEMENT(string((yyvsp[-6].string_val)),string((yyvsp[-4].string_val)),string((yyvsp[-1].string_val))), (yyloc)); }
-#line 2403 "parser.tab.cc"
+                                                              { (yyval.block_statement)=(yyvsp[-1].block_statement); (yyval.block_statement)->push_back((yyvsp[0].statement)); located((yyval.block_statement), (yyloc)); }
+#line 2389 "parser.tab.cc"
     break;
 
-  case 69: /* INFER_STATEMENT: INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';'  */
+  case 55: /* TOP_LEVEL_STATEMENT_LIST_RULE: EXECUTABLE_STATEMENT_RULE  */
 #line 397 "scanner_parser/parser.yy"
-                                                                 { (yyval.infer_statement)=located(new AST_INFER_STATEMENT(string((yyvsp[-6].string_val)),string((yyvsp[-4].string_val)),string((yyvsp[-1].string_val))), (yyloc)); }
-#line 2409 "parser.tab.cc"
+                                { (yyval.block_statement)=located(new AST_STATEMENTS_BLOCK(), (yyloc)); (yyval.block_statement)->push_back((yyvsp[0].statement)); }
+#line 2395 "parser.tab.cc"
     break;
 
-  case 70: /* TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL ';'  */
-#line 399 "scanner_parser/parser.yy"
-                                                                        {
-    TensorDeclarationData d; d.name=(yyvsp[-3].string_val); d.element_type=(yyvsp[-2].string_val); d.shape_csv=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
-    long long total=1; if(!d.dynamic){ d.rank=0; size_t start=0; while(start<d.shape_csv.size()){ size_t pos=d.shape_csv.find(',',start); string part=d.shape_csv.substr(start,pos==string::npos?string::npos:pos-start); total*=atoll(part.c_str()); d.rank++; if(pos==string::npos) break; start=pos+1; }} d.total_elements=total;
-    (yyval.tensor_decl)=located(new AST_TENSOR_DECLARATION(d), (yyloc));
-}
+  case 56: /* STATEMENT_BLOCK_RULE: '{' STATEMENT_LIST_RULE '}'  */
+#line 398 "scanner_parser/parser.yy"
+                                                  { (yyval.block_statement)=(yyvsp[-1].block_statement); (yyval.block_statement)->setLexicalScope(true); located((yyval.block_statement), (yyloc)); }
+#line 2401 "parser.tab.cc"
+    break;
+
+  case 57: /* STATEMENT_LIST_RULE: STATEMENT_LIST_RULE STATEMENT_RULE  */
+#line 400 "scanner_parser/parser.yy"
+                                         { (yyval.block_statement)=(yyvsp[-1].block_statement); (yyval.block_statement)->push_back((yyvsp[0].statement)); located((yyval.block_statement), (yyloc)); }
+#line 2407 "parser.tab.cc"
+    break;
+
+  case 58: /* STATEMENT_LIST_RULE: STATEMENT_RULE  */
+#line 401 "scanner_parser/parser.yy"
+                     { (yyval.block_statement)=located(new AST_STATEMENTS_BLOCK(), (yyloc)); (yyval.block_statement)->push_back((yyvsp[0].statement)); }
+#line 2413 "parser.tab.cc"
+    break;
+
+  case 59: /* STATEMENT_RULE: EXECUTABLE_STATEMENT_RULE  */
+#line 404 "scanner_parser/parser.yy"
+                                { (yyval.statement)=(yyvsp[0].statement); }
 #line 2419 "parser.tab.cc"
     break;
 
-  case 71: /* $@1: %empty  */
+  case 60: /* STATEMENT_RULE: DECLARATION_STATEMENT_RULE ';'  */
 #line 405 "scanner_parser/parser.yy"
-                                        { current_model=ModelDeclarationData(); current_model.name=(yyvsp[-1].string_val); }
+                                     { (yyval.statement)=(yyvsp[-1].decl_block); located((yyval.statement), (yyloc)); }
 #line 2425 "parser.tab.cc"
     break;
 
-  case 72: /* MODEL_DECLARATION: MODEL IDENTIFIER '{' $@1 MODEL_FIELD_LIST '}' ';'  */
-#line 405 "scanner_parser/parser.yy"
-                                                                                                                                  { (yyval.model_decl)=located(new AST_MODEL_DECLARATION(current_model), (yyloc)); }
+  case 61: /* EXECUTABLE_STATEMENT_RULE: MODEL_DECLARATION  */
+#line 408 "scanner_parser/parser.yy"
+                        { (yyval.statement)=(yyvsp[0].model_decl); }
 #line 2431 "parser.tab.cc"
     break;
 
-  case 75: /* MODEL_FIELD: FORMAT FORMAT_NAME ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                    { current_model.format=(yyvsp[-1].string_val); }
+  case 62: /* EXECUTABLE_STATEMENT_RULE: TENSOR_DECLARATION  */
+#line 409 "scanner_parser/parser.yy"
+                         { (yyval.statement)=(yyvsp[0].tensor_decl); }
 #line 2437 "parser.tab.cc"
     break;
 
-  case 76: /* MODEL_FIELD: PATH STRING_LITERAL ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                           { current_model.path=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+  case 63: /* EXECUTABLE_STATEMENT_RULE: GREENAI_CONTRACT  */
+#line 410 "scanner_parser/parser.yy"
+                       { (yyval.statement)=(yyvsp[0].greenai_contract); }
 #line 2443 "parser.tab.cc"
     break;
 
-  case 77: /* MODEL_FIELD: TASK STRING_LITERAL ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                      { current_model.task=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+  case 64: /* EXECUTABLE_STATEMENT_RULE: GREENAI_MEASUREMENT  */
+#line 411 "scanner_parser/parser.yy"
+                          { (yyval.statement)=(yyvsp[0].greenai_measure); }
 #line 2449 "parser.tab.cc"
     break;
 
-  case 78: /* MODEL_FIELD: PRECISION PRECISION_NAME ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                      { current_model.precision=(yyvsp[-1].string_val); }
+  case 65: /* EXECUTABLE_STATEMENT_RULE: C3ECO_DECLARATION  */
+#line 412 "scanner_parser/parser.yy"
+                        { (yyval.statement)=(yyvsp[0].c3eco_decl); }
 #line 2455 "parser.tab.cc"
     break;
 
-  case 79: /* MODEL_FIELD: INPUT_SHAPE STRING_LITERAL ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                       { current_model.input_shape=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+  case 66: /* EXECUTABLE_STATEMENT_RULE: INFER_STATEMENT  */
+#line 413 "scanner_parser/parser.yy"
+                      { (yyval.statement)=(yyvsp[0].infer_statement); }
 #line 2461 "parser.tab.cc"
     break;
 
-  case 80: /* MODEL_FIELD: OUTPUT_SHAPE STRING_LITERAL ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                 { current_model.output_shape=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+  case 67: /* EXECUTABLE_STATEMENT_RULE: RETURN_STATEMENT  */
+#line 414 "scanner_parser/parser.yy"
+                       { (yyval.statement)=(yyvsp[0].return_statement); }
 #line 2467 "parser.tab.cc"
     break;
 
-  case 82: /* MODEL_FIELD: COMPACT TRUE ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   { current_model.compact=true; }
+  case 68: /* EXECUTABLE_STATEMENT_RULE: CONTINUE ';'  */
+#line 415 "scanner_parser/parser.yy"
+                   { (yyval.statement)=located(new AST_CONTINUE(), (yyloc)); }
 #line 2473 "parser.tab.cc"
     break;
 
-  case 83: /* MODEL_FIELD: COMPACT FALSE ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       { current_model.compact=false; }
+  case 69: /* EXECUTABLE_STATEMENT_RULE: EXPRESSION_RULE ';'  */
+#line 416 "scanner_parser/parser.yy"
+                          { (yyval.statement)=located(new AST_EXPRESSION_STATEMENT_RULE((yyvsp[-1].expression)), (yyloc)); }
 #line 2479 "parser.tab.cc"
     break;
 
-  case 84: /* MODEL_FIELD: QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';'  */
-#line 407 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string((yyvsp[-3].string_val)),">=",(double)(yyvsp[-1].int_val)}; }
+  case 70: /* EXECUTABLE_STATEMENT_RULE: VARIABLE_RULE '=' EXPRESSION_RULE ';'  */
+#line 417 "scanner_parser/parser.yy"
+                                            { (yyval.statement)=located(new AST_ASSIGNMENT_RULE((yyvsp[-3].variable),(yyvsp[-1].expression)), (yyloc)); }
 #line 2485 "parser.tab.cc"
     break;
 
-  case 85: /* BACKEND_LIST: BACKEND_LIST ',' BACKEND_NAME  */
-#line 408 "scanner_parser/parser.yy"
-                                            { current_model.backend_preference.push_back((yyvsp[0].string_val)); }
+  case 71: /* EXECUTABLE_STATEMENT_RULE: STATEMENT_BLOCK_RULE  */
+#line 418 "scanner_parser/parser.yy"
+                           { (yyval.statement)=(yyvsp[0].block_statement); }
 #line 2491 "parser.tab.cc"
     break;
 
-  case 86: /* BACKEND_LIST: BACKEND_NAME  */
-#line 408 "scanner_parser/parser.yy"
-                                                                                                               { current_model.backend_preference.push_back((yyvsp[0].string_val)); }
+  case 72: /* EXECUTABLE_STATEMENT_RULE: IF EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
+#line 419 "scanner_parser/parser.yy"
+                                              { (yyval.statement)=located(new AST_IF_STATEMENT((yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
 #line 2497 "parser.tab.cc"
     break;
 
-  case 87: /* $@2: %empty  */
-#line 410 "scanner_parser/parser.yy"
-                                                    { current_contract=GreenAIContractData(); current_contract.name=(yyvsp[-1].string_val); }
+  case 73: /* EXECUTABLE_STATEMENT_RULE: IF EXPRESSION_RULE STATEMENT_BLOCK_RULE ELSE STATEMENT_BLOCK_RULE  */
+#line 420 "scanner_parser/parser.yy"
+                                                                        { (yyval.statement)=located(new AST_IF_ELSE_STATEMENT((yyvsp[-3].expression),(yyvsp[-2].block_statement),(yyvsp[0].block_statement)), (yyloc)); }
 #line 2503 "parser.tab.cc"
     break;
 
-  case 88: /* GREENAI_CONTRACT: GREENAI_CONTRACT_T IDENTIFIER '{' $@2 CONTRACT_FIELD_LIST '}' ';'  */
-#line 410 "scanner_parser/parser.yy"
-                                                                                                                                                      { (yyval.greenai_contract)=located(new AST_GREENAI_CONTRACT(current_contract), (yyloc)); }
+  case 74: /* EXECUTABLE_STATEMENT_RULE: LOOP VARIABLE_RULE '=' EXPRESSION_RULE ',' EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
+#line 421 "scanner_parser/parser.yy"
+                                                                                      { (yyval.statement)=located(new AST_FOR_LOOP_STATEMENT_RULE((yyvsp[-5].variable),(yyvsp[-3].expression),(yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
 #line 2509 "parser.tab.cc"
     break;
 
-  case 91: /* CONTRACT_FIELD: FUNCTIONAL_UNIT STRING_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                   { current_contract.functional_unit=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); current_contract.has_functional_unit=true; }
+  case 75: /* EXECUTABLE_STATEMENT_RULE: LOOP VARIABLE_RULE '=' EXPRESSION_RULE ',' EXPRESSION_RULE ',' EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
+#line 422 "scanner_parser/parser.yy"
+                                                                                                          { (yyval.statement)=located(new AST_FOR_LOOP_STATEMENT_RULE((yyvsp[-7].variable),(yyvsp[-5].expression),(yyvsp[-3].expression),(yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
 #line 2515 "parser.tab.cc"
     break;
 
-  case 92: /* CONTRACT_FIELD: SUCCESS_CRITERIA STRING_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                   { current_contract.success_criteria=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); current_contract.has_success_criteria=true; }
+  case 76: /* EXECUTABLE_STATEMENT_RULE: LOOP EXPRESSION_RULE STATEMENT_BLOCK_RULE  */
+#line 423 "scanner_parser/parser.yy"
+                                                { (yyval.statement)=located(new AST_WHILE_LOOP_STATEMENT_RULE((yyvsp[-1].expression),(yyvsp[0].block_statement)), (yyloc)); }
 #line 2521 "parser.tab.cc"
     break;
 
-  case 93: /* CONTRACT_FIELD: BOUNDARY BOUNDARY_LIST ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                            { current_contract.has_boundary=true; }
+  case 77: /* EXECUTABLE_STATEMENT_RULE: GOTO IDENTIFIER ';'  */
+#line 424 "scanner_parser/parser.yy"
+                          { (yyval.statement)=located(new AST_GOTO_STATEMENT_RULE(string((yyvsp[-1].string_val))), (yyloc)); }
 #line 2527 "parser.tab.cc"
     break;
 
-  case 94: /* CONTRACT_FIELD: MEASUREMENT_QUALITY MQ_NAME ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                      { current_contract.measurement_quality=(yyvsp[-1].string_val); current_contract.has_mq=true; }
+  case 78: /* EXECUTABLE_STATEMENT_RULE: GOTO IDENTIFIER IF EXPRESSION_RULE ';'  */
+#line 425 "scanner_parser/parser.yy"
+                                             { (yyval.statement)=located(new AST_GOTO_STATEMENT_RULE((yyvsp[-1].expression),string((yyvsp[-3].string_val))), (yyloc)); }
 #line 2533 "parser.tab.cc"
     break;
 
-  case 95: /* CONTRACT_FIELD: DATA_QUALITY DQ_NAME ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            { current_contract.data_quality=(yyvsp[-1].string_val); current_contract.has_dq=true; }
+  case 79: /* EXECUTABLE_STATEMENT_RULE: GOTO TYPE_IDENTIFIER IF EXPRESSION_RULE ';'  */
+#line 426 "scanner_parser/parser.yy"
+                                                  { (yyval.statement)=located(new AST_GOTO_STATEMENT_RULE((yyvsp[-1].expression),string((yyvsp[-3].string_val))), (yyloc)); }
 #line 2539 "parser.tab.cc"
     break;
 
-  case 96: /* CONTRACT_FIELD: CARBON_FACTOR LOCATION INT_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         { current_contract.carbon_factor_scope="location"; current_contract.carbon_factor=(yyvsp[-1].int_val); current_contract.has_carbon_factor=true; }
+  case 80: /* EXECUTABLE_STATEMENT_RULE: READ READ_VARIABLE_LIST_RULE ';'  */
+#line 427 "scanner_parser/parser.yy"
+                                       { (yyval.statement)=(yyvsp[-1].read_statement); located((yyval.statement), (yyloc)); }
 #line 2545 "parser.tab.cc"
     break;
 
-  case 97: /* CONTRACT_FIELD: ENERGY_BUDGET_J INT_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            { current_contract.energy_budget_j=(yyvsp[-1].int_val); }
+  case 81: /* EXECUTABLE_STATEMENT_RULE: BREAK ';'  */
+#line 428 "scanner_parser/parser.yy"
+                { (yyval.statement)=located(new AST_BREAK(), (yyloc)); }
 #line 2551 "parser.tab.cc"
     break;
 
-  case 98: /* CONTRACT_FIELD: CARBON_BUDGET_GCO2E INT_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           { current_contract.carbon_budget_gco2e=(yyvsp[-1].int_val); }
+  case 82: /* EXECUTABLE_STATEMENT_RULE: PRINT PRINT_VARIABLE_LIST_RULE ';'  */
+#line 429 "scanner_parser/parser.yy"
+                                         { (yyval.statement)=(yyvsp[-1].print_statement); located((yyval.statement), (yyloc)); }
 #line 2557 "parser.tab.cc"
     break;
 
-  case 99: /* CONTRACT_FIELD: QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        { current_contract.has_quality_guardrail=true; current_contract.quality_guardrail={string((yyvsp[-3].string_val)),">=",(double)(yyvsp[-1].int_val)}; }
+  case 83: /* EXECUTABLE_STATEMENT_RULE: GREENAI_REPORT_RULE ';'  */
+#line 430 "scanner_parser/parser.yy"
+                              { (yyval.statement)=(yyvsp[-1].greenai_report); located((yyval.statement), (yyloc)); }
 #line 2563 "parser.tab.cc"
     break;
 
-  case 100: /* CONTRACT_FIELD: EVIDENCE_RETENTION STRING_LITERAL ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  { current_contract.evidence_retention=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+  case 84: /* EXECUTABLE_STATEMENT_RULE: AI_INFER_RULE ';'  */
+#line 431 "scanner_parser/parser.yy"
+                        { (yyval.statement)=(yyvsp[-1].ai_infer); located((yyval.statement), (yyloc)); }
 #line 2569 "parser.tab.cc"
     break;
 
-  case 101: /* CONTRACT_FIELD: CLAIMS_MODE EVIDENCE_ONLY ';'  */
-#line 412 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    { current_contract.claims_mode="evidence_only"; }
+  case 85: /* EXECUTABLE_STATEMENT_RULE: IDENTIFIER ':'  */
+#line 432 "scanner_parser/parser.yy"
+                     { (yyval.statement)=located(new AST_LABEL_RULE(string((yyvsp[-1].string_val))), (yyloc)); }
 #line 2575 "parser.tab.cc"
     break;
 
-  case 102: /* BOUNDARY_LIST: BOUNDARY_LIST ',' BOUNDARY_NAME  */
-#line 413 "scanner_parser/parser.yy"
-                                               { current_contract.boundary.push_back((yyvsp[0].string_val)); }
+  case 86: /* EXECUTABLE_STATEMENT_RULE: ';'  */
+#line 433 "scanner_parser/parser.yy"
+          { (yyval.statement)=located(new AST_EXPRESSION_STATEMENT_RULE(located(new AST_LITERAL(1), (yyloc))), (yyloc)); }
 #line 2581 "parser.tab.cc"
     break;
 
-  case 103: /* BOUNDARY_LIST: BOUNDARY_NAME  */
-#line 413 "scanner_parser/parser.yy"
-                                                                                                            { current_contract.boundary.push_back((yyvsp[0].string_val)); }
+  case 87: /* RETURN_STATEMENT: RETURN EXPRESSION_RULE ';'  */
+#line 436 "scanner_parser/parser.yy"
+                                 { (yyval.return_statement)=located(new AST_RETURN_STATEMENT((yyvsp[-1].expression)), (yyloc)); }
 #line 2587 "parser.tab.cc"
     break;
 
-  case 104: /* $@3: %empty  */
-#line 415 "scanner_parser/parser.yy"
-                                                    { current_measure=GreenAIMeasurementData(); current_measure.workload=(yyvsp[-1].string_val); }
+  case 88: /* RETURN_STATEMENT: RETURN ';'  */
+#line 437 "scanner_parser/parser.yy"
+                 { (yyval.return_statement)=located(new AST_RETURN_STATEMENT(), (yyloc)); }
 #line 2593 "parser.tab.cc"
     break;
 
-  case 105: /* GREENAI_MEASUREMENT: GREENAI_MEASURE IDENTIFIER '{' $@3 MEASURE_FIELD_LIST '}' ';'  */
-#line 415 "scanner_parser/parser.yy"
-                                                                                                                                                          { (yyval.greenai_measure)=located(new AST_GREENAI_MEASUREMENT(current_measure), (yyloc)); }
+  case 89: /* INFER_STATEMENT: INFER IDENTIFIER '(' IDENTIFIER ')' ARROW IDENTIFIER ';'  */
+#line 440 "scanner_parser/parser.yy"
+                                                               { (yyval.infer_statement)=located(new AST_INFER_STATEMENT(string((yyvsp[-6].string_val)),string((yyvsp[-4].string_val)),string((yyvsp[-1].string_val))), (yyloc)); }
 #line 2599 "parser.tab.cc"
     break;
 
-  case 108: /* MEASURE_FIELD: IDENTIFIER INT_LITERAL ';'  */
-#line 417 "scanner_parser/parser.yy"
-                                          { string n=(yyvsp[-2].string_val); if(n=="inferences") current_measure.inferences=(yyvsp[-1].int_val); else if(n=="watts") current_measure.watts=(yyvsp[-1].int_val); else if(n=="seconds") current_measure.seconds=(yyvsp[-1].int_val); }
+  case 90: /* INFER_STATEMENT: INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';'  */
+#line 441 "scanner_parser/parser.yy"
+                                                                 { (yyval.infer_statement)=located(new AST_INFER_STATEMENT(string((yyvsp[-6].string_val)),string((yyvsp[-4].string_val)),string((yyvsp[-1].string_val))), (yyloc)); }
 #line 2605 "parser.tab.cc"
     break;
 
-  case 109: /* MEASURE_FIELD: IDENTIFIER IDENTIFIER ';'  */
-#line 417 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                          { if(string((yyvsp[-2].string_val))=="backend") current_measure.backend=(yyvsp[-1].string_val); }
-#line 2611 "parser.tab.cc"
-    break;
-
-  case 110: /* $@4: %empty  */
-#line 420 "scanner_parser/parser.yy"
-                                           { shorthand_begin_c3eco(C3EcoDeclarationKind::CertificationProfile, (yyvsp[-1].string_val)); }
-#line 2617 "parser.tab.cc"
-    break;
-
-  case 111: /* C3ECO_DECLARATION: CERTIFICATION_PROFILE IDENTIFIER '{' $@4 C3ECO_FIELD_LIST '}' ';'  */
-#line 420 "scanner_parser/parser.yy"
-                                                                                                                                               { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2623 "parser.tab.cc"
-    break;
-
-  case 112: /* $@5: %empty  */
-#line 421 "scanner_parser/parser.yy"
-                                   { shorthand_begin_c3eco(C3EcoDeclarationKind::Certification, (yyvsp[-1].string_val)); }
-#line 2629 "parser.tab.cc"
-    break;
-
-  case 113: /* C3ECO_DECLARATION: CERTIFICATION IDENTIFIER '{' $@5 C3ECO_FIELD_LIST '}' ';'  */
-#line 421 "scanner_parser/parser.yy"
-                                                                                                                                { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2635 "parser.tab.cc"
-    break;
-
-  case 114: /* $@6: %empty  */
-#line 422 "scanner_parser/parser.yy"
-                                     { shorthand_begin_c3eco(C3EcoDeclarationKind::FunctionalUnit, (yyvsp[-1].string_val)); }
-#line 2641 "parser.tab.cc"
-    break;
-
-  case 115: /* C3ECO_DECLARATION: FUNCTIONAL_UNIT IDENTIFIER '{' $@6 C3ECO_FIELD_LIST '}' ';'  */
-#line 422 "scanner_parser/parser.yy"
-                                                                                                                                   { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2647 "parser.tab.cc"
-    break;
-
-  case 116: /* $@7: %empty  */
-#line 423 "scanner_parser/parser.yy"
-                              { shorthand_begin_c3eco(C3EcoDeclarationKind::Workload, (yyvsp[-1].string_val)); }
-#line 2653 "parser.tab.cc"
-    break;
-
-  case 117: /* C3ECO_DECLARATION: WORKLOAD IDENTIFIER '{' $@7 C3ECO_FIELD_LIST '}' ';'  */
-#line 423 "scanner_parser/parser.yy"
-                                                                                                                      { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2659 "parser.tab.cc"
-    break;
-
-  case 118: /* $@8: %empty  */
-#line 424 "scanner_parser/parser.yy"
-                              { shorthand_begin_c3eco(C3EcoDeclarationKind::Boundary, (yyvsp[-1].string_val)); }
-#line 2665 "parser.tab.cc"
-    break;
-
-  case 119: /* C3ECO_DECLARATION: BOUNDARY IDENTIFIER '{' $@8 C3ECO_FIELD_LIST '}' ';'  */
-#line 424 "scanner_parser/parser.yy"
-                                                                                                                      { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2671 "parser.tab.cc"
-    break;
-
-  case 120: /* $@9: %empty  */
-#line 425 "scanner_parser/parser.yy"
-                                      { shorthand_begin_c3eco(C3EcoDeclarationKind::MeasurementPlan, (yyvsp[-1].string_val)); }
-#line 2677 "parser.tab.cc"
-    break;
-
-  case 121: /* C3ECO_DECLARATION: MEASUREMENT_PLAN IDENTIFIER '{' $@9 C3ECO_FIELD_LIST '}' ';'  */
-#line 425 "scanner_parser/parser.yy"
-                                                                                                                                     { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2683 "parser.tab.cc"
-    break;
-
-  case 122: /* $@10: %empty  */
-#line 426 "scanner_parser/parser.yy"
-                                  { shorthand_begin_c3eco(C3EcoDeclarationKind::AILifecycle, (yyvsp[-1].string_val)); }
-#line 2689 "parser.tab.cc"
-    break;
-
-  case 123: /* C3ECO_DECLARATION: AI_LIFECYCLE IDENTIFIER '{' $@10 C3ECO_FIELD_LIST '}' ';'  */
-#line 426 "scanner_parser/parser.yy"
-                                                                                                                             { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2695 "parser.tab.cc"
-    break;
-
-  case 124: /* $@11: %empty  */
-#line 427 "scanner_parser/parser.yy"
-                                  { shorthand_begin_c3eco(C3EcoDeclarationKind::RAGPipeline, (yyvsp[-1].string_val)); }
-#line 2701 "parser.tab.cc"
-    break;
-
-  case 125: /* C3ECO_DECLARATION: RAG_PIPELINE IDENTIFIER '{' $@11 C3ECO_FIELD_LIST '}' ';'  */
-#line 427 "scanner_parser/parser.yy"
-                                                                                                                             { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2707 "parser.tab.cc"
-    break;
-
-  case 126: /* $@12: %empty  */
-#line 428 "scanner_parser/parser.yy"
-                                  { shorthand_begin_c3eco(C3EcoDeclarationKind::TokenBudget, (yyvsp[-1].string_val)); }
-#line 2713 "parser.tab.cc"
-    break;
-
-  case 127: /* C3ECO_DECLARATION: TOKEN_BUDGET IDENTIFIER '{' $@12 C3ECO_FIELD_LIST '}' ';'  */
-#line 428 "scanner_parser/parser.yy"
-                                                                                                                             { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2719 "parser.tab.cc"
-    break;
-
-  case 128: /* $@13: %empty  */
-#line 429 "scanner_parser/parser.yy"
-                                   { shorthand_begin_c3eco(C3EcoDeclarationKind::ModelRouting, (yyvsp[-1].string_val)); }
-#line 2725 "parser.tab.cc"
-    break;
-
-  case 129: /* C3ECO_DECLARATION: MODEL_ROUTING IDENTIFIER '{' $@13 C3ECO_FIELD_LIST '}' ';'  */
-#line 429 "scanner_parser/parser.yy"
-                                                                                                                               { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2731 "parser.tab.cc"
-    break;
-
-  case 130: /* $@14: %empty  */
-#line 430 "scanner_parser/parser.yy"
-                                { shorthand_begin_c3eco(C3EcoDeclarationKind::Guardrails, (yyvsp[-1].string_val)); }
-#line 2737 "parser.tab.cc"
-    break;
-
-  case 131: /* C3ECO_DECLARATION: GUARDRAILS IDENTIFIER '{' $@14 C3ECO_FIELD_LIST '}' ';'  */
-#line 430 "scanner_parser/parser.yy"
-                                                                                                                          { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
-#line 2743 "parser.tab.cc"
-    break;
-
-  case 134: /* C3ECO_FIELD: C3ECO_FIELD_NAME STRING_LITERAL ';'  */
-#line 433 "scanner_parser/parser.yy"
-                                          { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::String, shorthand_unquote((yyvsp[-1].string_val))); }
-#line 2749 "parser.tab.cc"
-    break;
-
-  case 135: /* C3ECO_FIELD: C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE ';'  */
-#line 434 "scanner_parser/parser.yy"
-                                                  { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Identifier, (yyvsp[-1].string_val) == nullptr ? "" : std::string((yyvsp[-1].string_val))); }
-#line 2755 "parser.tab.cc"
-    break;
-
-  case 136: /* C3ECO_FIELD: C3ECO_FIELD_NAME INT_LITERAL ';'  */
-#line 435 "scanner_parser/parser.yy"
-                                       { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Integer, std::to_string((yyvsp[-1].int_val))); }
-#line 2761 "parser.tab.cc"
-    break;
-
-  case 137: /* C3ECO_FIELD: C3ECO_FIELD_NAME FLOAT_LITERAL ';'  */
-#line 436 "scanner_parser/parser.yy"
-                                         { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Decimal, shorthand_decimal_text((yyvsp[-1].float_val))); }
-#line 2767 "parser.tab.cc"
-    break;
-
-  case 138: /* C3ECO_FIELD: C3ECO_FIELD_NAME TRUE ';'  */
-#line 437 "scanner_parser/parser.yy"
-                                { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Boolean, "true"); }
-#line 2773 "parser.tab.cc"
-    break;
-
-  case 139: /* C3ECO_FIELD: C3ECO_FIELD_NAME FALSE ';'  */
-#line 438 "scanner_parser/parser.yy"
-                                 { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Boolean, "false"); }
-#line 2779 "parser.tab.cc"
-    break;
-
-  case 140: /* C3ECO_FIELD_NAME: IDENTIFIER  */
-#line 440 "scanner_parser/parser.yy"
-                 { (yyval.string_val)=(yyvsp[0].string_val); }
-#line 2785 "parser.tab.cc"
-    break;
-
-  case 141: /* C3ECO_FIELD_NAME: CARBON_FACTOR  */
-#line 441 "scanner_parser/parser.yy"
-                    { (yyval.string_val)=(char*)"carbon_factor"; }
-#line 2791 "parser.tab.cc"
-    break;
-
-  case 142: /* C3ECO_FIELD_NAME: FALLBACK  */
-#line 442 "scanner_parser/parser.yy"
-               { (yyval.string_val)=(char*)"fallback"; }
-#line 2797 "parser.tab.cc"
-    break;
-
-  case 143: /* C3ECO_FIELD_NAME: QUALITY_GUARDRAIL  */
+  case 91: /* TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';'  */
 #line 443 "scanner_parser/parser.yy"
-                        { (yyval.string_val)=(char*)"quality_guardrail"; }
-#line 2803 "parser.tab.cc"
+                                                                                           {
+    TensorDeclarationData d; d.name=(yyvsp[-4].string_val); d.element_type=(yyvsp[-3].string_val); d.shape_csv=string((yyvsp[-2].string_val)).substr(1,string((yyvsp[-2].string_val)).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
+    long long total=1;
+    if(!d.dynamic) {
+        d.rank=0; size_t start=0;
+        while(start<d.shape_csv.size()) {
+            size_t pos=d.shape_csv.find(',',start); string part=d.shape_csv.substr(start,pos==string::npos?string::npos:pos-start);
+            const auto first=part.find_first_not_of(" \t\r\n"),last=part.find_last_not_of(" \t\r\n");
+            part=first==string::npos?string():part.substr(first,last-first+1);
+            if(!part.empty() && part[0]=='+') part.erase(0,1);
+            long long dimension=0; auto parsed=std::from_chars(part.data(),part.data()+part.size(),dimension);
+            if(parsed.ec!=std::errc() || parsed.ptr!=part.data()+part.size() || dimension<=0 || total>std::numeric_limits<long long>::max()/dimension) total=0;
+            else total*=dimension;
+            ++d.rank; if(pos==string::npos) break; start=pos+1;
+        }
+    }
+    d.total_elements=total;
+    if((yyvsp[-1].tensor_values)) { d.initialized=true; d.values=*(yyvsp[-1].tensor_values); }
+    (yyval.tensor_decl)=located(new AST_TENSOR_DECLARATION(d), (yyloc));
+}
+#line 2630 "parser.tab.cc"
     break;
 
-  case 144: /* C3ECO_FIELD_NAME: FUNCTIONAL_UNIT  */
-#line 444 "scanner_parser/parser.yy"
-                      { (yyval.string_val)=(char*)"functional_unit"; }
-#line 2809 "parser.tab.cc"
-    break;
-
-  case 145: /* C3ECO_FIELD_NAME: BOUNDARY  */
-#line 445 "scanner_parser/parser.yy"
-               { (yyval.string_val)=(char*)"boundary"; }
-#line 2815 "parser.tab.cc"
-    break;
-
-  case 146: /* C3ECO_IDENTIFIER_VALUE: IDENTIFIER  */
-#line 448 "scanner_parser/parser.yy"
-                 { (yyval.string_val)=(yyvsp[0].string_val); }
-#line 2821 "parser.tab.cc"
-    break;
-
-  case 147: /* C3ECO_IDENTIFIER_VALUE: BOUNDARY_NAME  */
-#line 449 "scanner_parser/parser.yy"
-                    { (yyval.string_val)=(yyvsp[0].string_val); }
-#line 2827 "parser.tab.cc"
-    break;
-
-  case 148: /* C3ECO_IDENTIFIER_VALUE: MQ_NAME  */
-#line 450 "scanner_parser/parser.yy"
-              { (yyval.string_val)=(yyvsp[0].string_val); }
-#line 2833 "parser.tab.cc"
-    break;
-
-  case 149: /* C3ECO_IDENTIFIER_VALUE: DQ_NAME  */
-#line 451 "scanner_parser/parser.yy"
-              { (yyval.string_val)=(yyvsp[0].string_val); }
-#line 2839 "parser.tab.cc"
-    break;
-
-  case 150: /* C3ECO_IDENTIFIER_VALUE: LOCATION  */
-#line 452 "scanner_parser/parser.yy"
-               { (yyval.string_val)=(char*)"location"; }
-#line 2845 "parser.tab.cc"
-    break;
-
-  case 151: /* C3ECO_IDENTIFIER_VALUE: EVIDENCE_ONLY  */
-#line 453 "scanner_parser/parser.yy"
-                    { (yyval.string_val)=(char*)"evidence_only"; }
-#line 2851 "parser.tab.cc"
-    break;
-
-  case 152: /* C3ECO_IDENTIFIER_VALUE: FALLBACK  */
-#line 454 "scanner_parser/parser.yy"
-               { (yyval.string_val)=(char*)"fallback"; }
-#line 2857 "parser.tab.cc"
-    break;
-
-  case 153: /* FORMAT_NAME: ONNX  */
-#line 456 "scanner_parser/parser.yy"
-                  {(yyval.string_val)=(char*)"onnx";}
-#line 2863 "parser.tab.cc"
-    break;
-
-  case 154: /* FORMAT_NAME: ENGINE  */
-#line 456 "scanner_parser/parser.yy"
-                                               {(yyval.string_val)=(char*)"engine";}
-#line 2869 "parser.tab.cc"
-    break;
-
-  case 155: /* FORMAT_NAME: TORCHSCRIPT  */
-#line 456 "scanner_parser/parser.yy"
-                                                                                   {(yyval.string_val)=(char*)"torchscript";}
-#line 2875 "parser.tab.cc"
-    break;
-
-  case 156: /* FORMAT_NAME: OPENVINO_IR  */
-#line 456 "scanner_parser/parser.yy"
-                                                                                                                            {(yyval.string_val)=(char*)"openvino_ir";}
-#line 2881 "parser.tab.cc"
-    break;
-
-  case 157: /* FORMAT_NAME: GGUF  */
-#line 456 "scanner_parser/parser.yy"
-                                                                                                                                                              {(yyval.string_val)=(char*)"gguf";}
-#line 2887 "parser.tab.cc"
-    break;
-
-  case 158: /* PRECISION_NAME: INT8  */
-#line 457 "scanner_parser/parser.yy"
-                     {(yyval.string_val)=(char*)"int8";}
-#line 2893 "parser.tab.cc"
-    break;
-
-  case 159: /* PRECISION_NAME: INT4  */
-#line 457 "scanner_parser/parser.yy"
-                                                {(yyval.string_val)=(char*)"int4";}
-#line 2899 "parser.tab.cc"
-    break;
-
-  case 160: /* PRECISION_NAME: FP16  */
-#line 457 "scanner_parser/parser.yy"
-                                                                           {(yyval.string_val)=(char*)"fp16";}
-#line 2905 "parser.tab.cc"
-    break;
-
-  case 161: /* PRECISION_NAME: FP32  */
-#line 457 "scanner_parser/parser.yy"
-                                                                                                      {(yyval.string_val)=(char*)"fp32";}
-#line 2911 "parser.tab.cc"
-    break;
-
-  case 162: /* PRECISION_NAME: BF16  */
-#line 457 "scanner_parser/parser.yy"
-                                                                                                                                 {(yyval.string_val)=(char*)"bf16";}
-#line 2917 "parser.tab.cc"
-    break;
-
-  case 163: /* PRECISION_NAME: FP64  */
-#line 457 "scanner_parser/parser.yy"
-                                                                                                                                                            {(yyval.string_val)=(char*)"fp64";}
-#line 2923 "parser.tab.cc"
-    break;
-
-  case 164: /* PRECISION_NAME: FLOAT  */
-#line 457 "scanner_parser/parser.yy"
-                                                                                                                                                                                        {(yyval.string_val)=(char*)"float";}
-#line 2929 "parser.tab.cc"
-    break;
-
-  case 165: /* BACKEND_NAME: TENSORRT  */
-#line 458 "scanner_parser/parser.yy"
-                       {(yyval.string_val)=(char*)"tensorrt";}
-#line 2935 "parser.tab.cc"
-    break;
-
-  case 166: /* BACKEND_NAME: ONNXRUNTIME_TENSORRT  */
-#line 458 "scanner_parser/parser.yy"
-                                                                      {(yyval.string_val)=(char*)"onnxruntime_tensorrt";}
-#line 2941 "parser.tab.cc"
-    break;
-
-  case 167: /* BACKEND_NAME: ONNXRUNTIME_CUDA  */
-#line 458 "scanner_parser/parser.yy"
-                                                                                                                             {(yyval.string_val)=(char*)"onnxruntime_cuda";}
-#line 2947 "parser.tab.cc"
-    break;
-
-  case 168: /* BACKEND_NAME: ONNXRUNTIME_CPU  */
-#line 458 "scanner_parser/parser.yy"
-                                                                                                                                                                               {(yyval.string_val)=(char*)"onnxruntime_cpu";}
-#line 2953 "parser.tab.cc"
-    break;
-
-  case 169: /* BACKEND_NAME: OPENVINO  */
-#line 458 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                         {(yyval.string_val)=(char*)"openvino";}
-#line 2959 "parser.tab.cc"
-    break;
-
-  case 170: /* BACKEND_NAME: LIBTORCH  */
-#line 458 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                            {(yyval.string_val)=(char*)"libtorch";}
-#line 2965 "parser.tab.cc"
-    break;
-
-  case 171: /* BACKEND_NAME: LLAMACPP  */
-#line 458 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                               {(yyval.string_val)=(char*)"llamacpp";}
-#line 2971 "parser.tab.cc"
-    break;
-
-  case 172: /* BACKEND_NAME: FALLBACK  */
-#line 458 "scanner_parser/parser.yy"
-                                                                                                                                                                                                                                                                                                                                  {(yyval.string_val)=(char*)"fallback";}
-#line 2977 "parser.tab.cc"
-    break;
-
-  case 173: /* MQ_NAME: MQ1  */
-#line 459 "scanner_parser/parser.yy"
-             {(yyval.string_val)=(char*)"MQ1";}
-#line 2983 "parser.tab.cc"
-    break;
-
-  case 174: /* MQ_NAME: MQ2  */
-#line 459 "scanner_parser/parser.yy"
-                                      {(yyval.string_val)=(char*)"MQ2";}
-#line 2989 "parser.tab.cc"
-    break;
-
-  case 175: /* MQ_NAME: MQ3  */
-#line 459 "scanner_parser/parser.yy"
-                                                               {(yyval.string_val)=(char*)"MQ3";}
-#line 2995 "parser.tab.cc"
-    break;
-
-  case 176: /* MQ_NAME: MQ4  */
-#line 459 "scanner_parser/parser.yy"
-                                                                                        {(yyval.string_val)=(char*)"MQ4";}
-#line 3001 "parser.tab.cc"
-    break;
-
-  case 177: /* DQ_NAME: DQ1  */
-#line 460 "scanner_parser/parser.yy"
-             {(yyval.string_val)=(char*)"DQ1";}
-#line 3007 "parser.tab.cc"
-    break;
-
-  case 178: /* DQ_NAME: DQ2  */
-#line 460 "scanner_parser/parser.yy"
-                                      {(yyval.string_val)=(char*)"DQ2";}
-#line 3013 "parser.tab.cc"
-    break;
-
-  case 179: /* DQ_NAME: DQ3  */
-#line 460 "scanner_parser/parser.yy"
-                                                               {(yyval.string_val)=(char*)"DQ3";}
-#line 3019 "parser.tab.cc"
-    break;
-
-  case 180: /* DQ_NAME: DQ4  */
-#line 460 "scanner_parser/parser.yy"
-                                                                                        {(yyval.string_val)=(char*)"DQ4";}
-#line 3025 "parser.tab.cc"
-    break;
-
-  case 181: /* BOUNDARY_NAME: COMPUTE  */
-#line 461 "scanner_parser/parser.yy"
-                       {(yyval.string_val)=(char*)"compute";}
-#line 3031 "parser.tab.cc"
-    break;
-
-  case 182: /* BOUNDARY_NAME: ACCELERATOR  */
-#line 461 "scanner_parser/parser.yy"
-                                                            {(yyval.string_val)=(char*)"accelerator";}
-#line 3037 "parser.tab.cc"
-    break;
-
-  case 183: /* BOUNDARY_NAME: STORAGE  */
-#line 461 "scanner_parser/parser.yy"
-                                                                                                 {(yyval.string_val)=(char*)"storage";}
-#line 3043 "parser.tab.cc"
-    break;
-
-  case 184: /* BOUNDARY_NAME: NETWORK  */
-#line 461 "scanner_parser/parser.yy"
-                                                                                                                                  {(yyval.string_val)=(char*)"network";}
-#line 3049 "parser.tab.cc"
-    break;
-
-  case 185: /* BOUNDARY_NAME: CI_CD  */
-#line 461 "scanner_parser/parser.yy"
-                                                                                                                                                                 {(yyval.string_val)=(char*)"ci_cd";}
-#line 3055 "parser.tab.cc"
-    break;
-
-  case 186: /* BOUNDARY_NAME: THIRDPARTY  */
-#line 461 "scanner_parser/parser.yy"
-                                                                                                                                                                                                   {(yyval.string_val)=(char*)"thirdparty";}
-#line 3061 "parser.tab.cc"
-    break;
-
-  case 187: /* AI_INFER_RULE: AI_INFER_BUILTIN '(' STRING_LITERAL ',' STRING_LITERAL ',' STRING_LITERAL ')'  */
+  case 92: /* TENSOR_DECLARATION: TENSOR TYPE_IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';'  */
 #line 463 "scanner_parser/parser.yy"
+                                                                                  {
+    TensorDeclarationData d; d.name=(yyvsp[-4].string_val); d.element_type=(yyvsp[-3].string_val); d.shape_csv=string((yyvsp[-2].string_val)).substr(1,string((yyvsp[-2].string_val)).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
+    long long total=1;
+    if(!d.dynamic) {
+        d.rank=0; size_t start=0;
+        while(start<d.shape_csv.size()) {
+            size_t pos=d.shape_csv.find(',',start); string part=d.shape_csv.substr(start,pos==string::npos?string::npos:pos-start);
+            const auto first=part.find_first_not_of(" \t\r\n"),last=part.find_last_not_of(" \t\r\n");
+            part=first==string::npos?string():part.substr(first,last-first+1);
+            if(!part.empty() && part[0]=='+') part.erase(0,1);
+            long long dimension=0; auto parsed=std::from_chars(part.data(),part.data()+part.size(),dimension);
+            if(parsed.ec!=std::errc() || parsed.ptr!=part.data()+part.size() || dimension<=0 || total>std::numeric_limits<long long>::max()/dimension) total=0;
+            else total*=dimension;
+            ++d.rank; if(pos==string::npos) break; start=pos+1;
+        }
+    }
+    d.total_elements=total;
+    if((yyvsp[-1].tensor_values)) { d.initialized=true; d.values=*(yyvsp[-1].tensor_values); }
+    (yyval.tensor_decl)=located(new AST_TENSOR_DECLARATION(d), (yyloc));
+}
+#line 2655 "parser.tab.cc"
+    break;
+
+  case 93: /* TENSOR_INITIALIZER: %empty  */
+#line 483 "scanner_parser/parser.yy"
+                           { (yyval.tensor_values)=nullptr; }
+#line 2661 "parser.tab.cc"
+    break;
+
+  case 94: /* TENSOR_INITIALIZER: '=' '[' TENSOR_VALUES ']'  */
+#line 484 "scanner_parser/parser.yy"
+                                { (yyval.tensor_values)=(yyvsp[-1].tensor_values); }
+#line 2667 "parser.tab.cc"
+    break;
+
+  case 95: /* TENSOR_INITIALIZER: '=' '[' ']'  */
+#line 485 "scanner_parser/parser.yy"
+                  { (yyval.tensor_values)=shorthand_parser_allocation_registry().track(new vector<double>()); }
+#line 2673 "parser.tab.cc"
+    break;
+
+  case 96: /* TENSOR_VALUES: TENSOR_NUMBER  */
+#line 486 "scanner_parser/parser.yy"
+                             { (yyval.tensor_values)=shorthand_parser_allocation_registry().track(new vector<double>{(yyvsp[0].float_val)}); }
+#line 2679 "parser.tab.cc"
+    break;
+
+  case 97: /* TENSOR_VALUES: TENSOR_VALUES ',' TENSOR_NUMBER  */
+#line 487 "scanner_parser/parser.yy"
+                                      {
+        if((yyvsp[-2].tensor_values)->size()>=65536) { yyerror("tensor initializer exceeds 65536 elements"); YYERROR; }
+        (yyval.tensor_values)=(yyvsp[-2].tensor_values); (yyval.tensor_values)->push_back((yyvsp[0].float_val));
+    }
+#line 2688 "parser.tab.cc"
+    break;
+
+  case 98: /* TENSOR_NUMBER: INT_LITERAL  */
+#line 491 "scanner_parser/parser.yy"
+                           { (yyval.float_val)=(yyvsp[0].integer_token).tensor; }
+#line 2694 "parser.tab.cc"
+    break;
+
+  case 99: /* TENSOR_NUMBER: FLOAT_LITERAL  */
+#line 492 "scanner_parser/parser.yy"
+                    { (yyval.float_val)=(yyvsp[0].float_val); }
+#line 2700 "parser.tab.cc"
+    break;
+
+  case 100: /* TENSOR_NUMBER: '-' INT_LITERAL  */
+#line 493 "scanner_parser/parser.yy"
+                                   { (yyval.float_val)=-(yyvsp[0].integer_token).tensor; }
+#line 2706 "parser.tab.cc"
+    break;
+
+  case 101: /* TENSOR_NUMBER: '-' FLOAT_LITERAL  */
+#line 494 "scanner_parser/parser.yy"
+                                     { (yyval.float_val)=-(yyvsp[0].float_val); }
+#line 2712 "parser.tab.cc"
+    break;
+
+  case 102: /* $@3: %empty  */
+#line 496 "scanner_parser/parser.yy"
+                                        { current_model=ModelDeclarationData(); current_model.name=(yyvsp[-1].string_val); }
+#line 2718 "parser.tab.cc"
+    break;
+
+  case 103: /* MODEL_DECLARATION: MODEL IDENTIFIER '{' $@3 MODEL_FIELD_LIST '}' ';'  */
+#line 496 "scanner_parser/parser.yy"
+                                                                                                                                  { (yyval.model_decl)=located(new AST_MODEL_DECLARATION(current_model), (yyloc)); }
+#line 2724 "parser.tab.cc"
+    break;
+
+  case 106: /* MODEL_FIELD: FORMAT FORMAT_NAME ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                    { current_model.format=(yyvsp[-1].string_val); }
+#line 2730 "parser.tab.cc"
+    break;
+
+  case 107: /* MODEL_FIELD: PATH STRING_LITERAL ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                           { current_model.path=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+#line 2736 "parser.tab.cc"
+    break;
+
+  case 108: /* MODEL_FIELD: TASK STRING_LITERAL ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                      { current_model.task=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+#line 2742 "parser.tab.cc"
+    break;
+
+  case 109: /* MODEL_FIELD: PRECISION PRECISION_NAME ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                      { current_model.precision=(yyvsp[-1].string_val); }
+#line 2748 "parser.tab.cc"
+    break;
+
+  case 110: /* MODEL_FIELD: INPUT_SHAPE STRING_LITERAL ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                       { current_model.input_shape=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+#line 2754 "parser.tab.cc"
+    break;
+
+  case 111: /* MODEL_FIELD: OUTPUT_SHAPE STRING_LITERAL ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                 { current_model.output_shape=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+#line 2760 "parser.tab.cc"
+    break;
+
+  case 113: /* MODEL_FIELD: COMPACT TRUE ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   { current_model.compact=true; }
+#line 2766 "parser.tab.cc"
+    break;
+
+  case 114: /* MODEL_FIELD: COMPACT FALSE ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       { current_model.compact=false; }
+#line 2772 "parser.tab.cc"
+    break;
+
+  case 115: /* MODEL_FIELD: QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';'  */
+#line 498 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string((yyvsp[-3].string_val)),">=",(double)(yyvsp[-1].integer_token)}; }
+#line 2778 "parser.tab.cc"
+    break;
+
+  case 116: /* BACKEND_LIST: BACKEND_LIST ',' BACKEND_NAME  */
+#line 499 "scanner_parser/parser.yy"
+                                            { current_model.backend_preference.push_back((yyvsp[0].string_val)); }
+#line 2784 "parser.tab.cc"
+    break;
+
+  case 117: /* BACKEND_LIST: BACKEND_NAME  */
+#line 499 "scanner_parser/parser.yy"
+                                                                                                               { current_model.backend_preference.push_back((yyvsp[0].string_val)); }
+#line 2790 "parser.tab.cc"
+    break;
+
+  case 118: /* $@4: %empty  */
+#line 501 "scanner_parser/parser.yy"
+                                                    { current_contract=GreenAIContractData(); current_contract.name=(yyvsp[-1].string_val); }
+#line 2796 "parser.tab.cc"
+    break;
+
+  case 119: /* GREENAI_CONTRACT: GREENAI_CONTRACT_T IDENTIFIER '{' $@4 CONTRACT_FIELD_LIST '}' ';'  */
+#line 501 "scanner_parser/parser.yy"
+                                                                                                                                                      { (yyval.greenai_contract)=located(new AST_GREENAI_CONTRACT(current_contract), (yyloc)); }
+#line 2802 "parser.tab.cc"
+    break;
+
+  case 122: /* CONTRACT_FIELD: FUNCTIONAL_UNIT STRING_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                   { current_contract.functional_unit=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); current_contract.has_functional_unit=true; }
+#line 2808 "parser.tab.cc"
+    break;
+
+  case 123: /* CONTRACT_FIELD: SUCCESS_CRITERIA STRING_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                   { current_contract.success_criteria=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); current_contract.has_success_criteria=true; }
+#line 2814 "parser.tab.cc"
+    break;
+
+  case 124: /* CONTRACT_FIELD: BOUNDARY BOUNDARY_LIST ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                            { current_contract.has_boundary=true; }
+#line 2820 "parser.tab.cc"
+    break;
+
+  case 125: /* CONTRACT_FIELD: MEASUREMENT_QUALITY MQ_NAME ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                      { current_contract.measurement_quality=(yyvsp[-1].string_val); current_contract.has_mq=true; }
+#line 2826 "parser.tab.cc"
+    break;
+
+  case 126: /* CONTRACT_FIELD: DATA_QUALITY DQ_NAME ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            { current_contract.data_quality=(yyvsp[-1].string_val); current_contract.has_dq=true; }
+#line 2832 "parser.tab.cc"
+    break;
+
+  case 127: /* CONTRACT_FIELD: CARBON_FACTOR LOCATION INT_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         { current_contract.carbon_factor_scope="location"; current_contract.carbon_factor=(yyvsp[-1].integer_token); current_contract.has_carbon_factor=true; }
+#line 2838 "parser.tab.cc"
+    break;
+
+  case 128: /* CONTRACT_FIELD: ENERGY_BUDGET_J INT_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            { current_contract.energy_budget_j=(yyvsp[-1].integer_token); }
+#line 2844 "parser.tab.cc"
+    break;
+
+  case 129: /* CONTRACT_FIELD: CARBON_BUDGET_GCO2E INT_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           { current_contract.carbon_budget_gco2e=(yyvsp[-1].integer_token); }
+#line 2850 "parser.tab.cc"
+    break;
+
+  case 130: /* CONTRACT_FIELD: QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        { current_contract.has_quality_guardrail=true; current_contract.quality_guardrail={string((yyvsp[-3].string_val)),">=",(double)(yyvsp[-1].integer_token)}; }
+#line 2856 "parser.tab.cc"
+    break;
+
+  case 131: /* CONTRACT_FIELD: EVIDENCE_RETENTION STRING_LITERAL ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  { current_contract.evidence_retention=string((yyvsp[-1].string_val)).substr(1,string((yyvsp[-1].string_val)).size()-2); }
+#line 2862 "parser.tab.cc"
+    break;
+
+  case 132: /* CONTRACT_FIELD: CLAIMS_MODE EVIDENCE_ONLY ';'  */
+#line 503 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    { current_contract.claims_mode="evidence_only"; }
+#line 2868 "parser.tab.cc"
+    break;
+
+  case 133: /* BOUNDARY_LIST: BOUNDARY_LIST ',' BOUNDARY_NAME  */
+#line 504 "scanner_parser/parser.yy"
+                                               { current_contract.boundary.push_back((yyvsp[0].string_val)); }
+#line 2874 "parser.tab.cc"
+    break;
+
+  case 134: /* BOUNDARY_LIST: BOUNDARY_NAME  */
+#line 504 "scanner_parser/parser.yy"
+                                                                                                            { current_contract.boundary.push_back((yyvsp[0].string_val)); }
+#line 2880 "parser.tab.cc"
+    break;
+
+  case 135: /* $@5: %empty  */
+#line 506 "scanner_parser/parser.yy"
+                                                    { current_measure=GreenAIMeasurementData(); current_measure.workload=(yyvsp[-1].string_val); }
+#line 2886 "parser.tab.cc"
+    break;
+
+  case 136: /* GREENAI_MEASUREMENT: GREENAI_MEASURE IDENTIFIER '{' $@5 MEASURE_FIELD_LIST '}' ';'  */
+#line 506 "scanner_parser/parser.yy"
+                                                                                                                                                          { (yyval.greenai_measure)=located(new AST_GREENAI_MEASUREMENT(current_measure), (yyloc)); }
+#line 2892 "parser.tab.cc"
+    break;
+
+  case 139: /* MEASURE_FIELD: IDENTIFIER INT_LITERAL ';'  */
+#line 508 "scanner_parser/parser.yy"
+                                          { string n=(yyvsp[-2].string_val); if(n=="inferences") current_measure.inferences=(yyvsp[-1].integer_token); else if(n=="watts") current_measure.watts=(yyvsp[-1].integer_token); else if(n=="seconds") current_measure.seconds=(yyvsp[-1].integer_token); }
+#line 2898 "parser.tab.cc"
+    break;
+
+  case 140: /* MEASURE_FIELD: IDENTIFIER IDENTIFIER ';'  */
+#line 508 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                          { if(string((yyvsp[-2].string_val))=="backend") current_measure.backend=(yyvsp[-1].string_val); }
+#line 2904 "parser.tab.cc"
+    break;
+
+  case 141: /* MEASURE_FIELD: TYPE_IDENTIFIER IDENTIFIER ';'  */
+#line 508 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                     { if(string((yyvsp[-2].string_val))=="backend") current_measure.backend=(yyvsp[-1].string_val); }
+#line 2910 "parser.tab.cc"
+    break;
+
+  case 142: /* $@6: %empty  */
+#line 511 "scanner_parser/parser.yy"
+                                           { shorthand_begin_c3eco(C3EcoDeclarationKind::CertificationProfile, (yyvsp[-1].string_val)); }
+#line 2916 "parser.tab.cc"
+    break;
+
+  case 143: /* C3ECO_DECLARATION: CERTIFICATION_PROFILE IDENTIFIER '{' $@6 C3ECO_FIELD_LIST '}' ';'  */
+#line 511 "scanner_parser/parser.yy"
+                                                                                                                                               { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2922 "parser.tab.cc"
+    break;
+
+  case 144: /* $@7: %empty  */
+#line 512 "scanner_parser/parser.yy"
+                                   { shorthand_begin_c3eco(C3EcoDeclarationKind::Certification, (yyvsp[-1].string_val)); }
+#line 2928 "parser.tab.cc"
+    break;
+
+  case 145: /* C3ECO_DECLARATION: CERTIFICATION IDENTIFIER '{' $@7 C3ECO_FIELD_LIST '}' ';'  */
+#line 512 "scanner_parser/parser.yy"
+                                                                                                                                { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2934 "parser.tab.cc"
+    break;
+
+  case 146: /* $@8: %empty  */
+#line 513 "scanner_parser/parser.yy"
+                                     { shorthand_begin_c3eco(C3EcoDeclarationKind::FunctionalUnit, (yyvsp[-1].string_val)); }
+#line 2940 "parser.tab.cc"
+    break;
+
+  case 147: /* C3ECO_DECLARATION: FUNCTIONAL_UNIT IDENTIFIER '{' $@8 C3ECO_FIELD_LIST '}' ';'  */
+#line 513 "scanner_parser/parser.yy"
+                                                                                                                                   { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2946 "parser.tab.cc"
+    break;
+
+  case 148: /* $@9: %empty  */
+#line 514 "scanner_parser/parser.yy"
+                              { shorthand_begin_c3eco(C3EcoDeclarationKind::Workload, (yyvsp[-1].string_val)); }
+#line 2952 "parser.tab.cc"
+    break;
+
+  case 149: /* C3ECO_DECLARATION: WORKLOAD IDENTIFIER '{' $@9 C3ECO_FIELD_LIST '}' ';'  */
+#line 514 "scanner_parser/parser.yy"
+                                                                                                                      { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2958 "parser.tab.cc"
+    break;
+
+  case 150: /* $@10: %empty  */
+#line 515 "scanner_parser/parser.yy"
+                              { shorthand_begin_c3eco(C3EcoDeclarationKind::Boundary, (yyvsp[-1].string_val)); }
+#line 2964 "parser.tab.cc"
+    break;
+
+  case 151: /* C3ECO_DECLARATION: BOUNDARY IDENTIFIER '{' $@10 C3ECO_FIELD_LIST '}' ';'  */
+#line 515 "scanner_parser/parser.yy"
+                                                                                                                      { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2970 "parser.tab.cc"
+    break;
+
+  case 152: /* $@11: %empty  */
+#line 516 "scanner_parser/parser.yy"
+                                      { shorthand_begin_c3eco(C3EcoDeclarationKind::MeasurementPlan, (yyvsp[-1].string_val)); }
+#line 2976 "parser.tab.cc"
+    break;
+
+  case 153: /* C3ECO_DECLARATION: MEASUREMENT_PLAN IDENTIFIER '{' $@11 C3ECO_FIELD_LIST '}' ';'  */
+#line 516 "scanner_parser/parser.yy"
+                                                                                                                                     { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2982 "parser.tab.cc"
+    break;
+
+  case 154: /* $@12: %empty  */
+#line 517 "scanner_parser/parser.yy"
+                                  { shorthand_begin_c3eco(C3EcoDeclarationKind::AILifecycle, (yyvsp[-1].string_val)); }
+#line 2988 "parser.tab.cc"
+    break;
+
+  case 155: /* C3ECO_DECLARATION: AI_LIFECYCLE IDENTIFIER '{' $@12 C3ECO_FIELD_LIST '}' ';'  */
+#line 517 "scanner_parser/parser.yy"
+                                                                                                                             { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 2994 "parser.tab.cc"
+    break;
+
+  case 156: /* $@13: %empty  */
+#line 518 "scanner_parser/parser.yy"
+                                  { shorthand_begin_c3eco(C3EcoDeclarationKind::RAGPipeline, (yyvsp[-1].string_val)); }
+#line 3000 "parser.tab.cc"
+    break;
+
+  case 157: /* C3ECO_DECLARATION: RAG_PIPELINE IDENTIFIER '{' $@13 C3ECO_FIELD_LIST '}' ';'  */
+#line 518 "scanner_parser/parser.yy"
+                                                                                                                             { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 3006 "parser.tab.cc"
+    break;
+
+  case 158: /* $@14: %empty  */
+#line 519 "scanner_parser/parser.yy"
+                                  { shorthand_begin_c3eco(C3EcoDeclarationKind::TokenBudget, (yyvsp[-1].string_val)); }
+#line 3012 "parser.tab.cc"
+    break;
+
+  case 159: /* C3ECO_DECLARATION: TOKEN_BUDGET IDENTIFIER '{' $@14 C3ECO_FIELD_LIST '}' ';'  */
+#line 519 "scanner_parser/parser.yy"
+                                                                                                                             { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 3018 "parser.tab.cc"
+    break;
+
+  case 160: /* $@15: %empty  */
+#line 520 "scanner_parser/parser.yy"
+                                   { shorthand_begin_c3eco(C3EcoDeclarationKind::ModelRouting, (yyvsp[-1].string_val)); }
+#line 3024 "parser.tab.cc"
+    break;
+
+  case 161: /* C3ECO_DECLARATION: MODEL_ROUTING IDENTIFIER '{' $@15 C3ECO_FIELD_LIST '}' ';'  */
+#line 520 "scanner_parser/parser.yy"
+                                                                                                                               { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 3030 "parser.tab.cc"
+    break;
+
+  case 162: /* $@16: %empty  */
+#line 521 "scanner_parser/parser.yy"
+                                { shorthand_begin_c3eco(C3EcoDeclarationKind::Guardrails, (yyvsp[-1].string_val)); }
+#line 3036 "parser.tab.cc"
+    break;
+
+  case 163: /* C3ECO_DECLARATION: GUARDRAILS IDENTIFIER '{' $@16 C3ECO_FIELD_LIST '}' ';'  */
+#line 521 "scanner_parser/parser.yy"
+                                                                                                                          { (yyval.c3eco_decl)=located(new AST_C3ECO_DECLARATION(current_c3eco), (yyloc)); }
+#line 3042 "parser.tab.cc"
+    break;
+
+  case 166: /* C3ECO_FIELD: C3ECO_FIELD_NAME STRING_LITERAL ';'  */
+#line 524 "scanner_parser/parser.yy"
+                                          { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::String, shorthand_unquote((yyvsp[-1].string_val))); }
+#line 3048 "parser.tab.cc"
+    break;
+
+  case 167: /* C3ECO_FIELD: C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE ';'  */
+#line 525 "scanner_parser/parser.yy"
+                                                  { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Identifier, (yyvsp[-1].string_val) == nullptr ? "" : std::string((yyvsp[-1].string_val))); }
+#line 3054 "parser.tab.cc"
+    break;
+
+  case 168: /* C3ECO_FIELD: C3ECO_FIELD_NAME INT_LITERAL ';'  */
+#line 526 "scanner_parser/parser.yy"
+                                       { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Integer, std::to_string((yyvsp[-1].integer_token))); }
+#line 3060 "parser.tab.cc"
+    break;
+
+  case 169: /* C3ECO_FIELD: C3ECO_FIELD_NAME FLOAT_LITERAL ';'  */
+#line 527 "scanner_parser/parser.yy"
+                                         { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Decimal, shorthand_decimal_text((yyvsp[-1].float_val))); }
+#line 3066 "parser.tab.cc"
+    break;
+
+  case 170: /* C3ECO_FIELD: C3ECO_FIELD_NAME TRUE ';'  */
+#line 528 "scanner_parser/parser.yy"
+                                { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Boolean, "true"); }
+#line 3072 "parser.tab.cc"
+    break;
+
+  case 171: /* C3ECO_FIELD: C3ECO_FIELD_NAME FALSE ';'  */
+#line 529 "scanner_parser/parser.yy"
+                                 { shorthand_add_c3eco_field((yyvsp[-2].string_val), C3EcoValueKind::Boolean, "false"); }
+#line 3078 "parser.tab.cc"
+    break;
+
+  case 172: /* C3ECO_FIELD_NAME: IDENT_TOKEN  */
+#line 531 "scanner_parser/parser.yy"
+                  { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 3084 "parser.tab.cc"
+    break;
+
+  case 173: /* C3ECO_FIELD_NAME: CARBON_FACTOR  */
+#line 532 "scanner_parser/parser.yy"
+                    { (yyval.string_val)=(char*)"carbon_factor"; }
+#line 3090 "parser.tab.cc"
+    break;
+
+  case 174: /* C3ECO_FIELD_NAME: FALLBACK  */
+#line 533 "scanner_parser/parser.yy"
+               { (yyval.string_val)=(char*)"fallback"; }
+#line 3096 "parser.tab.cc"
+    break;
+
+  case 175: /* C3ECO_FIELD_NAME: QUALITY_GUARDRAIL  */
+#line 534 "scanner_parser/parser.yy"
+                        { (yyval.string_val)=(char*)"quality_guardrail"; }
+#line 3102 "parser.tab.cc"
+    break;
+
+  case 176: /* C3ECO_FIELD_NAME: FUNCTIONAL_UNIT  */
+#line 535 "scanner_parser/parser.yy"
+                      { (yyval.string_val)=(char*)"functional_unit"; }
+#line 3108 "parser.tab.cc"
+    break;
+
+  case 177: /* C3ECO_FIELD_NAME: BOUNDARY  */
+#line 536 "scanner_parser/parser.yy"
+               { (yyval.string_val)=(char*)"boundary"; }
+#line 3114 "parser.tab.cc"
+    break;
+
+  case 178: /* C3ECO_IDENTIFIER_VALUE: IDENTIFIER  */
+#line 539 "scanner_parser/parser.yy"
+                 { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 3120 "parser.tab.cc"
+    break;
+
+  case 179: /* C3ECO_IDENTIFIER_VALUE: BOUNDARY_NAME  */
+#line 540 "scanner_parser/parser.yy"
+                    { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 3126 "parser.tab.cc"
+    break;
+
+  case 180: /* C3ECO_IDENTIFIER_VALUE: MQ_NAME  */
+#line 541 "scanner_parser/parser.yy"
+              { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 3132 "parser.tab.cc"
+    break;
+
+  case 181: /* C3ECO_IDENTIFIER_VALUE: DQ_NAME  */
+#line 542 "scanner_parser/parser.yy"
+              { (yyval.string_val)=(yyvsp[0].string_val); }
+#line 3138 "parser.tab.cc"
+    break;
+
+  case 182: /* C3ECO_IDENTIFIER_VALUE: LOCATION  */
+#line 543 "scanner_parser/parser.yy"
+               { (yyval.string_val)=(char*)"location"; }
+#line 3144 "parser.tab.cc"
+    break;
+
+  case 183: /* C3ECO_IDENTIFIER_VALUE: EVIDENCE_ONLY  */
+#line 544 "scanner_parser/parser.yy"
+                    { (yyval.string_val)=(char*)"evidence_only"; }
+#line 3150 "parser.tab.cc"
+    break;
+
+  case 184: /* C3ECO_IDENTIFIER_VALUE: FALLBACK  */
+#line 545 "scanner_parser/parser.yy"
+               { (yyval.string_val)=(char*)"fallback"; }
+#line 3156 "parser.tab.cc"
+    break;
+
+  case 185: /* FORMAT_NAME: ONNX  */
+#line 547 "scanner_parser/parser.yy"
+                  {(yyval.string_val)=(char*)"onnx";}
+#line 3162 "parser.tab.cc"
+    break;
+
+  case 186: /* FORMAT_NAME: ENGINE  */
+#line 547 "scanner_parser/parser.yy"
+                                               {(yyval.string_val)=(char*)"engine";}
+#line 3168 "parser.tab.cc"
+    break;
+
+  case 187: /* FORMAT_NAME: TORCHSCRIPT  */
+#line 547 "scanner_parser/parser.yy"
+                                                                                   {(yyval.string_val)=(char*)"torchscript";}
+#line 3174 "parser.tab.cc"
+    break;
+
+  case 188: /* FORMAT_NAME: OPENVINO_IR  */
+#line 547 "scanner_parser/parser.yy"
+                                                                                                                            {(yyval.string_val)=(char*)"openvino_ir";}
+#line 3180 "parser.tab.cc"
+    break;
+
+  case 189: /* FORMAT_NAME: GGUF  */
+#line 547 "scanner_parser/parser.yy"
+                                                                                                                                                              {(yyval.string_val)=(char*)"gguf";}
+#line 3186 "parser.tab.cc"
+    break;
+
+  case 190: /* PRECISION_NAME: INT8  */
+#line 548 "scanner_parser/parser.yy"
+                     {(yyval.string_val)=(char*)"int8";}
+#line 3192 "parser.tab.cc"
+    break;
+
+  case 191: /* PRECISION_NAME: INT4  */
+#line 548 "scanner_parser/parser.yy"
+                                                {(yyval.string_val)=(char*)"int4";}
+#line 3198 "parser.tab.cc"
+    break;
+
+  case 192: /* PRECISION_NAME: FP16  */
+#line 548 "scanner_parser/parser.yy"
+                                                                           {(yyval.string_val)=(char*)"fp16";}
+#line 3204 "parser.tab.cc"
+    break;
+
+  case 193: /* PRECISION_NAME: FP32  */
+#line 548 "scanner_parser/parser.yy"
+                                                                                                      {(yyval.string_val)=(char*)"fp32";}
+#line 3210 "parser.tab.cc"
+    break;
+
+  case 194: /* PRECISION_NAME: BF16  */
+#line 548 "scanner_parser/parser.yy"
+                                                                                                                                 {(yyval.string_val)=(char*)"bf16";}
+#line 3216 "parser.tab.cc"
+    break;
+
+  case 195: /* PRECISION_NAME: FP64  */
+#line 548 "scanner_parser/parser.yy"
+                                                                                                                                                            {(yyval.string_val)=(char*)"fp64";}
+#line 3222 "parser.tab.cc"
+    break;
+
+  case 196: /* PRECISION_NAME: FLOAT  */
+#line 548 "scanner_parser/parser.yy"
+                                                                                                                                                                                        {(yyval.string_val)=(char*)"float";}
+#line 3228 "parser.tab.cc"
+    break;
+
+  case 197: /* BACKEND_NAME: TENSORRT  */
+#line 549 "scanner_parser/parser.yy"
+                       {(yyval.string_val)=(char*)"tensorrt";}
+#line 3234 "parser.tab.cc"
+    break;
+
+  case 198: /* BACKEND_NAME: ONNXRUNTIME_TENSORRT  */
+#line 549 "scanner_parser/parser.yy"
+                                                                      {(yyval.string_val)=(char*)"onnxruntime_tensorrt";}
+#line 3240 "parser.tab.cc"
+    break;
+
+  case 199: /* BACKEND_NAME: ONNXRUNTIME_CUDA  */
+#line 549 "scanner_parser/parser.yy"
+                                                                                                                             {(yyval.string_val)=(char*)"onnxruntime_cuda";}
+#line 3246 "parser.tab.cc"
+    break;
+
+  case 200: /* BACKEND_NAME: ONNXRUNTIME_CPU  */
+#line 549 "scanner_parser/parser.yy"
+                                                                                                                                                                               {(yyval.string_val)=(char*)"onnxruntime_cpu";}
+#line 3252 "parser.tab.cc"
+    break;
+
+  case 201: /* BACKEND_NAME: OPENVINO  */
+#line 549 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                         {(yyval.string_val)=(char*)"openvino";}
+#line 3258 "parser.tab.cc"
+    break;
+
+  case 202: /* BACKEND_NAME: LIBTORCH  */
+#line 549 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                            {(yyval.string_val)=(char*)"libtorch";}
+#line 3264 "parser.tab.cc"
+    break;
+
+  case 203: /* BACKEND_NAME: LLAMACPP  */
+#line 549 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                               {(yyval.string_val)=(char*)"llamacpp";}
+#line 3270 "parser.tab.cc"
+    break;
+
+  case 204: /* BACKEND_NAME: FALLBACK  */
+#line 549 "scanner_parser/parser.yy"
+                                                                                                                                                                                                                                                                                                                                  {(yyval.string_val)=(char*)"fallback";}
+#line 3276 "parser.tab.cc"
+    break;
+
+  case 205: /* MQ_NAME: MQ1  */
+#line 550 "scanner_parser/parser.yy"
+             {(yyval.string_val)=(char*)"MQ1";}
+#line 3282 "parser.tab.cc"
+    break;
+
+  case 206: /* MQ_NAME: MQ2  */
+#line 550 "scanner_parser/parser.yy"
+                                      {(yyval.string_val)=(char*)"MQ2";}
+#line 3288 "parser.tab.cc"
+    break;
+
+  case 207: /* MQ_NAME: MQ3  */
+#line 550 "scanner_parser/parser.yy"
+                                                               {(yyval.string_val)=(char*)"MQ3";}
+#line 3294 "parser.tab.cc"
+    break;
+
+  case 208: /* MQ_NAME: MQ4  */
+#line 550 "scanner_parser/parser.yy"
+                                                                                        {(yyval.string_val)=(char*)"MQ4";}
+#line 3300 "parser.tab.cc"
+    break;
+
+  case 209: /* DQ_NAME: DQ1  */
+#line 551 "scanner_parser/parser.yy"
+             {(yyval.string_val)=(char*)"DQ1";}
+#line 3306 "parser.tab.cc"
+    break;
+
+  case 210: /* DQ_NAME: DQ2  */
+#line 551 "scanner_parser/parser.yy"
+                                      {(yyval.string_val)=(char*)"DQ2";}
+#line 3312 "parser.tab.cc"
+    break;
+
+  case 211: /* DQ_NAME: DQ3  */
+#line 551 "scanner_parser/parser.yy"
+                                                               {(yyval.string_val)=(char*)"DQ3";}
+#line 3318 "parser.tab.cc"
+    break;
+
+  case 212: /* DQ_NAME: DQ4  */
+#line 551 "scanner_parser/parser.yy"
+                                                                                        {(yyval.string_val)=(char*)"DQ4";}
+#line 3324 "parser.tab.cc"
+    break;
+
+  case 213: /* BOUNDARY_NAME: COMPUTE  */
+#line 552 "scanner_parser/parser.yy"
+                       {(yyval.string_val)=(char*)"compute";}
+#line 3330 "parser.tab.cc"
+    break;
+
+  case 214: /* BOUNDARY_NAME: ACCELERATOR  */
+#line 552 "scanner_parser/parser.yy"
+                                                            {(yyval.string_val)=(char*)"accelerator";}
+#line 3336 "parser.tab.cc"
+    break;
+
+  case 215: /* BOUNDARY_NAME: STORAGE  */
+#line 552 "scanner_parser/parser.yy"
+                                                                                                 {(yyval.string_val)=(char*)"storage";}
+#line 3342 "parser.tab.cc"
+    break;
+
+  case 216: /* BOUNDARY_NAME: NETWORK  */
+#line 552 "scanner_parser/parser.yy"
+                                                                                                                                  {(yyval.string_val)=(char*)"network";}
+#line 3348 "parser.tab.cc"
+    break;
+
+  case 217: /* BOUNDARY_NAME: CI_CD  */
+#line 552 "scanner_parser/parser.yy"
+                                                                                                                                                                 {(yyval.string_val)=(char*)"ci_cd";}
+#line 3354 "parser.tab.cc"
+    break;
+
+  case 218: /* BOUNDARY_NAME: THIRDPARTY  */
+#line 552 "scanner_parser/parser.yy"
+                                                                                                                                                                                                   {(yyval.string_val)=(char*)"thirdparty";}
+#line 3360 "parser.tab.cc"
+    break;
+
+  case 219: /* AI_INFER_RULE: AI_INFER_BUILTIN '(' STRING_LITERAL ',' STRING_LITERAL ',' STRING_LITERAL ')'  */
+#line 554 "scanner_parser/parser.yy"
                                                                                              {
     if ((string((yyvsp[-7].string_val))!="ai_infer" && string((yyvsp[-7].string_val))!="aiinfer")) {
         shorthand_parser_diagnostic(shorthand::diagnostics::ParserExpectedAIInferBuiltin,
@@ -3070,11 +3369,11 @@ yyreduce:
     }
     (yyval.ai_infer)=located(new AST_AI_INFER_RULE(string((yyvsp[-5].string_val)),string((yyvsp[-3].string_val)),string((yyvsp[-1].string_val))), (yyloc));
 }
-#line 3074 "parser.tab.cc"
+#line 3373 "parser.tab.cc"
     break;
 
-  case 188: /* GREENAI_REPORT_RULE: GREENAI_REPORT_BUILTIN '(' STRING_LITERAL ',' EXPRESSION_RULE ',' EXPRESSION_RULE ',' EXPRESSION_RULE ')'  */
-#line 472 "scanner_parser/parser.yy"
+  case 220: /* GREENAI_REPORT_RULE: GREENAI_REPORT_BUILTIN '(' STRING_LITERAL ',' EXPRESSION_RULE ',' EXPRESSION_RULE ',' EXPRESSION_RULE ')'  */
+#line 563 "scanner_parser/parser.yy"
                                                                                                                                {
     if (string((yyvsp[-9].string_val))!="greenai") {
         shorthand_parser_diagnostic(shorthand::diagnostics::ParserExpectedGreenAIReportBuiltin,
@@ -3083,203 +3382,221 @@ yyreduce:
     }
     (yyval.greenai_report)=located(new AST_GREENAI_REPORT_RULE(string((yyvsp[-7].string_val)),(yyvsp[-5].expression),(yyvsp[-3].expression),(yyvsp[-1].expression)), (yyloc));
 }
-#line 3087 "parser.tab.cc"
+#line 3386 "parser.tab.cc"
     break;
 
-  case 189: /* EXPRESSION_RULE: EXPRESSION_RULE '+' EXPRESSION_RULE  */
-#line 482 "scanner_parser/parser.yy"
+  case 221: /* EXPRESSION_RULE: EXPRESSION_RULE '+' EXPRESSION_RULE  */
+#line 573 "scanner_parser/parser.yy"
                                           { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"+"), (yyloc)); }
-#line 3093 "parser.tab.cc"
+#line 3392 "parser.tab.cc"
     break;
 
-  case 190: /* EXPRESSION_RULE: EXPRESSION_RULE '-' EXPRESSION_RULE  */
-#line 483 "scanner_parser/parser.yy"
+  case 222: /* EXPRESSION_RULE: EXPRESSION_RULE '-' EXPRESSION_RULE  */
+#line 574 "scanner_parser/parser.yy"
                                           { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"-"), (yyloc)); }
-#line 3099 "parser.tab.cc"
+#line 3398 "parser.tab.cc"
     break;
 
-  case 191: /* EXPRESSION_RULE: EXPRESSION_RULE '*' EXPRESSION_RULE  */
-#line 484 "scanner_parser/parser.yy"
+  case 223: /* EXPRESSION_RULE: EXPRESSION_RULE '*' EXPRESSION_RULE  */
+#line 575 "scanner_parser/parser.yy"
                                           { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"*"), (yyloc)); }
-#line 3105 "parser.tab.cc"
+#line 3404 "parser.tab.cc"
     break;
 
-  case 192: /* EXPRESSION_RULE: EXPRESSION_RULE '/' EXPRESSION_RULE  */
-#line 485 "scanner_parser/parser.yy"
+  case 224: /* EXPRESSION_RULE: EXPRESSION_RULE '/' EXPRESSION_RULE  */
+#line 576 "scanner_parser/parser.yy"
                                           { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"/"), (yyloc)); }
-#line 3111 "parser.tab.cc"
+#line 3410 "parser.tab.cc"
     break;
 
-  case 193: /* EXPRESSION_RULE: EXPRESSION_RULE '%' EXPRESSION_RULE  */
-#line 486 "scanner_parser/parser.yy"
+  case 225: /* EXPRESSION_RULE: EXPRESSION_RULE '%' EXPRESSION_RULE  */
+#line 577 "scanner_parser/parser.yy"
                                           { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"%"), (yyloc)); }
-#line 3117 "parser.tab.cc"
+#line 3416 "parser.tab.cc"
     break;
 
-  case 194: /* EXPRESSION_RULE: EXPRESSION_RULE LESS EXPRESSION_RULE  */
-#line 487 "scanner_parser/parser.yy"
+  case 226: /* EXPRESSION_RULE: EXPRESSION_RULE LESS EXPRESSION_RULE  */
+#line 578 "scanner_parser/parser.yy"
                                            { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"<"), (yyloc)); }
-#line 3123 "parser.tab.cc"
+#line 3422 "parser.tab.cc"
     break;
 
-  case 195: /* EXPRESSION_RULE: EXPRESSION_RULE LESS_OR_EQUAL EXPRESSION_RULE  */
-#line 488 "scanner_parser/parser.yy"
+  case 227: /* EXPRESSION_RULE: EXPRESSION_RULE LESS_OR_EQUAL EXPRESSION_RULE  */
+#line 579 "scanner_parser/parser.yy"
                                                     { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"<="), (yyloc)); }
-#line 3129 "parser.tab.cc"
+#line 3428 "parser.tab.cc"
     break;
 
-  case 196: /* EXPRESSION_RULE: EXPRESSION_RULE GREATER EXPRESSION_RULE  */
-#line 489 "scanner_parser/parser.yy"
+  case 228: /* EXPRESSION_RULE: EXPRESSION_RULE GREATER EXPRESSION_RULE  */
+#line 580 "scanner_parser/parser.yy"
                                               { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),">"), (yyloc)); }
-#line 3135 "parser.tab.cc"
+#line 3434 "parser.tab.cc"
     break;
 
-  case 197: /* EXPRESSION_RULE: EXPRESSION_RULE GREATER_OR_EQUAL EXPRESSION_RULE  */
-#line 490 "scanner_parser/parser.yy"
+  case 229: /* EXPRESSION_RULE: EXPRESSION_RULE GREATER_OR_EQUAL EXPRESSION_RULE  */
+#line 581 "scanner_parser/parser.yy"
                                                        { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),">="), (yyloc)); }
-#line 3141 "parser.tab.cc"
+#line 3440 "parser.tab.cc"
     break;
 
-  case 198: /* EXPRESSION_RULE: EXPRESSION_RULE EQUAL EXPRESSION_RULE  */
-#line 491 "scanner_parser/parser.yy"
+  case 230: /* EXPRESSION_RULE: EXPRESSION_RULE EQUAL EXPRESSION_RULE  */
+#line 582 "scanner_parser/parser.yy"
                                             { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"=="), (yyloc)); }
-#line 3147 "parser.tab.cc"
+#line 3446 "parser.tab.cc"
     break;
 
-  case 199: /* EXPRESSION_RULE: EXPRESSION_RULE NOT_EQUAL EXPRESSION_RULE  */
-#line 492 "scanner_parser/parser.yy"
+  case 231: /* EXPRESSION_RULE: EXPRESSION_RULE NOT_EQUAL EXPRESSION_RULE  */
+#line 583 "scanner_parser/parser.yy"
                                                 { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"!="), (yyloc)); }
-#line 3153 "parser.tab.cc"
+#line 3452 "parser.tab.cc"
     break;
 
-  case 200: /* EXPRESSION_RULE: EXPRESSION_RULE OR EXPRESSION_RULE  */
-#line 493 "scanner_parser/parser.yy"
+  case 232: /* EXPRESSION_RULE: EXPRESSION_RULE OR EXPRESSION_RULE  */
+#line 584 "scanner_parser/parser.yy"
                                          { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"||"), (yyloc)); }
-#line 3159 "parser.tab.cc"
+#line 3458 "parser.tab.cc"
     break;
 
-  case 201: /* EXPRESSION_RULE: EXPRESSION_RULE AND EXPRESSION_RULE  */
-#line 494 "scanner_parser/parser.yy"
+  case 233: /* EXPRESSION_RULE: EXPRESSION_RULE AND EXPRESSION_RULE  */
+#line 585 "scanner_parser/parser.yy"
                                           { (yyval.expression)=located(new AST_BINARY_EXPRESSION_RULE((yyvsp[-2].expression),(yyvsp[0].expression),"&&"), (yyloc)); }
-#line 3165 "parser.tab.cc"
+#line 3464 "parser.tab.cc"
     break;
 
-  case 202: /* EXPRESSION_RULE: '-' EXPRESSION_RULE  */
-#line 495 "scanner_parser/parser.yy"
+  case 234: /* EXPRESSION_RULE: '-' EXPRESSION_RULE  */
+#line 586 "scanner_parser/parser.yy"
                                        { (yyval.expression)=located(new AST_UNARY_EXPRESSION_RULE((yyvsp[0].expression),"-"), (yyloc)); }
-#line 3171 "parser.tab.cc"
+#line 3470 "parser.tab.cc"
     break;
 
-  case 203: /* EXPRESSION_RULE: '(' EXPRESSION_RULE ')'  */
-#line 496 "scanner_parser/parser.yy"
+  case 235: /* EXPRESSION_RULE: '(' EXPRESSION_RULE ')'  */
+#line 587 "scanner_parser/parser.yy"
                               { (yyval.expression)=(yyvsp[-1].expression); located((yyval.expression), (yyloc)); }
-#line 3177 "parser.tab.cc"
+#line 3476 "parser.tab.cc"
     break;
 
-  case 204: /* EXPRESSION_RULE: IDENTIFIER '(' EXPRESSION_LIST_OPT ')'  */
-#line 497 "scanner_parser/parser.yy"
+  case 236: /* EXPRESSION_RULE: IDENTIFIER '(' EXPRESSION_LIST_OPT ')'  */
+#line 588 "scanner_parser/parser.yy"
                                              { (yyval.expression)=located(new AST_FUNCTION_CALL_EXPRESSION(string((yyvsp[-3].string_val)),*(yyvsp[-1].expression_list)), (yyloc)); }
-#line 3183 "parser.tab.cc"
+#line 3482 "parser.tab.cc"
     break;
 
-  case 205: /* EXPRESSION_RULE: VARIABLE_RULE  */
-#line 498 "scanner_parser/parser.yy"
+  case 237: /* EXPRESSION_RULE: IDENTIFIER '.' IDENTIFIER '(' EXPRESSION_LIST_OPT ')'  */
+#line 589 "scanner_parser/parser.yy"
+                                                            { (yyval.expression)=located(new AST_MEMBER_CALL_EXPRESSION(string((yyvsp[-5].string_val)),string((yyvsp[-3].string_val)),*(yyvsp[-1].expression_list)), (yyloc)); }
+#line 3488 "parser.tab.cc"
+    break;
+
+  case 238: /* EXPRESSION_RULE: VARIABLE_RULE  */
+#line 590 "scanner_parser/parser.yy"
                     { (yyval.expression)=(yyvsp[0].variable); }
-#line 3189 "parser.tab.cc"
+#line 3494 "parser.tab.cc"
     break;
 
-  case 206: /* EXPRESSION_RULE: INT_LITERAL  */
-#line 499 "scanner_parser/parser.yy"
-                  { (yyval.expression)=located(new AST_LITERAL((yyvsp[0].int_val)), (yyloc)); }
-#line 3195 "parser.tab.cc"
+  case 239: /* EXPRESSION_RULE: INT_LITERAL  */
+#line 591 "scanner_parser/parser.yy"
+                  { (yyval.expression)=located(new AST_LITERAL((yyvsp[0].integer_token)), (yyloc)); }
+#line 3500 "parser.tab.cc"
     break;
 
-  case 207: /* EXPRESSION_RULE: FLOAT_LITERAL  */
-#line 500 "scanner_parser/parser.yy"
+  case 240: /* EXPRESSION_RULE: FLOAT_LITERAL  */
+#line 592 "scanner_parser/parser.yy"
                     { (yyval.expression)=located(new AST_FLOAT_LITERAL((yyvsp[0].float_val)), (yyloc)); }
-#line 3201 "parser.tab.cc"
+#line 3506 "parser.tab.cc"
     break;
 
-  case 208: /* EXPRESSION_RULE: STRING_LITERAL  */
-#line 501 "scanner_parser/parser.yy"
+  case 241: /* EXPRESSION_RULE: STRING_LITERAL  */
+#line 593 "scanner_parser/parser.yy"
                      { (yyval.expression)=located(new AST_STRING_LITERAL(string((yyvsp[0].string_val))), (yyloc)); }
-#line 3207 "parser.tab.cc"
+#line 3512 "parser.tab.cc"
     break;
 
-  case 209: /* EXPRESSION_RULE: TRUE  */
-#line 502 "scanner_parser/parser.yy"
+  case 242: /* EXPRESSION_RULE: TRUE  */
+#line 594 "scanner_parser/parser.yy"
            { (yyval.expression)=located(new AST_BOOL_LITERAL(true), (yyloc)); }
-#line 3213 "parser.tab.cc"
+#line 3518 "parser.tab.cc"
     break;
 
-  case 210: /* EXPRESSION_RULE: FALSE  */
-#line 503 "scanner_parser/parser.yy"
+  case 243: /* EXPRESSION_RULE: FALSE  */
+#line 595 "scanner_parser/parser.yy"
             { (yyval.expression)=located(new AST_BOOL_LITERAL(false), (yyloc)); }
-#line 3219 "parser.tab.cc"
+#line 3524 "parser.tab.cc"
     break;
 
-  case 211: /* EXPRESSION_LIST_OPT: EXPRESSION_LIST_RULE  */
-#line 506 "scanner_parser/parser.yy"
+  case 244: /* EXPRESSION_LIST_OPT: EXPRESSION_LIST_RULE  */
+#line 598 "scanner_parser/parser.yy"
                            { (yyval.expression_list)=(yyvsp[0].expression_list); }
-#line 3225 "parser.tab.cc"
+#line 3530 "parser.tab.cc"
     break;
 
-  case 212: /* EXPRESSION_LIST_OPT: %empty  */
-#line 507 "scanner_parser/parser.yy"
+  case 245: /* EXPRESSION_LIST_OPT: %empty  */
+#line 599 "scanner_parser/parser.yy"
              { (yyval.expression_list)=shorthand_track_parser_node(new vector<AST_EXPRESSION_RULE*>()); }
-#line 3231 "parser.tab.cc"
+#line 3536 "parser.tab.cc"
     break;
 
-  case 213: /* EXPRESSION_LIST_RULE: EXPRESSION_LIST_RULE ',' EXPRESSION_RULE  */
-#line 510 "scanner_parser/parser.yy"
+  case 246: /* EXPRESSION_LIST_RULE: EXPRESSION_LIST_RULE ',' EXPRESSION_RULE  */
+#line 602 "scanner_parser/parser.yy"
                                                { (yyval.expression_list)=(yyvsp[-2].expression_list); (yyval.expression_list)->push_back((yyvsp[0].expression)); }
-#line 3237 "parser.tab.cc"
+#line 3542 "parser.tab.cc"
     break;
 
-  case 214: /* EXPRESSION_LIST_RULE: EXPRESSION_RULE  */
-#line 511 "scanner_parser/parser.yy"
+  case 247: /* EXPRESSION_LIST_RULE: EXPRESSION_RULE  */
+#line 603 "scanner_parser/parser.yy"
                       { (yyval.expression_list)=shorthand_track_parser_node(new vector<AST_EXPRESSION_RULE*>()); (yyval.expression_list)->push_back((yyvsp[0].expression)); }
-#line 3243 "parser.tab.cc"
+#line 3548 "parser.tab.cc"
     break;
 
-  case 215: /* VARIABLE_RULE: IDENTIFIER  */
-#line 514 "scanner_parser/parser.yy"
+  case 248: /* VARIABLE_RULE: IDENTIFIER  */
+#line 606 "scanner_parser/parser.yy"
                  { (yyval.variable)=located(new AST_SIMPLE_VARIABLE(string((yyvsp[0].string_val))), (yyloc)); }
-#line 3249 "parser.tab.cc"
+#line 3554 "parser.tab.cc"
     break;
 
-  case 216: /* VARIABLE_RULE: IDENTIFIER '[' EXPRESSION_RULE ']'  */
-#line 515 "scanner_parser/parser.yy"
+  case 249: /* VARIABLE_RULE: IDENTIFIER '[' EXPRESSION_RULE ']'  */
+#line 607 "scanner_parser/parser.yy"
                                          { (yyval.variable)=located(new AST_ARRAY_VARIABLE(string((yyvsp[-3].string_val)),(yyvsp[-1].expression)), (yyloc)); }
-#line 3255 "parser.tab.cc"
+#line 3560 "parser.tab.cc"
     break;
 
-  case 217: /* READ_VARIABLE_LIST_RULE: READ_VARIABLE_LIST_RULE ',' VARIABLE_RULE  */
-#line 518 "scanner_parser/parser.yy"
+  case 250: /* VARIABLE_RULE: IDENTIFIER '.' IDENTIFIER  */
+#line 608 "scanner_parser/parser.yy"
+                                { (yyval.variable)=located(new AST_MEMBER_VARIABLE(string((yyvsp[-2].string_val)),string((yyvsp[0].string_val))), (yyloc)); }
+#line 3566 "parser.tab.cc"
+    break;
+
+  case 251: /* VARIABLE_RULE: IDENTIFIER '.' IDENTIFIER '[' EXPRESSION_RULE ']'  */
+#line 609 "scanner_parser/parser.yy"
+                                                        { (yyval.variable)=located(new AST_ARRAY_VARIABLE(string((yyvsp[-5].string_val)),string((yyvsp[-3].string_val)),(yyvsp[-1].expression)), (yyloc)); }
+#line 3572 "parser.tab.cc"
+    break;
+
+  case 252: /* READ_VARIABLE_LIST_RULE: READ_VARIABLE_LIST_RULE ',' VARIABLE_RULE  */
+#line 612 "scanner_parser/parser.yy"
                                                 { (yyval.read_statement)=(yyvsp[-2].read_statement); (yyval.read_statement)->push_back((yyvsp[0].variable)); located((yyval.read_statement), (yyloc)); }
-#line 3261 "parser.tab.cc"
+#line 3578 "parser.tab.cc"
     break;
 
-  case 218: /* READ_VARIABLE_LIST_RULE: VARIABLE_RULE  */
-#line 519 "scanner_parser/parser.yy"
+  case 253: /* READ_VARIABLE_LIST_RULE: VARIABLE_RULE  */
+#line 613 "scanner_parser/parser.yy"
                     { (yyval.read_statement)=located(new AST_READ_RULE(), (yyloc)); (yyval.read_statement)->push_back((yyvsp[0].variable)); }
-#line 3267 "parser.tab.cc"
+#line 3584 "parser.tab.cc"
     break;
 
-  case 219: /* PRINT_VARIABLE_LIST_RULE: PRINT_VARIABLE_LIST_RULE ',' EXPRESSION_RULE  */
-#line 522 "scanner_parser/parser.yy"
+  case 254: /* PRINT_VARIABLE_LIST_RULE: PRINT_VARIABLE_LIST_RULE ',' EXPRESSION_RULE  */
+#line 616 "scanner_parser/parser.yy"
                                                    { (yyval.print_statement)=(yyvsp[-2].print_statement); (yyval.print_statement)->push_back((yyvsp[0].expression)); located((yyval.print_statement), (yyloc)); }
-#line 3273 "parser.tab.cc"
+#line 3590 "parser.tab.cc"
     break;
 
-  case 220: /* PRINT_VARIABLE_LIST_RULE: EXPRESSION_RULE  */
-#line 523 "scanner_parser/parser.yy"
+  case 255: /* PRINT_VARIABLE_LIST_RULE: EXPRESSION_RULE  */
+#line 617 "scanner_parser/parser.yy"
                       { (yyval.print_statement)=located(new AST_PRINT_RULE(), (yyloc)); (yyval.print_statement)->push_back((yyvsp[0].expression)); }
-#line 3279 "parser.tab.cc"
+#line 3596 "parser.tab.cc"
     break;
 
 
-#line 3283 "parser.tab.cc"
+#line 3600 "parser.tab.cc"
 
       default: break;
     }
@@ -3477,7 +3794,7 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 525 "scanner_parser/parser.yy"
+#line 619 "scanner_parser/parser.yy"
 
 
 void yyerror(char const *s) {

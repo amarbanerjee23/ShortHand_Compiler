@@ -88,6 +88,8 @@ static Value *asExactLoweredType(Value *value, ShortType expected) {
         return value;
     } else if (expected == ShortType::String && value->getType()->isPointerTy()) {
         return value;
+    } else if (expected == ShortType::Composite && value->getType()->isStructTy()) {
+        return value;
     }
     return ShowError("exact type mismatch reached lowering after semantic validation");
 }
@@ -500,10 +502,142 @@ ShortType IR_Generator::variableType(const std::string &name, bool array) const 
     return ShortType::Int;
 }
 
+std::string IR_Generator::variableCompositeName(const std::string &name) const {
+    for (auto it = local_type_scopes.rbegin(); it != local_type_scopes.rend(); ++it) {
+        const auto local = it->find(name);
+        if (local != it->end() && !local->second.is_array) return local->second.composite_name;
+    }
+    const auto global = global_scalar_composites.find(name);
+    if (global != global_scalar_composites.end()) return global->second;
+    return "";
+}
+
+StructType *IR_Generator::compositeType(const std::string &canonical_name) {
+    const auto existing = composite_llvm_types.find(canonical_name);
+    if (existing != composite_llvm_types.end()) return existing->second;
+    const auto decl_it = composite_types.find(canonical_name);
+    if (decl_it == composite_types.end()) return nullptr;
+    const auto &decl = decl_it->second;
+    std::vector<Type *> members;
+    switch (decl.kind) {
+        case CompositeTypeKind::Record:
+            for (const auto &field : decl.fields) members.push_back(parseType(field.type));
+            break;
+        case CompositeTypeKind::Enum:
+            members.push_back(i32Ty());
+            break;
+        case CompositeTypeKind::Option:
+            members.push_back(i32Ty());
+            members.push_back(parseType(decl.payload_type));
+            break;
+        case CompositeTypeKind::Result:
+            members.push_back(i32Ty());
+            members.push_back(parseType(decl.payload_type));
+            members.push_back(parseType(decl.error_type));
+            break;
+        case CompositeTypeKind::Slice:
+            members.push_back(i8PtrTy());
+            members.push_back(i64Ty());
+            break;
+    }
+    StructType *st = StructType::create(ShortGlobalContext, members, "sh.composite." + canonical_name);
+    composite_llvm_types[canonical_name] = st;
+    return st;
+}
+
+Type *IR_Generator::parseValueType(ShortType type, const std::string &composite_name) {
+    if (type == ShortType::Composite) {
+        if (StructType *st = compositeType(composite_name)) return st;
+        return i32Ty();
+    }
+    return parseType(type);
+}
+
 Constant *IR_Generator::zeroValue(ShortType type) {
     if (type == ShortType::Float) return ConstantFP::get(f64Ty(), 0.0);
     if (type == ShortType::String) return ConstantPointerNull::get(i8PtrTy());
     return ConstantInt::get(i32Ty(), 0, true);
+}
+
+Constant *IR_Generator::zeroValue(ShortType type, const std::string &composite_name) {
+    if (type == ShortType::Composite) {
+        if (StructType *st = compositeType(composite_name)) return ConstantAggregateZero::get(st);
+    }
+    return zeroValue(type);
+}
+
+Value *IR_Generator::emitSliceConstruct(const std::string &composite_name,
+                                        const std::string &owner_symbol,
+                                        AST_EXPRESSION_RULE *offset_expr,
+                                        AST_EXPRESSION_RULE *length_expr) {
+    StructType *st = compositeType(composite_name);
+    GlobalVariable *owner_gv = module->getNamedGlobal(owner_symbol);
+    if (!st || !owner_gv) return ShowError("Unknown slice type or owner array " + owner_symbol);
+    ArrayType *arr_ty = dyn_cast<ArrayType>(owner_gv->getValueType());
+    if (!arr_ty) return ShowError("Slice owner is not an array " + owner_symbol);
+
+    offset_expr->accept(*this);
+    Value *off32 = asI32(get_expression());
+    length_expr->accept(*this);
+    Value *len32 = asI32(get_expression());
+    if (!off32 || !len32) return nullptr;
+
+    Value *off64 = Builder.CreateSExt(off32, i64Ty(), "slice_off64");
+    Value *len64 = Builder.CreateSExt(len32, i64Ty(), "slice_len64");
+    Value *zero64 = ConstantInt::get(i64Ty(), 0, true);
+    Value *extent64 = ConstantInt::get(i64Ty(), static_cast<std::int64_t>(arr_ty->getNumElements()), true);
+
+    Value *neg_off = Builder.CreateICmpSLT(off64, zero64, "slice_neg_off");
+    Value *neg_len = Builder.CreateICmpSLT(len64, zero64, "slice_neg_len");
+    Value *off_gt = Builder.CreateICmpSGT(off64, extent64, "slice_off_gt");
+    Value *rem = Builder.CreateSub(extent64, off64, "slice_rem");
+    Value *len_gt = Builder.CreateICmpSGT(len64, rem, "slice_len_gt");
+    Value *oob = Builder.CreateOr(Builder.CreateOr(neg_off, neg_len),
+                                  Builder.CreateOr(off_gt, len_gt), "slice_oob");
+    emitRuntimeFailureIf(oob, diag::RuntimeArrayBounds,
+                         "slice range is outside owner array bounds for `" + owner_symbol + "`");
+
+    Value *base_ptr = Builder.CreateInBoundsGEP(
+        arr_ty, owner_gv, {zero64, off64}, "slice_base_ptr");
+    Value *agg = UndefValue::get(st);
+    agg = Builder.CreateInsertValue(agg, base_ptr, {0}, "slice_with_ptr");
+    agg = Builder.CreateInsertValue(agg, len64, {1}, "slice_val");
+    return agg;
+}
+
+void IR_Generator::emitDirectFunctionCall(const std::string &callee_symbol,
+                                          const std::vector<AST_EXPRESSION_RULE *> &arguments) {
+    Function *func = module->getFunction(callee_symbol);
+    if (!func) {
+        ret = ShowError("Function Not Defined: " + callee_symbol);
+        return;
+    }
+    if (func->arg_size() != arguments.size()) {
+        ret = ShowError("Function arity mismatch after semantic validation");
+        return;
+    }
+    vector<Value*> args;
+    const auto parameter_types = function_parameter_types.find(callee_symbol);
+    std::size_t argument_index = 0;
+    for (AST_EXPRESSION_RULE *argument : arguments) {
+        argument->accept(*this);
+        Value *value = get_expression();
+        if (!value) return;
+        if (parameter_types != function_parameter_types.end() &&
+            argument_index < parameter_types->second.size())
+            value = asExactLoweredType(value, parameter_types->second[argument_index]);
+        if (!value) return;
+        args.push_back(value);
+        ++argument_index;
+    }
+    ret = func->getReturnType()->isVoidTy()
+        ? Builder.CreateCall(func, args)
+        : Builder.CreateCall(func, args, "calltmp");
+    const auto return_type = function_return_types.find(callee_symbol);
+    ret_type = return_type == function_return_types.end() ? ShortType::Int : return_type->second;
+    for (const auto &g : global_scalar_types) static_int_intervals.erase(g.first);
+    load_variable = 0;
+    is_expression = !func->getReturnType()->isVoidTy();
 }
 
 Value *IR_Generator::safeStringPointer(Value *value) {
@@ -517,10 +651,12 @@ Value *IR_Generator::safeStringPointer(Value *value) {
 Value *IR_Generator::get_expression() {
     Value *v = ret;
     if (load_variable) {
-        if(load_tensor) {
-            v=Builder.CreateFPExt(typedLoad(v,Type::getFloatTy(ShortGlobalContext)),f64Ty());
-            load_tensor=false;
-        } else v = typedLoad(v, parseType(load_type));
+        if (load_tensor) {
+            v = Builder.CreateFPExt(typedLoad(v, Type::getFloatTy(ShortGlobalContext)), f64Ty());
+            load_tensor = false;
+        } else {
+            v = typedLoad(v, parseValueType(load_type, load_composite_name));
+        }
         ret_type = load_type;
         load_variable = 0;
     }
@@ -3159,6 +3295,11 @@ int IR_Generator::visit(AST_PROGRAM *program) {
 }
 
 int IR_Generator::visit(AST_DATA_DECLARATION_BLOCK *decl_block) {
+    for (const auto &comp : decl_block->composite_types) {
+        const std::string key = comp.mangled_name.empty() ? comp.name : comp.mangled_name;
+        composite_types[key] = comp;
+        compositeType(key);
+    }
     if (!emitting_global_declarations) {
         if (Builder.GetInsertBlock() == nullptr || local_type_scopes.empty()) {
             ShowError("local declaration reached lowering without an active lexical scope");
@@ -3166,10 +3307,13 @@ int IR_Generator::visit(AST_DATA_DECLARATION_BLOCK *decl_block) {
         }
         Function *function = Builder.GetInsertBlock()->getParent();
         for (const auto &entry : decl_block->typed_scalars) {
-            AllocaInst *alloca = createEntryBlockAlloca(function, parseType(entry.type), entry.name);
-            Builder.CreateStore(zeroValue(entry.type), alloca);
+            const std::string comp_name = entry.resolved_composite_name.empty()
+                ? entry.composite_type_name : entry.resolved_composite_name;
+            AllocaInst *alloca = createEntryBlockAlloca(
+                function, parseValueType(entry.type, comp_name), entry.name);
+            Builder.CreateStore(zeroValue(entry.type, comp_name), alloca);
             symbol_table_obj.declare_locals(entry.name, alloca);
-            local_type_scopes.back()[entry.name] = LocalTypeInfo{entry.type, false};
+            local_type_scopes.back()[entry.name] = LocalTypeInfo{entry.type, comp_name, false};
             if (entry.type == ShortType::Int || entry.type == ShortType::Boolean) {
                 static_int_intervals[entry.name] = {true, 0, 0};
             }
@@ -3180,23 +3324,29 @@ int IR_Generator::visit(AST_DATA_DECLARATION_BLOCK *decl_block) {
             alloca->setAlignment(Align(64));
             Builder.CreateStore(ConstantAggregateZero::get(array_type), alloca);
             symbol_table_obj.declare_locals(entry.name, alloca);
-            local_type_scopes.back()[entry.name] = LocalTypeInfo{entry.type, true};
+            local_type_scopes.back()[entry.name] = LocalTypeInfo{entry.type, "", true};
         }
         return 0;
     }
     for (const auto &entry : decl_block->typed_scalars) {
-        global_scalar_types[entry.name] = entry.type;
-        if (module->getNamedGlobal(entry.name)) continue;
-        auto *gv = new GlobalVariable(*module, parseType(entry.type), false, GlobalValue::InternalLinkage,
-                                      zeroValue(entry.type), entry.name);
+        const std::string sym = entry.resolved_symbol.empty() ? entry.name : entry.resolved_symbol;
+        const std::string comp_name = entry.resolved_composite_name.empty()
+            ? entry.composite_type_name : entry.resolved_composite_name;
+        global_scalar_types[sym] = entry.type;
+        if (entry.type == ShortType::Composite) global_scalar_composites[sym] = comp_name;
+        if (module->getNamedGlobal(sym)) continue;
+        auto *gv = new GlobalVariable(*module, parseValueType(entry.type, comp_name), false,
+                                      GlobalValue::InternalLinkage,
+                                      zeroValue(entry.type, comp_name), sym);
         gv->setUnnamedAddr(GlobalValue::UnnamedAddr::Local);
     }
     for (const auto &entry : decl_block->typed_arrays) {
-        global_array_types[entry.name] = entry.type;
-        if (module->getNamedGlobal(entry.name)) continue;
+        const std::string sym = entry.resolved_symbol.empty() ? entry.name : entry.resolved_symbol;
+        global_array_types[sym] = entry.type;
+        if (module->getNamedGlobal(sym)) continue;
         ArrayType *arr_type = ArrayType::get(parseType(entry.type), entry.size);
         auto *gv = new GlobalVariable(*module, arr_type, false, GlobalValue::InternalLinkage,
-                                      ConstantAggregateZero::get(arr_type), entry.name);
+                                      ConstantAggregateZero::get(arr_type), sym);
         gv->setUnnamedAddr(GlobalValue::UnnamedAddr::Local);
         gv->setAlignment(MaybeAlign(64));
     }
@@ -3206,17 +3356,24 @@ int IR_Generator::visit(AST_DATA_DECLARATION_BLOCK *decl_block) {
 int IR_Generator::visit(AST_FUNCTION_LIST_RULE *functions) {
     for (AST_FUNCTION_RULE *function : functions->functions) {
         if (!function || !function->function_name) continue;
-        function_return_types[function->function_name] = function->type;
+        const std::string sym = function->resolved_symbol.empty()
+            ? std::string(function->function_name) : function->resolved_symbol;
+        const std::string ret_comp = function->resolved_return_composite_name.empty()
+            ? function->return_composite_name : function->resolved_return_composite_name;
+        function_return_types[sym] = function->type;
         std::vector<ShortType> parameter_types;
         for (const auto &parameter : function->parameters->typed_scalars)
             parameter_types.push_back(parameter.type);
-        function_parameter_types[function->function_name] = parameter_types;
-        if (module->getFunction(function->function_name)) continue;
+        function_parameter_types[sym] = parameter_types;
+        if (module->getFunction(sym)) continue;
         std::vector<Type*> args;
-        for (const auto &parameter : function->parameters->typed_scalars)
-            args.push_back(parseType(parameter.type));
-        FunctionType *ftype = FunctionType::get(parseType(function->type), args, false);
-        Function::Create(ftype, GlobalValue::ExternalLinkage, function->function_name, module);
+        for (const auto &parameter : function->parameters->typed_scalars) {
+            const std::string pcomp = parameter.resolved_composite_name.empty()
+                ? parameter.composite_type_name : parameter.resolved_composite_name;
+            args.push_back(parseValueType(parameter.type, pcomp));
+        }
+        FunctionType *ftype = FunctionType::get(parseValueType(function->type, ret_comp), args, false);
+        Function::Create(ftype, GlobalValue::ExternalLinkage, sym, module);
     }
     for (AST_FUNCTION_RULE *function : functions->functions) {
         if (function) function->accept(*this);
@@ -3225,18 +3382,25 @@ int IR_Generator::visit(AST_FUNCTION_LIST_RULE *functions) {
 }
 
 int IR_Generator::visit(AST_FUNCTION_RULE *function) {
-    function_return_types[function->function_name] = function->type;
+    const std::string sym = function->resolved_symbol.empty()
+        ? std::string(function->function_name) : function->resolved_symbol;
+    const std::string ret_comp = function->resolved_return_composite_name.empty()
+        ? function->return_composite_name : function->resolved_return_composite_name;
+    function_return_types[sym] = function->type;
     std::vector<ShortType> parameter_types;
     for (const auto &parameter : function->parameters->typed_scalars)
         parameter_types.push_back(parameter.type);
-    function_parameter_types[function->function_name] = parameter_types;
-    Function *llvm_function = module->getFunction(function->function_name);
+    function_parameter_types[sym] = parameter_types;
+    Function *llvm_function = module->getFunction(sym);
     if (!llvm_function) {
         std::vector<Type*> args;
-        for (const auto &parameter : function->parameters->typed_scalars)
-            args.push_back(parseType(parameter.type));
-        FunctionType *ftype = FunctionType::get(parseType(function->type), args, false);
-        llvm_function = Function::Create(ftype, GlobalValue::ExternalLinkage, function->function_name, module);
+        for (const auto &parameter : function->parameters->typed_scalars) {
+            const std::string pcomp = parameter.resolved_composite_name.empty()
+                ? parameter.composite_type_name : parameter.resolved_composite_name;
+            args.push_back(parseValueType(parameter.type, pcomp));
+        }
+        FunctionType *ftype = FunctionType::get(parseValueType(function->type, ret_comp), args, false);
+        llvm_function = Function::Create(ftype, GlobalValue::ExternalLinkage, sym, module);
     }
     if (!llvm_function->empty()) return 0;
 
@@ -3251,12 +3415,15 @@ int IR_Generator::visit(AST_FUNCTION_RULE *function) {
     unsigned idx = 0;
     for (Function::arg_iterator ai = llvm_function->arg_begin(); ai != llvm_function->arg_end(); ++ai, ++idx) {
         const auto &parameter = function->parameters->typed_scalars[idx];
+        const std::string pcomp = parameter.resolved_composite_name.empty()
+            ? parameter.composite_type_name : parameter.resolved_composite_name;
         std::string name = parameter.name;
         ai->setName(name);
-        AllocaInst *alloca = createEntryBlockAlloca(llvm_function, parseType(parameter.type), name);
+        AllocaInst *alloca = createEntryBlockAlloca(
+            llvm_function, parseValueType(parameter.type, pcomp), name);
         Builder.CreateStore(&*ai, alloca);
         symbol_table_obj.declare_locals(name, alloca);
-        local_type_scopes.back()[name] = LocalTypeInfo{parameter.type, false};
+        local_type_scopes.back()[name] = LocalTypeInfo{parameter.type, pcomp, false};
     }
 
     const std::size_t saved_break = break_targets.size();
@@ -3282,35 +3449,14 @@ int IR_Generator::visit(AST_LOGIC_BLOCK *code_block) {
 }
 
 int IR_Generator::visit(AST_FUNCTION_CALL_RULE *function_called) {
-    Function *func = module->getFunction(function_called->function_name);
-    if (!func) {
-        ShowError("Function Not Defined");
-        return 0;
+    const std::string sym = !function_called->resolved_symbol.empty()
+        ? function_called->resolved_symbol
+        : (function_called->function_name == nullptr ? std::string() : std::string(function_called->function_name));
+    std::vector<AST_EXPRESSION_RULE *> args;
+    if (function_called->parameters) {
+        for (auto *variable : function_called->parameters->variables) args.push_back(variable);
     }
-    if (func->arg_size() != function_called->parameters->variables.size()) {
-        ShowError("Function arity mismatch after semantic validation");
-        return 0;
-    }
-    vector<Value*> args;
-    const auto parameter_types = function_parameter_types.find(function_called->function_name);
-    std::size_t argument_index = 0;
-    for (auto *variable : function_called->parameters->variables) {
-        variable->accept(*this);
-        Value *arg = get_expression();
-        if (!arg) return 0;
-        if (parameter_types != function_parameter_types.end() &&
-            argument_index < parameter_types->second.size())
-            arg = asExactLoweredType(arg, parameter_types->second[argument_index]);
-        if (!arg) return 0;
-        args.push_back(arg);
-        ++argument_index;
-    }
-    ret = Builder.CreateCall(func, args);
-    const auto return_type = function_return_types.find(function_called->function_name);
-    ret_type = return_type == function_return_types.end() ? ShortType::Int : return_type->second;
-    for (const auto &g : global_scalar_types) static_int_intervals.erase(g.first);
-    load_variable = 0;
-    is_expression = !func->getReturnType()->isVoidTy();
+    emitDirectFunctionCall(sym, args);
     return 0;
 }
 
@@ -3324,25 +3470,47 @@ int IR_Generator::visit(AST_ASSIGNMENT_RULE *assignment_statement) {
     const StaticIntInterval rhs_interval = evaluateStaticIntInterval(assignment_statement->expression);
     assignment_statement->expression->accept(*this);
     Value *expr_value = get_expression();
+    if (!expr_value) return 0;
+    if (auto *member = dynamic_cast<AST_MEMBER_VARIABLE *>(assignment_statement->variable)) {
+        if (member->resolved_kind == AST_MEMBER_VARIABLE::ResolvedKind::FieldProject) {
+            const std::string base_sym = member->resolved_base_symbol;
+            Value *base_ptr = symbol_table_obj.return_locals(base_sym);
+            if (!base_ptr) base_ptr = module->getNamedGlobal(base_sym);
+            StructType *st = compositeType(member->resolved_composite_name);
+            if (!base_ptr || !st) {
+                ShowError("Unknown record target for field update: " + base_sym);
+                return 0;
+            }
+            Value *cur = typedLoad(base_ptr, st, "rec_load");
+            expr_value = asExactLoweredType(expr_value, member->field_type);
+            if (!expr_value) return 0;
+            Value *updated = Builder.CreateInsertValue(
+                cur, expr_value, {static_cast<unsigned>(member->field_index)}, "rec_update");
+            ret = Builder.CreateStore(updated, base_ptr);
+            load_variable = 0;
+            return 0;
+        }
+    }
     assignment_statement->variable->accept(*this);
     Value *variable_value = ret;
     const ShortType target_type = ret_type;
-    if(load_tensor) {
-        Value *maximum=ConstantFP::get(f64Ty(),std::numeric_limits<float>::max());
-        Value *minimum=ConstantFP::get(f64Ty(),-std::numeric_limits<float>::max());
-        emitRuntimeFailureIf(Builder.CreateOr(Builder.CreateFCmpUGT(expr_value,maximum),Builder.CreateFCmpULT(expr_value,minimum)),
-            diag::RuntimeInvalidState,"tensor store is outside the finite FP32 range");
-        ret=Builder.CreateStore(Builder.CreateFPTrunc(expr_value,Type::getFloatTy(ShortGlobalContext)),variable_value);
-        load_tensor=false; load_variable=0; return 0;
+    if (load_tensor) {
+        Value *maximum = ConstantFP::get(f64Ty(), std::numeric_limits<float>::max());
+        Value *minimum = ConstantFP::get(f64Ty(), -std::numeric_limits<float>::max());
+        emitRuntimeFailureIf(Builder.CreateOr(Builder.CreateFCmpUGT(expr_value, maximum), Builder.CreateFCmpULT(expr_value, minimum)),
+            diag::RuntimeInvalidState, "tensor store is outside the finite FP32 range");
+        ret = Builder.CreateStore(Builder.CreateFPTrunc(expr_value, Type::getFloatTy(ShortGlobalContext)), variable_value);
+        load_tensor = false; load_variable = 0; return 0;
     }
     expr_value = asExactLoweredType(expr_value, target_type);
     if (!expr_value) return 0;
     ret = Builder.CreateStore(expr_value, variable_value);
     if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(assignment_statement->variable)) {
+        const std::string key = sv->resolved_symbol.empty() ? sv->variable_name : sv->resolved_symbol;
         if (rhs_interval.known && (target_type == ShortType::Int || target_type == ShortType::Boolean)) {
-            static_int_intervals[sv->variable_name] = rhs_interval;
+            static_int_intervals[key] = rhs_interval;
         } else {
-            static_int_intervals.erase(sv->variable_name);
+            static_int_intervals.erase(key);
         }
     }
     load_variable = 0;
@@ -4285,12 +4453,14 @@ int IR_Generator::visit(AST_UNARY_EXPRESSION_RULE *unary_operator_expression) {
 }
 
 int IR_Generator::visit(AST_SIMPLE_VARIABLE *variable_single_int) {
-    load_tensor=false;
-    string &var_name = variable_single_int->variable_name;
+    load_tensor = false;
+    const std::string var_name = variable_single_int->resolved_symbol.empty()
+        ? variable_single_int->variable_name : variable_single_int->resolved_symbol;
     ret = symbol_table_obj.return_locals(var_name);
     if (!ret) ret = module->getNamedGlobal(var_name);
     if (!ret) ret = ShowError("Unknown Variable name " + var_name);
     load_type = variableType(var_name, false);
+    load_composite_name = load_type == ShortType::Composite ? variableCompositeName(var_name) : "";
     ret_type = load_type;
     load_variable = 1;
     is_expression = 1;
@@ -4298,24 +4468,49 @@ int IR_Generator::visit(AST_SIMPLE_VARIABLE *variable_single_int) {
 }
 
 int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
-    string &array_name = variable_array_int->array_name;
+    const std::string array_name = variable_array_int->resolved_symbol.empty()
+        ? variable_array_int->array_name : variable_array_int->resolved_symbol;
     const StaticIntInterval idx_interval = evaluateStaticIntInterval(variable_array_int->index);
     variable_array_int->index->accept(*this);
     Value *index = get_expression();
-    load_tensor=false;
-    if(variable_array_int->tensor_element) {
-        auto *tensor=module->getNamedGlobal("__sh.tensor."+array_name);
-        auto *ready=module->getNamedGlobal("__sh.tensor.ready."+array_name);
-        if(!tensor || !ready) { ret=ShowError("Unknown tensor "+array_name); return 0; }
-        auto *array_type=cast<ArrayType>(tensor->getValueType());
-        emitRuntimeFailureIf(Builder.CreateNot(typedLoad(ready,i1Ty())),diag::RuntimeInvalidState,"tensor declaration has not executed");
+    load_tensor = false;
+    if (variable_array_int->tensor_element) {
+        auto *tensor = module->getNamedGlobal("__sh.tensor." + array_name);
+        auto *ready = module->getNamedGlobal("__sh.tensor.ready." + array_name);
+        if (!tensor || !ready) { ret = ShowError("Unknown tensor " + array_name); return 0; }
+        auto *array_type = cast<ArrayType>(tensor->getValueType());
+        emitRuntimeFailureIf(Builder.CreateNot(typedLoad(ready, i1Ty())), diag::RuntimeInvalidState, "tensor declaration has not executed");
         const auto num_elems = static_cast<std::int64_t>(array_type->getNumElements());
         if (!(idx_interval.known && idx_interval.lo >= 0 && idx_interval.hi < num_elems)) {
-            emitRuntimeFailureIf(Builder.CreateICmpUGE(index,ConstantInt::get(i32Ty(),array_type->getNumElements())),
-                diag::RuntimeArrayBounds,"tensor index is outside bounds");
+            emitRuntimeFailureIf(Builder.CreateICmpUGE(index, ConstantInt::get(i32Ty(), array_type->getNumElements())),
+                diag::RuntimeArrayBounds, "tensor index is outside bounds");
         }
-        ret=Builder.CreateInBoundsGEP(array_type,tensor,{ConstantInt::get(i32Ty(),0),index});
-        load_tensor=true; load_variable=1; load_type=ShortType::Float; ret_type=ShortType::Float; is_expression=1;
+        ret = Builder.CreateInBoundsGEP(array_type, tensor, {ConstantInt::get(i32Ty(), 0), index});
+        load_tensor = true; load_variable = 1; load_type = ShortType::Float; load_composite_name.clear(); ret_type = ShortType::Float; is_expression = 1;
+        return 0;
+    }
+    if (variable_array_int->slice_element) {
+        Value *slice_ptr = symbol_table_obj.return_locals(array_name);
+        if (!slice_ptr) slice_ptr = module->getNamedGlobal(array_name);
+        const std::string comp_name = variableCompositeName(array_name);
+        StructType *st = compositeType(comp_name);
+        if (!slice_ptr || !st) { ret = ShowError("Unknown slice " + array_name); return 0; }
+        Value *slice_val = typedLoad(slice_ptr, st, "slice_load");
+        Value *base_ptr = Builder.CreateExtractValue(slice_val, {0}, "slice_ptr");
+        Value *len64 = Builder.CreateExtractValue(slice_val, {1}, "slice_len");
+        Value *idx64 = Builder.CreateSExt(asI32(index), i64Ty(), "slice_idx64");
+        Value *oob = Builder.CreateOr(
+            Builder.CreateICmpSLT(idx64, ConstantInt::get(i64Ty(), 0, true), "slice_idx_neg"),
+            Builder.CreateICmpSGE(idx64, len64, "slice_idx_oob"), "slice_bounds_err");
+        emitRuntimeFailureIf(oob, diag::RuntimeArrayBounds,
+                             "slice index is outside bounds for `" + variable_array_int->array_name + "`");
+        Type *elem_ty = parseType(variable_array_int->slice_element_type);
+        ret = Builder.CreateInBoundsGEP(elem_ty, base_ptr, idx64, "slice_elem_ptr");
+        load_type = variable_array_int->slice_element_type;
+        load_composite_name.clear();
+        ret_type = load_type;
+        load_variable = 1;
+        is_expression = 1;
         return 0;
     }
     Value *array_pointer = symbol_table_obj.return_locals(array_name);
@@ -4356,9 +4551,122 @@ int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
     array_index.push_back(index);
     ret = Builder.CreateInBoundsGEP(array_type, array_pointer, array_index, array_name + "_IDX");
     load_type = variableType(array_name, true);
+    load_composite_name.clear();
     ret_type = load_type;
     load_variable = 1;
     is_expression = 1;
+    return 0;
+}
+
+int IR_Generator::visit(AST_MEMBER_VARIABLE *member) {
+    load_tensor = false;
+    switch (member->resolved_kind) {
+        case AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal: {
+            ret = module->getNamedGlobal(member->resolved_symbol);
+            if (!ret) ret = ShowError("Unknown module global " + member->resolved_symbol);
+            load_type = member->field_type;
+            load_composite_name = member->resolved_composite_name;
+            ret_type = load_type;
+            load_variable = 1;
+            is_expression = 1;
+            return 0;
+        }
+        case AST_MEMBER_VARIABLE::ResolvedKind::EnumVariant: {
+            StructType *st = compositeType(member->resolved_composite_name);
+            if (!st) { ret = ShowError("Unknown enum type " + member->resolved_composite_name); return 0; }
+            Value *val = UndefValue::get(st);
+            val = Builder.CreateInsertValue(val, ConstantInt::get(i32Ty(), member->field_index, true), {0}, "enum_val");
+            ret = val;
+            ret_type = ShortType::Composite;
+            load_variable = 0;
+            is_expression = 1;
+            return 0;
+        }
+        case AST_MEMBER_VARIABLE::ResolvedKind::OptionNone: {
+            StructType *st = compositeType(member->resolved_composite_name);
+            if (!st) { ret = ShowError("Unknown option type " + member->resolved_composite_name); return 0; }
+            ret = ConstantAggregateZero::get(st);
+            ret_type = ShortType::Composite;
+            load_variable = 0;
+            is_expression = 1;
+            return 0;
+        }
+        case AST_MEMBER_VARIABLE::ResolvedKind::FieldProject: {
+            Value *base_ptr = symbol_table_obj.return_locals(member->resolved_base_symbol);
+            if (!base_ptr) base_ptr = module->getNamedGlobal(member->resolved_base_symbol);
+            StructType *st = compositeType(member->resolved_composite_name);
+            const auto comp_it = composite_types.find(member->resolved_composite_name);
+            if (!base_ptr || !st || comp_it == composite_types.end()) {
+                ret = ShowError("Unknown composite variable " + member->resolved_base_symbol);
+                return 0;
+            }
+            Value *base_val = typedLoad(base_ptr, st, "comp_load");
+            const auto &comp = comp_it->second;
+            switch (comp.kind) {
+                case CompositeTypeKind::Record:
+                    ret = Builder.CreateExtractValue(
+                        base_val, {static_cast<unsigned>(member->field_index)}, "rec_field");
+                    ret_type = member->field_type;
+                    break;
+                case CompositeTypeKind::Enum: {
+                    Value *tag = Builder.CreateExtractValue(base_val, {0}, "enum_tag");
+                    Value *bad = Builder.CreateICmpUGE(
+                        tag, ConstantInt::get(i32Ty(), comp.variants.size(), false), "enum_tag_bad");
+                    emitRuntimeFailureIf(bad, diag::RuntimeCompositeTag,
+                                         "enum tag is outside declared variant range");
+                    ret = tag;
+                    ret_type = ShortType::Int;
+                    break;
+                }
+                case CompositeTypeKind::Option: {
+                    Value *tag = Builder.CreateExtractValue(base_val, {0}, "opt_tag");
+                    if (member->field_index == 0) {
+                        ret = tag;
+                        ret_type = ShortType::Int;
+                    } else {
+                        Value *bad = Builder.CreateICmpNE(tag, ConstantInt::get(i32Ty(), 1, true), "opt_not_some");
+                        emitRuntimeFailureIf(bad, diag::RuntimeCompositeTag,
+                                             "option `.value` projection requires active `some` tag");
+                        ret = Builder.CreateExtractValue(base_val, {1}, "opt_value");
+                        ret_type = member->field_type;
+                    }
+                    break;
+                }
+                case CompositeTypeKind::Result: {
+                    Value *tag = Builder.CreateExtractValue(base_val, {0}, "res_tag");
+                    if (member->field_index == 0) {
+                        ret = tag;
+                        ret_type = ShortType::Int;
+                    } else if (member->field_index == 1) {
+                        Value *bad = Builder.CreateICmpNE(tag, ConstantInt::get(i32Ty(), 0, true), "res_not_ok");
+                        emitRuntimeFailureIf(bad, diag::RuntimeCompositeTag,
+                                             "result `.ok` projection requires active `ok` tag");
+                        ret = Builder.CreateExtractValue(base_val, {1}, "res_ok");
+                        ret_type = member->field_type;
+                    } else {
+                        Value *bad = Builder.CreateICmpNE(tag, ConstantInt::get(i32Ty(), 1, true), "res_not_err");
+                        emitRuntimeFailureIf(bad, diag::RuntimeCompositeTag,
+                                             "result `.error` projection requires active `error` tag");
+                        ret = Builder.CreateExtractValue(base_val, {2}, "res_err");
+                        ret_type = member->field_type;
+                    }
+                    break;
+                }
+                case CompositeTypeKind::Slice: {
+                    Value *len64 = Builder.CreateExtractValue(base_val, {1}, "slice_len64");
+                    ret = Builder.CreateTrunc(len64, i32Ty(), "slice_len32");
+                    ret_type = ShortType::Int;
+                    break;
+                }
+            }
+            load_variable = 0;
+            is_expression = 1;
+            return 0;
+        }
+        case AST_MEMBER_VARIABLE::ResolvedKind::Unresolved:
+            ret = ShowError("Unresolved member variable " + member->base_name + "." + member->member_name);
+            return 0;
+    }
     return 0;
 }
 
@@ -4385,6 +4693,7 @@ llvm::Type* IR_Generator::parseType(ShortType type) {
         case ShortType::Void: return voidTy();
         case ShortType::Float: return f64Ty();
         case ShortType::String: return i8PtrTy();
+        case ShortType::Composite: return i32Ty();
     }
     return i32Ty();
 }
@@ -4531,35 +4840,100 @@ int IR_Generator::visit(AST_FLOAT_LITERAL *n){
 }
 
 int IR_Generator::visit(AST_FUNCTION_CALL_EXPRESSION *call){
-    Function *func = module->getFunction(call->function_name);
-    if (!func) {
-        ret = ShowError("Function Not Defined");
+    if (call->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::RecordConstruct) {
+        StructType *st = compositeType(call->resolved_composite_name);
+        const auto comp_it = composite_types.find(call->resolved_composite_name);
+        if (!st || comp_it == composite_types.end()) {
+            ret = ShowError("Unknown record type " + call->resolved_composite_name);
+            return 0;
+        }
+        Value *agg = UndefValue::get(st);
+        for (std::size_t i = 0; i < call->arguments.size(); ++i) {
+            call->arguments[i]->accept(*this);
+            Value *val = asExactLoweredType(get_expression(), comp_it->second.fields[i].type);
+            if (!val) return 0;
+            agg = Builder.CreateInsertValue(agg, val, {static_cast<unsigned>(i)}, "rec_init");
+        }
+        ret = agg;
+        ret_type = ShortType::Composite;
+        load_variable = 0;
+        is_expression = 1;
         return 0;
     }
-    if (func->arg_size() != call->arguments.size()) {
-        ret = ShowError("Function arity mismatch after semantic validation");
+    if (call->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::SliceConstruct) {
+        ret = emitSliceConstruct(call->resolved_composite_name,
+                                 call->slice_owner_symbol,
+                                 call->arguments[1],
+                                 call->arguments[2]);
+        ret_type = ShortType::Composite;
+        load_variable = 0;
+        is_expression = 1;
         return 0;
     }
-    vector<Value*> args;
-    const auto parameter_types = function_parameter_types.find(call->function_name);
-    std::size_t argument_index = 0;
-    for (AST_EXPRESSION_RULE *argument : call->arguments) {
-        argument->accept(*this);
-        Value *value = get_expression();
-        if (!value) return 0;
-        if (parameter_types != function_parameter_types.end() &&
-            argument_index < parameter_types->second.size())
-            value = asExactLoweredType(value, parameter_types->second[argument_index]);
-        if (!value) return 0;
-        args.push_back(value);
-        ++argument_index;
+    const std::string callee = call->resolved_symbol.empty() ? call->function_name : call->resolved_symbol;
+    emitDirectFunctionCall(callee, call->arguments);
+    return 0;
+}
+
+int IR_Generator::visit(AST_MEMBER_CALL_EXPRESSION *call) {
+    switch (call->resolved_kind) {
+        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ModuleCall:
+            emitDirectFunctionCall(call->resolved_symbol, call->arguments);
+            return 0;
+        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::OptionSome: {
+            StructType *st = compositeType(call->resolved_composite_name);
+            const auto comp_it = composite_types.find(call->resolved_composite_name);
+            if (!st || comp_it == composite_types.end()) {
+                ret = ShowError("Unknown option type " + call->resolved_composite_name);
+                return 0;
+            }
+            call->arguments[0]->accept(*this);
+            Value *payload = asExactLoweredType(get_expression(), comp_it->second.payload_type);
+            if (!payload) return 0;
+            Value *agg = ConstantAggregateZero::get(st);
+            agg = Builder.CreateInsertValue(agg, ConstantInt::get(i32Ty(), 1, true), {0}, "opt_some_tag");
+            agg = Builder.CreateInsertValue(agg, payload, {1}, "opt_some");
+            ret = agg;
+            ret_type = ShortType::Composite;
+            load_variable = 0;
+            is_expression = 1;
+            return 0;
+        }
+        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk:
+        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultError: {
+            const bool is_ok = (call->resolved_kind == AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk);
+            StructType *st = compositeType(call->resolved_composite_name);
+            const auto comp_it = composite_types.find(call->resolved_composite_name);
+            if (!st || comp_it == composite_types.end()) {
+                ret = ShowError("Unknown result type " + call->resolved_composite_name);
+                return 0;
+            }
+            call->arguments[0]->accept(*this);
+            Value *payload = asExactLoweredType(
+                get_expression(), is_ok ? comp_it->second.payload_type : comp_it->second.error_type);
+            if (!payload) return 0;
+            Value *agg = ConstantAggregateZero::get(st);
+            agg = Builder.CreateInsertValue(
+                agg, ConstantInt::get(i32Ty(), is_ok ? 0 : 1, true), {0}, "res_tag");
+            agg = Builder.CreateInsertValue(agg, payload, {is_ok ? 1U : 2U}, "res_val");
+            ret = agg;
+            ret_type = ShortType::Composite;
+            load_variable = 0;
+            is_expression = 1;
+            return 0;
+        }
+        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::SliceView:
+            ret = emitSliceConstruct(call->resolved_composite_name,
+                                     call->slice_owner_symbol,
+                                     call->arguments[1],
+                                     call->arguments[2]);
+            ret_type = ShortType::Composite;
+            load_variable = 0;
+            is_expression = 1;
+            return 0;
+        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::Unresolved:
+            ret = ShowError("Unresolved qualified call " + call->qualifier + "." + call->member_name);
+            return 0;
     }
-    ret = func->getReturnType()->isVoidTy()
-        ? Builder.CreateCall(func, args)
-        : Builder.CreateCall(func, args, "calltmp");
-    const auto return_type = function_return_types.find(call->function_name);
-    ret_type = return_type == function_return_types.end() ? ShortType::Int : return_type->second;
-    load_variable = 0;
-    is_expression = !func->getReturnType()->isVoidTy();
     return 0;
 }

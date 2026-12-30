@@ -16,6 +16,7 @@ static ModelDeclarationData current_model;
 static GreenAIContractData current_contract;
 static GreenAIMeasurementData current_measure;
 static C3EcoDeclarationData current_c3eco;
+static AST_COMPOSITE_TYPE_DECLARATION current_composite;
 static std::string current_module_path;
 static std::string current_import_alias;
 using namespace std;
@@ -187,7 +188,7 @@ static std::string shorthand_decimal_text(double value) {
 
 %start PROGRAMME_RULE
 %type <program> PROGRAMME_RULE
-%type <decl_block> DECLARATION_STATEMENT_LIST_RULE DECLARATION_STATEMENT_RULE DECLARATION_VARIABLE_LIST_RULE FUNCTION_PARAMETER_LIST_RULE
+%type <decl_block> DECLARATION_STATEMENT_LIST_RULE DECLARATION_STATEMENT_RULE DECLARATION_VARIABLE_LIST_RULE FUNCTION_PARAMETER_LIST_RULE COMPOSITE_TYPE_DECLARATION
 %type <functions> FUNCTION_LIST_RULE
 %type <function> FUNCTION_RULE
 %type <code_block> LOGIC_BLOCK
@@ -208,7 +209,7 @@ static std::string shorthand_decimal_text(double value) {
 %type <c3eco_decl> C3ECO_DECLARATION
 %type <infer_statement> INFER_STATEMENT
 %type <return_statement> RETURN_STATEMENT
-%type <string_val> BACKEND_NAME FORMAT_NAME PRECISION_NAME MQ_NAME DQ_NAME BOUNDARY_NAME C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE
+%type <string_val> BACKEND_NAME FORMAT_NAME PRECISION_NAME MQ_NAME DQ_NAME BOUNDARY_NAME C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE IDENT_TOKEN
 %type <expression> EXPRESSION_RULE
 %type <expression_list> EXPRESSION_LIST_RULE EXPRESSION_LIST_OPT
 %type <type> ShortType
@@ -224,11 +225,12 @@ static std::string shorthand_decimal_text(double value) {
 %left '*' '/' '%'
 %right UMINUS
 
-%token <string_val> STRING_LITERAL IDENTIFIER AI_INFER_BUILTIN GREENAI_REPORT_BUILTIN
+%token <string_val> STRING_LITERAL IDENTIFIER TYPE_IDENTIFIER AI_INFER_BUILTIN GREENAI_REPORT_BUILTIN
 %token <integer_token> INT_LITERAL
 %token <float_val> FLOAT_LITERAL
 %token READ PRINT GOTO BREAK WHILE LOOP ELSE IF DEF
 %token INT FLOAT STRING VOID BOOL DOUBLE RETURN CONTINUE TRUE FALSE
+%token RECORD ENUM OPTION RESULT SLICE
 %token PACKAGE MODULE IMPORT AS
 %token MODEL FORMAT PATH TASK PRECISION INPUT_SHAPE OUTPUT_SHAPE BACKEND_PREFERENCE COMPACT QUALITY_GUARDRAIL
 %token GREENAI_CONTRACT_T FUNCTIONAL_UNIT SUCCESS_CRITERIA BOUNDARY MEASUREMENT_QUALITY DATA_QUALITY CARBON_FACTOR ENERGY_BUDGET_J CARBON_BUDGET_GCO2E EVIDENCE_RETENTION CLAIMS_MODE EVIDENCE_ONLY GREENAI_MEASURE INFER TENSOR
@@ -311,9 +313,15 @@ IMPORT_DECLARATION: IMPORT MODULE_PATH IMPORT_ALIAS_OPT ';'
         preamble->addImport(current_module_path, current_import_alias, shorthand_range(@$));
     };
 
+IDENT_TOKEN:
+      IDENTIFIER { $$=$1; }
+    | TYPE_IDENTIFIER { $$=$1; };
+
 MODULE_PATH:
       IDENTIFIER { current_module_path = string($1); }
-    | MODULE_PATH '.' IDENTIFIER { current_module_path += "."; current_module_path += string($3); };
+    | TYPE_IDENTIFIER { current_module_path = string($1); }
+    | MODULE_PATH '.' IDENTIFIER { current_module_path += "."; current_module_path += string($3); }
+    | MODULE_PATH '.' TYPE_IDENTIFIER { current_module_path += "."; current_module_path += string($3); };
 
 IMPORT_ALIAS_OPT:
       %empty { current_import_alias.clear(); }
@@ -324,7 +332,9 @@ FUNCTION_LIST_RULE:
     | %empty { $$=located(new AST_FUNCTION_LIST_RULE(), @$); };
 
 FUNCTION_RULE: DEF ShortType IDENTIFIER '(' FUNCTION_PARAMETER_LIST_RULE ')' STATEMENT_BLOCK_RULE
-    { $7->setLexicalScope(false); $$=located(new AST_FUNCTION_RULE($2,$3,$5,$7), @$); };
+    { $7->setLexicalScope(false); $$=located(new AST_FUNCTION_RULE($2,$3,$5,$7), @$); }
+    | DEF TYPE_IDENTIFIER IDENTIFIER '(' FUNCTION_PARAMETER_LIST_RULE ')' STATEMENT_BLOCK_RULE
+    { $7->setLexicalScope(false); $$=located(new AST_FUNCTION_RULE(string($2),$3,$5,$7), @$); };
 
 FUNCTION_PARAMETER_LIST_RULE:
       DECLARATION_STATEMENT_LIST_RULE { $$=$1; }
@@ -336,7 +346,36 @@ DECLARATION_STATEMENT_LIST_RULE:
 
 ShortType: INT {$$=ShortType::Int;} | FLOAT {$$=ShortType::Float;} | DOUBLE {$$=ShortType::Float;} | STRING {$$=ShortType::String;} | VOID {$$=ShortType::Void;} | BOOL {$$=ShortType::Boolean;};
 
-DECLARATION_STATEMENT_RULE: ShortType DECLARATION_VARIABLE_LIST_RULE { $$=$2; $$->setType($1); located($$, @$); };
+COMPOSITE_TYPE_DECLARATION:
+      RECORD IDENTIFIER '{' { current_composite = AST_COMPOSITE_TYPE_DECLARATION(); current_composite.kind = CompositeTypeKind::Record; current_composite.name = string($2); } RECORD_FIELD_LIST '}'
+      { $$ = located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(current_composite); }
+    | ENUM IDENTIFIER '{' { current_composite = AST_COMPOSITE_TYPE_DECLARATION(); current_composite.kind = CompositeTypeKind::Enum; current_composite.name = string($2); } ENUM_VARIANT_LIST '}'
+      { $$ = located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(current_composite); }
+    | OPTION IDENTIFIER LESS ShortType GREATER
+      { AST_COMPOSITE_TYPE_DECLARATION d; d.kind = CompositeTypeKind::Option; d.name = string($2); d.payload_type = $4; $$ = located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(d); }
+    | RESULT IDENTIFIER LESS ShortType ',' ShortType GREATER
+      { AST_COMPOSITE_TYPE_DECLARATION d; d.kind = CompositeTypeKind::Result; d.name = string($2); d.payload_type = $4; d.error_type = $6; $$ = located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(d); }
+    | SLICE IDENTIFIER LESS ShortType GREATER
+      { AST_COMPOSITE_TYPE_DECLARATION d; d.kind = CompositeTypeKind::Slice; d.name = string($2); d.payload_type = $4; $$ = located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(d); };
+
+RECORD_FIELD_LIST:
+      RECORD_FIELD_LIST RECORD_FIELD
+    | %empty;
+
+RECORD_FIELD:
+      ShortType IDENTIFIER ';' { current_composite.fields.push_back(AST_COMPOSITE_FIELD{string($2), $1}); };
+
+ENUM_VARIANT_LIST:
+      ENUM_VARIANT_LIST ENUM_VARIANT
+    | %empty;
+
+ENUM_VARIANT:
+      IDENTIFIER ';' { current_composite.variants.push_back(string($1)); };
+
+DECLARATION_STATEMENT_RULE:
+      ShortType DECLARATION_VARIABLE_LIST_RULE { $$=$2; $$->setType($1); located($$, @$); }
+    | TYPE_IDENTIFIER DECLARATION_VARIABLE_LIST_RULE { $$=$2; $$->setCompositeType(string($1)); located($$, @$); }
+    | COMPOSITE_TYPE_DECLARATION { $$=$1; located($$, @$); };
 
 DECLARATION_VARIABLE_LIST_RULE:
       DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); located($$, @$); }
@@ -384,6 +423,7 @@ EXECUTABLE_STATEMENT_RULE:
     | LOOP EXPRESSION_RULE STATEMENT_BLOCK_RULE { $$=located(new AST_WHILE_LOOP_STATEMENT_RULE($2,$3), @$); }
     | GOTO IDENTIFIER ';' { $$=located(new AST_GOTO_STATEMENT_RULE(string($2)), @$); }
     | GOTO IDENTIFIER IF EXPRESSION_RULE ';' { $$=located(new AST_GOTO_STATEMENT_RULE($4,string($2)), @$); }
+    | GOTO TYPE_IDENTIFIER IF EXPRESSION_RULE ';' { $$=located(new AST_GOTO_STATEMENT_RULE($4,string($2)), @$); }
     | READ READ_VARIABLE_LIST_RULE ';' { $$=$2; located($$, @$); }
     | BREAK ';' { $$=located(new AST_BREAK(), @$); }
     | PRINT PRINT_VARIABLE_LIST_RULE ';' { $$=$2; located($$, @$); }
@@ -401,6 +441,26 @@ INFER_STATEMENT:
     | INFER IDENTIFIER '(' IDENTIFIER ')' GREATER IDENTIFIER ';' { $$=located(new AST_INFER_STATEMENT(string($2),string($4),string($7)), @$); };
 
 TENSOR_DECLARATION: TENSOR IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';' {
+    TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv=string($4).substr(1,string($4).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
+    long long total=1;
+    if(!d.dynamic) {
+        d.rank=0; size_t start=0;
+        while(start<d.shape_csv.size()) {
+            size_t pos=d.shape_csv.find(',',start); string part=d.shape_csv.substr(start,pos==string::npos?string::npos:pos-start);
+            const auto first=part.find_first_not_of(" \t\r\n"),last=part.find_last_not_of(" \t\r\n");
+            part=first==string::npos?string():part.substr(first,last-first+1);
+            if(!part.empty() && part[0]=='+') part.erase(0,1);
+            long long dimension=0; auto parsed=std::from_chars(part.data(),part.data()+part.size(),dimension);
+            if(parsed.ec!=std::errc() || parsed.ptr!=part.data()+part.size() || dimension<=0 || total>std::numeric_limits<long long>::max()/dimension) total=0;
+            else total*=dimension;
+            ++d.rank; if(pos==string::npos) break; start=pos+1;
+        }
+    }
+    d.total_elements=total;
+    if($5) { d.initialized=true; d.values=*$5; }
+    $$=located(new AST_TENSOR_DECLARATION(d), @$);
+}
+    | TENSOR TYPE_IDENTIFIER PRECISION_NAME STRING_LITERAL TENSOR_INITIALIZER ';' {
     TensorDeclarationData d; d.name=$2; d.element_type=$3; d.shape_csv=string($4).substr(1,string($4).size()-2); d.dynamic=(d.shape_csv=="dynamic"); d.rank=d.dynamic?0:1;
     long long total=1;
     if(!d.dynamic) {
@@ -445,7 +505,7 @@ BOUNDARY_LIST: BOUNDARY_LIST ',' BOUNDARY_NAME { current_contract.boundary.push_
 
 GREENAI_MEASUREMENT: GREENAI_MEASURE IDENTIFIER '{' { current_measure=GreenAIMeasurementData(); current_measure.workload=$2; } MEASURE_FIELD_LIST '}' ';' { $$=located(new AST_GREENAI_MEASUREMENT(current_measure), @$); };
 MEASURE_FIELD_LIST: MEASURE_FIELD_LIST MEASURE_FIELD | %empty;
-MEASURE_FIELD: IDENTIFIER INT_LITERAL ';' { string n=$1; if(n=="inferences") current_measure.inferences=$2; else if(n=="watts") current_measure.watts=$2; else if(n=="seconds") current_measure.seconds=$2; } | IDENTIFIER IDENTIFIER ';' { if(string($1)=="backend") current_measure.backend=$2; };
+MEASURE_FIELD: IDENTIFIER INT_LITERAL ';' { string n=$1; if(n=="inferences") current_measure.inferences=$2; else if(n=="watts") current_measure.watts=$2; else if(n=="seconds") current_measure.seconds=$2; } | IDENTIFIER IDENTIFIER ';' { if(string($1)=="backend") current_measure.backend=$2; } | TYPE_IDENTIFIER IDENTIFIER ';' { if(string($1)=="backend") current_measure.backend=$2; };
 
 C3ECO_DECLARATION:
       CERTIFICATION_PROFILE IDENTIFIER '{' { shorthand_begin_c3eco(C3EcoDeclarationKind::CertificationProfile, $2); } C3ECO_FIELD_LIST '}' ';' { $$=located(new AST_C3ECO_DECLARATION(current_c3eco), @$); }
@@ -468,7 +528,7 @@ C3ECO_FIELD:
     | C3ECO_FIELD_NAME TRUE ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Boolean, "true"); }
     | C3ECO_FIELD_NAME FALSE ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Boolean, "false"); };
 C3ECO_FIELD_NAME:
-      IDENTIFIER { $$=$1; }
+      IDENT_TOKEN { $$=$1; }
     | CARBON_FACTOR { $$=(char*)"carbon_factor"; }
     | FALLBACK { $$=(char*)"fallback"; }
     | QUALITY_GUARDRAIL { $$=(char*)"quality_guardrail"; }
@@ -526,6 +586,7 @@ EXPRESSION_RULE:
     | '-' EXPRESSION_RULE %prec UMINUS { $$=located(new AST_UNARY_EXPRESSION_RULE($2,"-"), @$); }
     | '(' EXPRESSION_RULE ')' { $$=$2; located($$, @$); }
     | IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_FUNCTION_CALL_EXPRESSION(string($1),*$3), @$); }
+    | IDENTIFIER '.' IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_MEMBER_CALL_EXPRESSION(string($1),string($3),*$5), @$); }
     | VARIABLE_RULE { $$=$1; }
     | INT_LITERAL { $$=located(new AST_LITERAL($1), @$); }
     | FLOAT_LITERAL { $$=located(new AST_FLOAT_LITERAL($1), @$); }
@@ -543,7 +604,9 @@ EXPRESSION_LIST_RULE:
 
 VARIABLE_RULE:
       IDENTIFIER { $$=located(new AST_SIMPLE_VARIABLE(string($1)), @$); }
-    | IDENTIFIER '[' EXPRESSION_RULE ']' { $$=located(new AST_ARRAY_VARIABLE(string($1),$3), @$); };
+    | IDENTIFIER '[' EXPRESSION_RULE ']' { $$=located(new AST_ARRAY_VARIABLE(string($1),$3), @$); }
+    | IDENTIFIER '.' IDENTIFIER { $$=located(new AST_MEMBER_VARIABLE(string($1),string($3)), @$); }
+    | IDENTIFIER '.' IDENTIFIER '[' EXPRESSION_RULE ']' { $$=located(new AST_ARRAY_VARIABLE(string($1),string($3),$5), @$); };
 
 READ_VARIABLE_LIST_RULE:
       READ_VARIABLE_LIST_RULE ',' VARIABLE_RULE { $$=$1; $$->push_back($3); located($$, @$); }
