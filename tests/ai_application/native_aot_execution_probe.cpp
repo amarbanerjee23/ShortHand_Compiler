@@ -38,6 +38,8 @@ int main(int argc,char **argv){
     assert(call(input.data(),output.data(),output.data())==1 && output==saved);
     auto invalid=input;invalid[0]=std::numeric_limits<float>::infinity();assert(call(invalid.data(),output.data(),workspace.data())==2 && output==saved);
     invalid[0]=std::numeric_limits<float>::quiet_NaN();assert(call(invalid.data(),output.data(),workspace.data())==2 && output==saved);
+    invalid=input;invalid[ni-1]=std::numeric_limits<float>::infinity();assert(call(invalid.data(),output.data(),workspace.data())==2 && output==saved);
+    invalid[ni-1]=std::numeric_limits<float>::quiet_NaN();assert(call(invalid.data(),output.data(),workspace.data())==2 && output==saved);
     std::vector<std::thread> workers;for(int t=0;t<4;++t) workers.emplace_back([&]{std::vector<float> out(no),scratch(no);for(int i=0;i<20;++i) assert(call(input.data(),out.data(),scratch.data())==0 && equal(out.data()));});
     for(auto &worker:workers) worker.join();puts("PASS same AOT artifact C++: exact FP32, alias, rollback, allocation control and concurrency");
 }
