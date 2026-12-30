@@ -1,5 +1,7 @@
 #include "SourceTools.h"
 
+#include "../util/JsonEscape.h"
+
 #include <algorithm>
 #include <ostream>
 #include <sstream>
@@ -100,29 +102,6 @@ void scanCode(const std::string &line, ScanState &state) {
             state.braceDepth = std::max(0, state.braceDepth - 1);
         }
     }
-}
-
-std::string jsonEscape(const std::string &value) {
-    std::ostringstream out;
-    for (unsigned char c : value) {
-        switch (c) {
-            case '"': out << "\\\""; break;
-            case '\\': out << "\\\\"; break;
-            case '\b': out << "\\b"; break;
-            case '\f': out << "\\f"; break;
-            case '\n': out << "\\n"; break;
-            case '\r': out << "\\r"; break;
-            case '\t': out << "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    const char hex[] = "0123456789abcdef";
-                    out << "\\u00" << hex[(c >> 4) & 0xf] << hex[c & 0xf];
-                } else {
-                    out << static_cast<char>(c);
-                }
-        }
-    }
-    return out.str();
 }
 
 void addDiagnostic(std::vector<LintDiagnostic> &out,
@@ -232,15 +211,15 @@ std::vector<LintDiagnostic> lintSource(const std::string &source) {
 void writeDiagnosticsJson(const std::string &path,
                           const std::vector<LintDiagnostic> &diagnostics,
                           std::ostream &out) {
-    out << "{\"schema\":\"shorthand.lint.v1\",\"path\":\"" << jsonEscape(path)
+    out << "{\"schema\":\"shorthand.lint.v1\",\"path\":\"" << shorthand::util::jsonEscape(path)
         << "\",\"diagnostics\":[";
     for (std::size_t i = 0; i < diagnostics.size(); ++i) {
         if (i != 0) out << ',';
         const LintDiagnostic &d = diagnostics[i];
-        out << "{\"code\":\"" << jsonEscape(d.code)
+        out << "{\"code\":\"" << shorthand::util::jsonEscape(d.code)
             << "\",\"severity\":\"warning\",\"line\":" << d.line
             << ",\"column\":" << d.column
-            << ",\"message\":\"" << jsonEscape(d.message)
+            << ",\"message\":\"" << shorthand::util::jsonEscape(d.message)
             << "\",\"fixable\":" << (d.fixable ? "true" : "false") << '}';
     }
     out << "]}\n";

@@ -1,3 +1,5 @@
+#include "../util/JsonEscape.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -101,21 +103,6 @@ bool validDate(const std::string& s) {
 std::string datePart(const std::string& measured) {
     if (measured.size() < 10) return "";
     return measured.substr(0,10);
-}
-
-std::string jsonEsc(const std::string& s) {
-    std::string o;
-    for (char c : s) {
-        switch (c) {
-            case '"': o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n"; break;
-            case '\r': o += "\\r"; break;
-            case '\t': o += "\\t"; break;
-            default: o += c;
-        }
-    }
-    return o;
 }
 
 std::string csvEsc(const std::string& s) {
@@ -275,27 +262,27 @@ void writeJson(const std::string& path, const std::vector<Derived>& rows) {
     for (const auto& kv : cost) {
         if (!first) out << ',';
         first = false;
-        out << "\"" << jsonEsc(kv.first) << "\":" << kv.second;
+        out << "\"" << shorthand::util::jsonEscape(kv.first) << "\":" << kv.second;
     }
     out << "}},\n  \"records\":[";
     for (size_t i = 0; i < rows.size(); ++i) {
         if (i) out << ',';
         const auto& d = rows[i];
         const auto& r = d.row;
-        out << "\n    {\"record_id\":\"" << jsonEsc(r.record_id) << "\",\"component\":\"" << jsonEsc(r.component)
-            << "\",\"source_kind\":\"" << jsonEsc(r.source_kind) << "\",\"instrument_id\":\"" << jsonEsc(r.instrument_id)
-            << "\",\"calibration_id\":\"" << jsonEsc(r.calibration_id) << "\",\"calibration_date\":\"" << jsonEsc(r.calibration_date)
-            << "\",\"measured_at\":\"" << jsonEsc(r.measured_at) << "\",\"raw_energy_j\":" << r.raw_energy_j
+        out << "\n    {\"record_id\":\"" << shorthand::util::jsonEscape(r.record_id) << "\",\"component\":\"" << shorthand::util::jsonEscape(r.component)
+            << "\",\"source_kind\":\"" << shorthand::util::jsonEscape(r.source_kind) << "\",\"instrument_id\":\"" << shorthand::util::jsonEscape(r.instrument_id)
+            << "\",\"calibration_id\":\"" << shorthand::util::jsonEscape(r.calibration_id) << "\",\"calibration_date\":\"" << shorthand::util::jsonEscape(r.calibration_date)
+            << "\",\"measured_at\":\"" << shorthand::util::jsonEscape(r.measured_at) << "\",\"raw_energy_j\":" << r.raw_energy_j
             << ",\"allocation_fraction\":" << r.allocation_fraction << ",\"allocated_it_energy_j\":" << d.allocated_it_j
             << ",\"pue\":" << r.pue << ",\"facility_energy_kwh\":" << d.facility_kwh
-            << ",\"carbon_factor_gco2e_per_kwh\":" << r.carbon_factor << ",\"factor_source\":\"" << jsonEsc(r.factor_source)
-            << "\",\"factor_date\":\"" << jsonEsc(r.factor_date) << "\",\"carbon_kgco2e\":" << d.carbon_kg
-            << ",\"tariff_per_kwh\":" << r.tariff_per_kwh << ",\"tariff_currency\":\"" << jsonEsc(r.tariff_currency)
-            << "\",\"tariff_source\":\"" << jsonEsc(r.tariff_source) << "\",\"cost\":" << d.cost
+            << ",\"carbon_factor_gco2e_per_kwh\":" << r.carbon_factor << ",\"factor_source\":\"" << shorthand::util::jsonEscape(r.factor_source)
+            << "\",\"factor_date\":\"" << shorthand::util::jsonEscape(r.factor_date) << "\",\"carbon_kgco2e\":" << d.carbon_kg
+            << ",\"tariff_per_kwh\":" << r.tariff_per_kwh << ",\"tariff_currency\":\"" << shorthand::util::jsonEscape(r.tariff_currency)
+            << "\",\"tariff_source\":\"" << shorthand::util::jsonEscape(r.tariff_source) << "\",\"cost\":" << d.cost
             << ",\"uncertainty_percent\":" << r.uncertainty_percent << ",\"uncertainty_kwh\":" << d.uncertainty_kwh
             << ",\"uncertainty_carbon_kgco2e\":" << d.uncertainty_carbon_kg
-            << ",\"measurement_quality\":\"" << jsonEsc(r.measurement_quality) << "\",\"data_quality\":\"" << jsonEsc(r.data_quality)
-            << "\",\"evidence_ref\":\"" << jsonEsc(r.evidence_ref) << "\"}";
+            << ",\"measurement_quality\":\"" << shorthand::util::jsonEscape(r.measurement_quality) << "\",\"data_quality\":\"" << shorthand::util::jsonEscape(r.data_quality)
+            << "\",\"evidence_ref\":\"" << shorthand::util::jsonEscape(r.evidence_ref) << "\"}";
     }
     out << "\n  ],\n"
         << "  \"claim_safe_text\":\"Measured accounting evidence only. This workbook does not grant C3-ECO certification and does not establish comparative energy superiority.\",\n"

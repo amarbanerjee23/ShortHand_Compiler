@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI_Types.h"
+#include "../util/JsonEscape.h"
 
 #include <algorithm>
 #include <array>
@@ -72,20 +73,7 @@ inline std::string normalize(std::string value) {
     return value;
 }
 
-inline std::string jsonEscape(const std::string &value) {
-    std::string out;
-    for (char c : value) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += c;
-        } else if (c == '\n') {
-            out += "\\n";
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
+using shorthand::util::jsonEscape;
 
 inline bool pathExists(const std::string &path) {
     std::error_code error;

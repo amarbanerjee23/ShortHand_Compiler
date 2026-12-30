@@ -1,5 +1,6 @@
 #include "C3EcoAssessment.h"
 #include "C3EcoEvidenceIO.h"
+#include "../util/JsonEscape.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -61,40 +62,7 @@ std::string joinPath(const std::string &directory, const std::string &name) {
 }
 
 std::string jsonEscape(const std::string &value) {
-    std::ostringstream out;
-    for (unsigned char c : value) {
-        switch (c) {
-        case '"':
-            out << "\\\"";
-            break;
-        case '\\':
-            out << "\\\\";
-            break;
-        case '\b':
-            out << "\\b";
-            break;
-        case '\f':
-            out << "\\f";
-            break;
-        case '\n':
-            out << "\\n";
-            break;
-        case '\r':
-            out << "\\r";
-            break;
-        case '\t':
-            out << "\\t";
-            break;
-        default:
-            if (c < 0x20) {
-                out << "\\u" << std::hex << std::setw(4) << std::setfill('0')
-                    << static_cast<unsigned int>(c) << std::dec << std::setfill(' ');
-            } else {
-                out << static_cast<char>(c);
-            }
-        }
-    }
-    return out.str();
+    return shorthand::util::jsonEscape(value);
 }
 
 class JsonParser {

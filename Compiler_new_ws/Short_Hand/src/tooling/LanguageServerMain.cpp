@@ -1,3 +1,5 @@
+#include "../util/JsonEscape.h"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -90,24 +92,7 @@ private:
 
     static void dumpString(std::ostream &out, const std::string &value) {
         out << '"';
-        for (unsigned char ch : value) {
-            switch (ch) {
-                case '"': out << "\\\""; break;
-                case '\\': out << "\\\\"; break;
-                case '\b': out << "\\b"; break;
-                case '\f': out << "\\f"; break;
-                case '\n': out << "\\n"; break;
-                case '\r': out << "\\r"; break;
-                case '\t': out << "\\t"; break;
-                default:
-                    if (ch < 0x20) {
-                        out << "\\u" << std::hex << std::setw(4) << std::setfill('0')
-                            << static_cast<int>(ch) << std::dec << std::setw(0);
-                    } else {
-                        out << static_cast<char>(ch);
-                    }
-            }
-        }
+        shorthand::util::writeJsonEscaped(out, value);
         out << '"';
     }
 
