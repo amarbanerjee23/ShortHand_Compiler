@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 600" width="100%" height="100%">
-  <title>Systems Languages (C11, C++17, Rust, Go) vs. ShortHand SOTA Comparison</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 600" width="100%" height="100%" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">Systems Languages (C11, C++17, Rust, Go) vs. ShortHand SOTA Comparison</title>
+  <desc id="fig-desc">Three-panel systems languages benchmark comparing ShortHand against ISO C11, C++17, Rust 1.99.1, and Go 1.27.3. Track 1 FP64 pure-compute kernel latency: Rust SIMD 230 ns, ISO C11 Clang 241 ns, ShortHand MLIR -O2 312 ns, and Go 513 ns/image. Track 2 resident ONNX Runtime at b16-t1: C11 OrtApi 0.183 us, Rust FFI 0.189 us, ShortHand AIRuntime 0.582 us, and Python ORT 1.738 us/image. Track 3 Static Affine AOT hot-path median: batch 1 C++17 AVX2 122 ns, ShortHand AOT 277 ns vs. ORT BASIC 1283 ns; batch 32 C++17 AVX2 97 ns, ShortHand AOT 346 ns vs. ORT ALL 124 ns/vector.</desc>
   <style>
     .bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
     .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.2; rx: 8; }

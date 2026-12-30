@@ -14,22 +14,43 @@ import json
 import math
 import pathlib
 import statistics
+import xml.etree.ElementTree as ET
 from typing import Any
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_EXP_DIR = ROOT / "experiments/energy/results/2026-11-09-antigravity-run"
 DEFAULT_DOCS_FIG_DIR = ROOT / "docs/benchmark_results/figures"
+SVG_NS = "http://www.w3.org/2000/svg"
+
+RSS_ENTRIES: list[tuple[str, float, str, str]] = [
+    ("ISO C11 Native Source Binary (GCC -O3)", 2.52, "#059669", "Static arrays + strtod; zero runtime SDK"),
+    ("Optimized Safe Rust Source Binary (rustc -O3)", 2.93, "#ea580c", "rustc 1.99.1 #![forbid(unsafe_code)]"),
+    ("ISO C11 Native Source Binary (Clang -O3)", 2.99, "#10b981", "Static arrays + restrict pointers"),
+    ("ShortHand Static Affine AOT Binary (b16)", 3.35, "#0d9488", "Zero ORT dependency; 640 B caller workspace"),
+    ("Go 1.27.3 Native Source Binary (go build)", 3.45, "#06b6d4", "Go runtime + GC heap"),
+    ("ShortHand Native Source Binary (LLVM -O2)", 3.64, "#0284c7", "Embedded FP64 centroids; zero runtime SDK"),
+    ("C++17 Native Source Baseline (Clang++ -O3)", 3.93, "#2563eb", "constexpr std::array + iostream"),
+    ("ISO C11 Direct OrtApi Resident Runner (b16)", 24.91, "#14b8a6", "Pure C11 OrtGetApiBase() + pre-bound OrtValue"),
+    ("Native Rust OrtApi FFI Resident Runner (b16)", 25.95, "#f97316", "Rust 1.99.1 RAII Drop guard over OrtApi"),
+    ("ShortHand Compiled Bridge + Session Cache", 26.25, "#0ea5e9", "short_ai_infer_f32 + OnnxPreparedSession"),
+    ("C++17 ONNX Runtime Optdigits Baseline", 26.36, "#475569", "cpp_onnx_baseline.cpp Ort::Session"),
+    ("ShortHand AIRuntime Resident App (b16)", 31.31, "#6366f1", "shorthand_ai_qualify application runner"),
+    ("Python 3.12 + NumPy 2.3.5 Source Baseline", 40.51, "#8b5cf6", "source_workload.py --baseline numpy"),
+    ("Python 3.12 + ONNX Runtime 1.30.0 Baseline", 71.05, "#f59e0b", "compare_ai_application_baselines.py worker"),
+    ("Python 3.12 + PyTorch 2.9.1+cpu Baseline", 226.75, "#e11d48", "source_workload.py --baseline torch-eager"),
+]
 
 
 def esc(text: Any) -> str:
     return html.escape(str(text), quote=True)
 
 
-def svg_header(width: int, height: int, title: str) -> list[str]:
+def svg_header(width: int, height: int, title: str, desc: str) -> list[str]:
     return [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" height="100%">',
-        f"  <title>{esc(title)}</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" height="100%" role="img" aria-labelledby="fig-title fig-desc">',
+        f'  <title id="fig-title">{esc(title)}</title>',
+        f'  <desc id="fig-desc">{esc(desc)}</desc>',
         "  <style>",
         '    .bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }',
         '    .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.2; rx: 8; }',
@@ -49,7 +70,19 @@ def svg_header(width: int, height: int, title: str) -> list[str]:
 
 def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
     width, height = 980, 500
-    lines = svg_header(width, height, "Tier 1: Source Workload Latency & Paired Reduction (Optdigits FP64)")
+    cells = {(c["repetitions"], c["baseline"]): c["comparison"] for c in summary["cells"] if c["track"] == "source"}
+    r10_sh = cells[(10, "numpy")]["native_mean"]
+    r100_sh = cells[(100, "numpy")]["native_mean"]
+    desc = (
+        f"Two-panel bar chart comparing Tier 1 UCI Optdigits FP64 source workload latency across 30 balanced AB/BA pairs "
+        f"(89.371% accuracy across all runners). ShortHand LLVM -O2 averages {r10_sh:.6f} ms/img at R=10 and {r100_sh:.6f} ms/img at R=100. "
+        f"Paired latency reductions vs. baselines at R=10 and R=100: "
+        f"NumPy {cells[(10, 'numpy')]['savings_percent']:+.2f}% / {cells[(100, 'numpy')]['savings_percent']:+.2f}%, "
+        f"C++17 (-O3) {cells[(10, 'cpp17-o3')]['savings_percent']:+.2f}% / {cells[(100, 'cpp17-o3')]['savings_percent']:+.2f}%, "
+        f"PyTorch Eager {cells[(10, 'pytorch-eager')]['savings_percent']:+.2f}% / {cells[(100, 'pytorch-eager')]['savings_percent']:+.2f}%, "
+        f"and torch.compile {cells[(10, 'pytorch-compile')]['savings_percent']:+.2f}% / {cells[(100, 'pytorch-compile')]['savings_percent']:+.2f}%."
+    )
+    lines = svg_header(width, height, "Tier 1: Source Workload Latency & Paired Reduction (Optdigits FP64)", desc)
     lines += [
         '  <text class="title" x="28" y="34">Tier 1 — Core ShortHand Source Workloads vs. SOTA Baselines (UCI Optdigits FP64)</text>',
         '  <text class="subtitle" x="28" y="54">30 balanced randomized AB/BA process pairs per baseline after 2 warmups | Accuracy = 89.371% (1,606 / 1,797) across all runners</text>',
@@ -60,10 +93,6 @@ def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
         '  <rect class="panel" x="501" y="70" width="455" height="385" rx="8"/>',
         '  <text class="panel-title" x="517" y="96">B. Paired Latency Reduction vs. Baseline (%, 95% Bootstrap CI)</text>',
     ]
-
-    cells = {(c["repetitions"], c["baseline"]): c["comparison"] for c in summary["cells"] if c["track"] == "source"}
-    r10_sh = cells[(10, "numpy")]["native_mean"]
-    r100_sh = cells[(100, "numpy")]["native_mean"]
 
     runners = [
         ("ShortHand (LLVM -O2)", r10_sh, r100_sh, "#0284c7"),
@@ -136,16 +165,6 @@ def render_fig1_source_workloads(summary: dict[str, Any]) -> str:
 
 def render_fig2_resident_runtime(summary: dict[str, Any], hist_summary: dict[str, Any]) -> str:
     width, height = 980, 500
-    lines = svg_header(width, height, "Tier 2: Resident FP32 ONNX Runtime 1.30.0 Host Comparison")
-    lines += [
-        '  <text class="title" x="28" y="34">Tier 2 — Resident FP32 ONNX Runtime 1.30.0 Host Integration Comparison</text>',
-        '  <text class="subtitle" x="28" y="54">10 balanced process pairs × 3 inner trials × 10 repetitions (53,910 classifications/process) | Same ONNX model &amp; CPU provider</text>',
-        '  <rect class="panel" x="24" y="70" width="455" height="385" rx="8"/>',
-        '  <text class="panel-title" x="40" y="96">A. Inner-Trial Latency per Image (µs/image — Lower is Faster)</text>',
-        '  <rect class="panel" x="501" y="70" width="455" height="385" rx="8"/>',
-        '  <text class="panel-title" x="517" y="96">B. ShortHand Reduction vs. Python &amp; C++ Baselines (%)</text>',
-    ]
-
     cur_py = {c["cell"]: c["comparison"] for c in summary["cells"] if c.get("campaign") == "python-runtime"}
     cur_cpp = {c["cell"]: c["comparison"] for c in summary["cells"] if c.get("campaign") == "cpp-runtime"}
     hist_py = {c["cell"]: c["comparison"] for c in hist_summary["cells"] if c.get("campaign") == "python-runtime"}
@@ -157,6 +176,33 @@ def render_fig2_resident_runtime(summary: dict[str, Any], hist_summary: dict[str
         ("ort-b16-t2", "b16-t2 (live)"),
         ("ort-b32-t1", "b32-t1 (live)"),
         ("ort-b16-t4", "b16-t4 (4vCPU ref)"),
+    ]
+    py_savings = [(cur_py.get(cid) or hist_py[cid])["savings_percent"] for cid, _ in cell_order]
+    cpp_ratios = [
+        (cur_cpp.get(cid) or hist_cpp[cid])["native_mean"] / (cur_cpp.get(cid) or hist_cpp[cid])["python_mean"]
+        for cid, _ in cell_order
+    ]
+    b1_py = cur_py.get("ort-b1-t1") or hist_py["ort-b1-t1"]
+    b1_cpp = cur_cpp.get("ort-b1-t1") or hist_cpp["ort-b1-t1"]
+    b32_py = cur_py.get("ort-b32-t1") or hist_py["ort-b32-t1"]
+    b32_cpp = cur_cpp.get("ort-b32-t1") or hist_cpp["ort-b32-t1"]
+    desc = (
+        f"Two-panel chart comparing Tier 2 resident FP32 ONNX Runtime 1.30.0 inner-trial latency across 5 batch/thread cells "
+        f"(b1-t1, b16-t1, b16-t2, b32-t1, and 4vCPU reference b16-t4). "
+        f"At b1-t1, latencies are C++ ORT {b1_cpp['python_mean'] * 1000.0:.3f} us, ShortHand {b1_py['native_mean'] * 1000.0:.3f} us, "
+        f"and Python ORT {b1_py['python_mean'] * 1000.0:.3f} us/image; at b32-t1, C++ ORT {b32_cpp['python_mean'] * 1000.0:.3f} us, "
+        f"ShortHand {b32_py['native_mean'] * 1000.0:.3f} us, and Python ORT {b32_py['python_mean'] * 1000.0:.3f} us/image. "
+        f"ShortHand reduces latency vs. Python ORT by {min(py_savings):.1f}% to {max(py_savings):.1f}%, "
+        f"while trailing direct C++ ORT by {min(cpp_ratios):.2f}x to {max(cpp_ratios):.2f}x."
+    )
+    lines = svg_header(width, height, "Tier 2: Resident FP32 ONNX Runtime 1.30.0 Host Comparison", desc)
+    lines += [
+        '  <text class="title" x="28" y="34">Tier 2 — Resident FP32 ONNX Runtime 1.30.0 Host Integration Comparison</text>',
+        '  <text class="subtitle" x="28" y="54">10 balanced process pairs × 3 inner trials × 10 repetitions (53,910 classifications/process) | Same ONNX model &amp; CPU provider</text>',
+        '  <rect class="panel" x="24" y="70" width="455" height="385" rx="8"/>',
+        '  <text class="panel-title" x="40" y="96">A. Inner-Trial Latency per Image (µs/image — Lower is Faster)</text>',
+        '  <rect class="panel" x="501" y="70" width="455" height="385" rx="8"/>',
+        '  <text class="panel-title" x="517" y="96">B. ShortHand Reduction vs. Python &amp; C++ Baselines (%)</text>',
     ]
 
     # Left panel: µs/image (log scale from 0.1 µs to 50 µs)
@@ -228,7 +274,32 @@ def render_fig2_resident_runtime(summary: dict[str, Any], hist_summary: dict[str
 
 def render_fig3_phase_and_immutable(phases: dict[str, Any], immutable: dict[str, Any]) -> str:
     width, height = 980, 500
-    lines = svg_header(width, height, "Tier 3: Compiled Phase Attribution & Immutable Model Envelope")
+    b16_row = next(r for r in phases["rows"] if r["cell"] == "b16-t1")
+    p_map = b16_row["phases"]
+    imm_rows = immutable["rows"]
+    trace_imm = next((t for t in immutable.get("traces", []) if t.get("mode") == "immutable"), None)
+    trace_mut = next((t for t in immutable.get("traces", []) if t.get("mode") == "mutable"), None)
+    size_parts = [
+        f"{r['model_bytes']:,} B: immutable {r['immutable_ns'] / 1000.0:.2f} us vs. mutable {r['mutable_ns'] / 1000.0:.2f} us "
+        f"({r['paired_ratio_median']:.4f}x)"
+        for r in imm_rows
+    ]
+    trace_summary = ""
+    if trace_imm and trace_mut:
+        trace_summary = (
+            f" strace warm I/O verification: immutable {trace_imm['model_io_syscalls']} syscalls "
+            f"({trace_imm['model_opens']} opens, {trace_imm['model_reads']} reads) vs. mutable "
+            f"{trace_mut['model_io_syscalls']} syscalls ({trace_mut['model_opens']} opens, {trace_mut['model_reads']} reads)."
+        )
+    desc = (
+        f"Two-panel Tier 3 chart. Panel A shows b16-t1 compiled bridge warm-call phase attribution: "
+        f"snapshot {p_map['snapshot']['mean_ns_per_call']:.1f} ns, hardware_probe {p_map['hardware_probe']['mean_ns_per_call']:.1f} ns, "
+        f"ort_run {p_map['ort_run']['mean_ns_per_call']:.1f} ns, backend_other {p_map['backend_other']['mean_ns_per_call']:.1f} ns, "
+        f"and cached session_prepare {p_map['session_prepare']['mean_ns_per_call']:.1f} ns. "
+        f"Panel B compares ImmutableOnnxEnvelope vs. mutable median warm call latency: "
+        f"{'; '.join(size_parts)}.{trace_summary}"
+    )
+    lines = svg_header(width, height, "Tier 3: Compiled Phase Attribution & Immutable Model Envelope", desc)
     lines += [
         '  <text class="title" x="28" y="34">Tier 3 — Phase-Isolated Attribution &amp; Immutable Model Envelope (Zero Warm I/O)</text>',
         '  <text class="subtitle" x="28" y="54">Left: 17-phase warm call breakdown (generated-infer/phases.json) | Right: ImmutableOnnxEnvelope vs. Mutable path (immutable/report.json)</text>',
@@ -238,8 +309,6 @@ def render_fig3_phase_and_immutable(phases: dict[str, Any], immutable: dict[str,
         '  <text class="panel-title" x="517" y="96">B. Immutable vs. Mutable Model Envelope (µs/call &amp; strace I/O)</text>',
     ]
 
-    b16_row = next(r for r in phases["rows"] if r["cell"] == "b16-t1")
-    p_map = b16_row["phases"]
     selected_phases = [
         ("snapshot (file read+SHA)", p_map["snapshot"]["mean_ns_per_call"], "#e11d48"),
         ("hardware_probe", p_map["hardware_probe"]["mean_ns_per_call"], "#f59e0b"),
@@ -303,7 +372,28 @@ def render_fig3_phase_and_immutable(phases: dict[str, Any], immutable: dict[str,
 
 def render_fig4_aot_and_training(aot: dict[str, Any], training: dict[str, Any]) -> str:
     width, height = 980, 500
-    lines = svg_header(width, height, "Tiers 4 & 5: Static Affine AOT Compilation & Persistent Training Workers")
+    aot_parts = [
+        f"batch {r['batch']}: AOT {r['median_ms_per_vector']['aot'] * 1000.0:.3f} us vs. "
+        f"ORT BASIC {r['median_ms_per_vector']['ort_basic'] * 1000.0:.3f} us and "
+        f"ORT ALL {r['median_ms_per_vector']['ort_all'] * 1000.0:.3f} us "
+        f"({r['paired_ratios']['ort_basic']['median']:.2f}x vs BASIC)"
+        for r in aot["rows"]
+    ]
+    tr_parts = []
+    for t_key in ("1", "2"):
+        td = training["threads"][t_key]
+        base_a = td["allocation_counts"]["base"]
+        cand_a = td["allocation_counts"]["candidate"]
+        red_pct = (1.0 - cand_a / base_a) * 100.0
+        tr_parts.append(
+            f"{t_key} thread{'s' if t_key != '1' else ''}: {base_a:,} to {cand_a:,} allocs (-{red_pct:.2f}%), "
+            f"paired time ratio {td['paired_time_ratio_median']:.4f}x"
+        )
+    desc = (
+        f"Two-panel chart for Tiers 4 and 5. Panel A compares Static Affine AOT vs. ONNX Runtime hot-path latency per vector: "
+        f"{'; '.join(aot_parts)}. Panel B shows persistent training worker reuse: {'; '.join(tr_parts)}."
+    )
+    lines = svg_header(width, height, "Tiers 4 & 5: Static Affine AOT Compilation & Persistent Training Workers", desc)
     lines += [
         '  <text class="title" x="28" y="34">Tiers 4 &amp; 5 — Static Affine AOT Compilation &amp; Persistent Training Workers</text>',
         '  <text class="subtitle" x="28" y="54">Left: AOT C++17 vs. ONNX Runtime BASIC/ALL (aot/report.json) | Right: Persistent Worker Reuse Ablation (training/report.json)</text>',
@@ -383,29 +473,24 @@ def render_fig4_aot_and_training(aot: dict[str, Any], training: dict[str, Any]) 
 
 def render_fig5_memory_rss() -> str:
     width, height = 980, 480
-    lines = svg_header(width, height, "SOTA Memory Footprint Comparison (Peak RSS in MB)")
+    entries = RSS_ENTRIES
+    min_entry = min(entries, key=lambda item: item[1])
+    max_entry = max(entries, key=lambda item: item[1])
+    sh_aot = next(item for item in entries if "ShortHand Static Affine AOT" in item[0])
+    sh_native = next(item for item in entries if "ShortHand Native Source" in item[0])
+    sh_airt = next(item for item in entries if "ShortHand AIRuntime" in item[0])
+    py_ort = next(item for item in entries if "ONNX Runtime 1.30.0 Baseline" in item[0])
+    desc = (
+        f"Horizontal bar chart comparing peak Resident Set Size (RSS in MB) across {len(entries)} cross-language binaries and runtimes on Linux x86_64. "
+        f"Footprints range from {min_entry[0]} ({min_entry[1]:.2f} MB) to {max_entry[0]} ({max_entry[1]:.2f} MB). "
+        f"ShortHand Static Affine AOT uses {sh_aot[1]:.2f} MB, ShortHand Native Source uses {sh_native[1]:.2f} MB, "
+        f"and ShortHand AIRuntime uses {sh_airt[1]:.2f} MB compared to {py_ort[1]:.2f} MB for Python ONNX Runtime and {max_entry[1]:.2f} MB for Python PyTorch."
+    )
+    lines = svg_header(width, height, "SOTA Memory Footprint Comparison (Peak RSS in MB)", desc)
     lines += [
         '  <text class="title" x="28" y="34">Cross-Language Memory Footprint — Peak Resident Set Size (RSS [MB])</text>',
         '  <text class="subtitle" x="28" y="54">Measured via /usr/bin/time -f "%M" (ru_maxrss) on Linux x86_64 | Lower bars indicate smaller memory footprint</text>',
         '  <rect class="panel" x="24" y="70" width="932" height="365" rx="8"/>',
-    ]
-
-    entries = [
-        ("ISO C11 Native Source Binary (GCC -O3)", 2.52, "#059669", "Static arrays + strtod; zero runtime SDK"),
-        ("Optimized Safe Rust Source Binary (rustc -O3)", 2.93, "#ea580c", "rustc 1.99.1 #![forbid(unsafe_code)]"),
-        ("ISO C11 Native Source Binary (Clang -O3)", 2.99, "#10b981", "Static arrays + restrict pointers"),
-        ("ShortHand Static Affine AOT Binary (b16)", 3.35, "#0d9488", "Zero ORT dependency; 640 B caller workspace"),
-        ("Go 1.27.3 Native Source Binary (go build)", 3.45, "#06b6d4", "Go runtime + GC heap"),
-        ("ShortHand Native Source Binary (LLVM -O2)", 3.64, "#0284c7", "Embedded FP64 centroids; zero runtime SDK"),
-        ("C++17 Native Source Baseline (Clang++ -O3)", 3.93, "#2563eb", "constexpr std::array + iostream"),
-        ("ISO C11 Direct OrtApi Resident Runner (b16)", 24.91, "#14b8a6", "Pure C11 OrtGetApiBase() + pre-bound OrtValue"),
-        ("Native Rust OrtApi FFI Resident Runner (b16)", 25.95, "#f97316", "Rust 1.99.1 RAII Drop guard over OrtApi"),
-        ("ShortHand Compiled Bridge + Session Cache", 26.25, "#0ea5e9", "short_ai_infer_f32 + OnnxPreparedSession"),
-        ("C++17 ONNX Runtime Optdigits Baseline", 26.36, "#475569", "cpp_onnx_baseline.cpp Ort::Session"),
-        ("ShortHand AIRuntime Resident App (b16)", 31.31, "#6366f1", "shorthand_ai_qualify application runner"),
-        ("Python 3.12 + NumPy 2.3.5 Source Baseline", 40.51, "#8b5cf6", "source_workload.py --baseline numpy"),
-        ("Python 3.12 + ONNX Runtime 1.30.0 Baseline", 71.05, "#f59e0b", "compare_ai_application_baselines.py worker"),
-        ("Python 3.12 + PyTorch 2.9.1+cpu Baseline", 226.75, "#e11d48", "source_workload.py --baseline torch-eager"),
     ]
 
     x0, x1 = 310, 680
@@ -430,15 +515,30 @@ def render_fig5_memory_rss() -> str:
 
 def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
     width, height = 980, 600
-    lines = svg_header(width, height, "Systems Languages (C11, C++17, Rust, Go) vs. ShortHand SOTA Comparison")
+    t1 = sys_report["track1_source_fp64"]
+    t2 = sys_report["track2_resident_ort_fp32"]
+    t3 = sys_report["track3_static_affine_aot_fp32"]
+    marg_map = t1["marginal_compute_ns_per_image"]
+    t2_b16 = next((c for c in t2["cells"] if c["cell"] == "ort-b16-t1"), t2["cells"][0])
+    t3_b1 = next(r for r in t3["rows"] if r["batch"] == 1)["hot_median_us_per_vector"]
+    t3_b32 = next(r for r in t3["rows"] if r["batch"] == 32)["hot_median_us_per_vector"]
+    desc = (
+        f"Three-panel systems languages benchmark comparing ShortHand against ISO C11, C++17, Rust 1.99.1, and Go 1.27.3. "
+        f"Track 1 FP64 pure-compute kernel latency: Rust SIMD {marg_map['rust-simd-o3']:.0f} ns, "
+        f"ISO C11 Clang {marg_map['c11-clang-o3']:.0f} ns, ShortHand MLIR -O2 {marg_map['shorthand']:.0f} ns, "
+        f"and Go {marg_map['go-native']:.0f} ns/image. "
+        f"Track 2 resident ONNX Runtime at {t2_b16['cell'].replace('ort-', '')}: "
+        f"C11 OrtApi {t2_b16['c11_ort_capi_ms']['mean'] * 1000.0:.3f} us, Rust FFI {t2_b16['rust_ort_ffi_ms']['mean'] * 1000.0:.3f} us, "
+        f"ShortHand AIRuntime {t2_b16['shorthand_airuntime_ms']['mean'] * 1000.0:.3f} us, and Python ORT {t2_b16['python_ort_ms']['mean'] * 1000.0:.3f} us/image. "
+        f"Track 3 Static Affine AOT hot-path median: batch 1 C++17 AVX2 {t3_b1['cpp17_avx2_aot'] * 1000.0:.0f} ns, "
+        f"ShortHand AOT {t3_b1['shorthand_aot'] * 1000.0:.0f} ns vs. ORT BASIC {t3_b1['ort_basic'] * 1000.0:.0f} ns; "
+        f"batch 32 C++17 AVX2 {t3_b32['cpp17_avx2_aot'] * 1000.0:.0f} ns, ShortHand AOT {t3_b32['shorthand_aot'] * 1000.0:.0f} ns vs. ORT ALL {t3_b32['ort_all'] * 1000.0:.0f} ns/vector."
+    )
+    lines = svg_header(width, height, "Systems Languages (C11, C++17, Rust, Go) vs. ShortHand SOTA Comparison", desc)
     lines += [
         '  <text class="title" x="28" y="34">Systems Languages Benchmark — ShortHand vs. ISO C11, C++17, Rust 1.99.1 &amp; Go 1.27.3</text>',
         '  <text class="subtitle" x="28" y="54">Live multi-tier execution on Intel Xeon Platinum 8481C | 89.371% Optdigits test accuracy &amp; exact numerical parity</text>',
     ]
-
-    t1 = sys_report["track1_source_fp64"]
-    t2 = sys_report["track2_resident_ort_fp32"]
-    t3 = sys_report["track3_static_affine_aot_fp32"]
 
     # Panel A (Top Left): Track 1 Marginal Pure-Compute Kernel Latency (ns/image) + R=100 Total (ns/image)
     lines.append('  <rect class="panel" x="24" y="70" width="455" height="245" rx="8"/>')
@@ -446,7 +546,6 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
 
     r100_map = {c["baseline"]: c["baseline_mean_ms"] * 1e6 for c in t1["r100"]}
     r100_map["shorthand"] = statistics.mean(c["shorthand_mean_ms"] * 1e6 for c in t1["r100"])
-    marg_map = t1["marginal_compute_ns_per_image"]
 
     p1_runners = [
         ("rust-simd-o3", "Rust 1.99 SIMD (-O3 v3)", "#ea580c"),
@@ -558,7 +657,258 @@ def render_fig6_systems_languages_comparison(sys_report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate_all(exp_dir: pathlib.Path, docs_fig_dir: pathlib.Path) -> list[pathlib.Path]:
+def _wrap_details(summary_label: str, body: str) -> str:
+    return f"<details>\n<summary>{summary_label}</summary>\n\n{body.strip()}\n\n</details>"
+
+
+def build_fig1_table(summary: dict[str, Any]) -> str:
+    cells = {(c["repetitions"], c["baseline"]): c["comparison"] for c in summary["cells"] if c["track"] == "source"}
+    r10_sh = cells[(10, "numpy")]["native_mean"]
+    r100_sh = cells[(100, "numpy")]["native_mean"]
+    rows_a = [
+        ("ShortHand (LLVM -O2)", r10_sh, r100_sh),
+        ("C++17 (-O3)", cells[(10, "cpp17-o3")]["python_mean"], cells[(100, "cpp17-o3")]["python_mean"]),
+        ("NumPy (FP64)", cells[(10, "numpy")]["python_mean"], cells[(100, "numpy")]["python_mean"]),
+        ("PyTorch Eager", cells[(10, "pytorch-eager")]["python_mean"], cells[(100, "pytorch-eager")]["python_mean"]),
+        ("torch.compile", cells[(10, "pytorch-compile")]["python_mean"], cells[(100, "pytorch-compile")]["python_mean"]),
+    ]
+    lines = [
+        "**Panel A — Mean Process Latency per Image (ms/image, 89.371% Optdigits FP64 accuracy):**",
+        "",
+        "| Runner | R=10 (ms/image) | R=100 (ms/image) |",
+        "| --- | ---: | ---: |",
+    ]
+    for name, v10, v100 in rows_a:
+        lines.append(f"| {name} | {v10:.6f} | {v100:.6f} |")
+
+    comparisons = [
+        ("vs. NumPy", "numpy"),
+        ("vs. C++17 (-O3)", "cpp17-o3"),
+        ("vs. PyTorch Eager", "pytorch-eager"),
+        ("vs. torch.compile", "pytorch-compile"),
+    ]
+    lines += [
+        "",
+        "**Panel B — Paired Latency Reduction vs. Baseline (%, 95% Bootstrap CI):**",
+        "",
+        "| Baseline Comparison | R=10 Reduction (%) | R=10 95% CI (%) | R=100 Reduction (%) | R=100 95% CI (%) |",
+        "| --- | ---: | --- | ---: | --- |",
+    ]
+    for label, key in comparisons:
+        c10 = cells[(10, key)]
+        c100 = cells[(100, key)]
+        lo10, hi10 = c10["paired_bootstrap_95_percent_interval"]
+        lo100, hi100 = c100["paired_bootstrap_95_percent_interval"]
+        lines.append(
+            f"| {label} | {c10['savings_percent']:+.2f}% | [{lo10:.1f}, {hi10:.1f}] | "
+            f"{c100['savings_percent']:+.2f}% | [{lo100:.1f}, {hi100:.1f}] |"
+        )
+    return _wrap_details("View data table: Tier 1 Source Workload Latency & Paired Reduction (Optdigits FP64)", "\n".join(lines))
+
+
+def build_fig2_table(summary: dict[str, Any], hist_summary: dict[str, Any]) -> str:
+    cur_py = {c["cell"]: c["comparison"] for c in summary["cells"] if c.get("campaign") == "python-runtime"}
+    cur_cpp = {c["cell"]: c["comparison"] for c in summary["cells"] if c.get("campaign") == "cpp-runtime"}
+    hist_py = {c["cell"]: c["comparison"] for c in hist_summary["cells"] if c.get("campaign") == "python-runtime"}
+    hist_cpp = {c["cell"]: c["comparison"] for c in hist_summary["cells"] if c.get("campaign") == "cpp-runtime"}
+    cell_order = [
+        ("ort-b1-t1", "b1-t1 (live)"),
+        ("ort-b16-t1", "b16-t1 (live)"),
+        ("ort-b16-t2", "b16-t2 (live)"),
+        ("ort-b32-t1", "b32-t1 (live)"),
+        ("ort-b16-t4", "b16-t4 (4vCPU ref)"),
+    ]
+    lines = [
+        "| Cell | C++ ORT (µs/img) | ShortHand (µs/img) | Python ORT (µs/img) | Reduction vs. Python (%) | Reduction vs. C++ (%) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for cid, label in cell_order:
+        py_c = cur_py.get(cid) or hist_py[cid]
+        cpp_c = cur_cpp.get(cid) or hist_cpp[cid]
+        sh_us = py_c["native_mean"] * 1000.0
+        py_us = py_c["python_mean"] * 1000.0
+        cpp_us = cpp_c["python_mean"] * 1000.0
+        lines.append(
+            f"| {label} | {cpp_us:.3f} | {sh_us:.3f} | {py_us:.3f} | "
+            f"{py_c['savings_percent']:+.1f}% | {cpp_c['savings_percent']:+.1f}% |"
+        )
+    return _wrap_details("View data table: Tier 2 Resident FP32 ONNX Runtime 1.30.0 Host Comparison", "\n".join(lines))
+
+
+def build_fig3_table(phases: dict[str, Any], immutable: dict[str, Any]) -> str:
+    b16_row = next(r for r in phases["rows"] if r["cell"] == "b16-t1")
+    p_map = b16_row["phases"]
+    selected_phases = [
+        ("snapshot (file read+SHA)", p_map["snapshot"]["mean_ns_per_call"]),
+        ("hardware_probe", p_map["hardware_probe"]["mean_ns_per_call"]),
+        ("ort_run (ONNX kernel+API)", p_map["ort_run"]["mean_ns_per_call"]),
+        ("backend_other", p_map["backend_other"]["mean_ns_per_call"]),
+        ("runtime_telemetry", p_map["runtime_telemetry"]["mean_ns_per_call"]),
+        ("oracle (output check)", p_map["oracle"]["mean_ns_per_call"]),
+        ("registration & routing", p_map["registration"]["mean_ns_per_call"] + p_map["routing"]["mean_ns_per_call"]),
+        ("runtime+bridge validation", p_map["runtime_validation"]["mean_ns_per_call"] + p_map["bridge_validation"]["mean_ns_per_call"]),
+        ("session_prepare (cached!)", p_map["session_prepare"]["mean_ns_per_call"]),
+    ]
+    lines = [
+        "**Panel A — Compiled Bridge Warm Call Attribution (`b16-t1`, ns/call):**",
+        "",
+        "| Phase | Mean Exclusive Duration (ns/call) |",
+        "| --- | ---: |",
+    ]
+    for label, ns_val in selected_phases:
+        lines.append(f"| {label} | {ns_val:.1f} |")
+
+    lines += [
+        "",
+        "**Panel B — Immutable vs. Mutable Model Envelope (µs/call):**",
+        "",
+        "| Model Size | Immutable (µs/call) | Mutable (µs/call) | Paired Ratio Median |",
+        "| ---: | ---: | ---: | ---: |",
+    ]
+    for row in immutable["rows"]:
+        lines.append(
+            f"| {row['model_bytes']:,} B | {row['immutable_ns'] / 1000.0:.2f} | "
+            f"{row['mutable_ns'] / 1000.0:.2f} | {row['paired_ratio_median']:.4f}× |"
+        )
+    trace_imm = next((t for t in immutable.get("traces", []) if t.get("mode") == "immutable"), None)
+    trace_mut = next((t for t in immutable.get("traces", []) if t.get("mode") == "mutable"), None)
+    if trace_imm and trace_mut:
+        lines += [
+            "",
+            f"`strace -f -yy` warm model-I/O verification: Immutable = {trace_imm['model_io_syscalls']} syscalls "
+            f"({trace_imm['model_opens']} opens, {trace_imm['model_reads']} reads); "
+            f"Mutable control = {trace_mut['model_io_syscalls']} syscalls "
+            f"({trace_mut['model_opens']} opens, {trace_mut['model_reads']} reads).",
+        ]
+    return _wrap_details("View data table: Tier 3 Phase Attribution & Immutable Model Envelope", "\n".join(lines))
+
+
+def build_fig4_table(aot: dict[str, Any], training: dict[str, Any]) -> str:
+    lines = [
+        "**Panel A — Static Affine AOT vs. ONNX Runtime Latency (µs/vector):**",
+        "",
+        "| Batch | AOT (µs/vector) | ORT BASIC (µs/vector) | ORT ALL (µs/vector) | Paired Ratio vs. BASIC |",
+        "| ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in aot["rows"]:
+        med_ms = row["median_ms_per_vector"]
+        ratio = row["paired_ratios"]["ort_basic"]["median"]
+        lines.append(
+            f"| Batch {row['batch']} | {med_ms['aot'] * 1000.0:.3f} | "
+            f"{med_ms['ort_basic'] * 1000.0:.3f} | {med_ms['ort_all'] * 1000.0:.3f} | {ratio:.2f}× |"
+        )
+
+    lines += [
+        "",
+        "**Panel B — Persistent Training Workers: Heap Allocations & Paired Time Ratio:**",
+        "",
+        "| Threads | Cold Base (allocs) | Persistent (allocs) | Allocation Reduction | Paired Time Ratio Median | Time Delta | Ratio Range |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for t_key in ("1", "2"):
+        td = training["threads"][t_key]
+        base_a = td["allocation_counts"]["base"]
+        cand_a = td["allocation_counts"]["candidate"]
+        red_pct = (1.0 - cand_a / base_a) * 100.0
+        med_ratio = td["paired_time_ratio_median"]
+        ratios = td["paired_time_ratios"]
+        label = f"{t_key} Thread{'s' if t_key != '1' else ''}"
+        lines.append(
+            f"| {label} | {base_a:,} | {cand_a:,} | -{red_pct:.2f}% | {med_ratio:.4f}× | "
+            f"{(1.0 - med_ratio) * 100:+.2f}% | {min(ratios):.3f}–{max(ratios):.3f} |"
+        )
+    return _wrap_details("View data table: Tiers 4 & 5 Static Affine AOT & Persistent Training Workers", "\n".join(lines))
+
+
+def build_fig5_table() -> str:
+    lines = [
+        "| Runner / Binary | Peak RSS (MB) | Notes |",
+        "| --- | ---: | --- |",
+    ]
+    for label, mb, _color, note in RSS_ENTRIES:
+        lines.append(f"| {label} | {mb:.2f} | {note} |")
+    return _wrap_details("View data table: Cross-Language Peak RSS Memory Footprint (MB)", "\n".join(lines))
+
+
+def build_fig6_table(sys_report: dict[str, Any]) -> str:
+    t1 = sys_report["track1_source_fp64"]
+    t2 = sys_report["track2_resident_ort_fp32"]
+    t3 = sys_report["track3_static_affine_aot_fp32"]
+
+    r100_map = {c["baseline"]: c["baseline_mean_ms"] * 1e6 for c in t1["r100"]}
+    r100_map["shorthand"] = statistics.mean(c["shorthand_mean_ms"] * 1e6 for c in t1["r100"])
+    marg_map = t1["marginal_compute_ns_per_image"]
+    p1_runners = [
+        ("rust-simd-o3", "Rust 1.99 SIMD (-O3 v3)"),
+        ("c11-clang-o3", "ISO C11 (Clang -O3)"),
+        ("rust-safe-o3", "Safe Rust 1.99 (-O3)"),
+        ("c11-gcc-o3", "ISO C11 (GCC -O3)"),
+        ("cpp17-clang-o3", "C++17 (Clang++ -O3)"),
+        ("shorthand", "ShortHand (MLIR -O2)"),
+        ("cpp17-gcc-o3", "C++17 (G++ -O3)"),
+        ("go-native", "Go 1.27.3 (go build)"),
+    ]
+    lines = [
+        "**Panel A — Track 1: FP64 Classifier Marginal Kernel vs. R=100 Total (ns/image):**",
+        "",
+        "| Runner | Marginal Kernel (ns/img) | R=100 Total (ns/img) |",
+        "| --- | ---: | ---: |",
+    ]
+    for rk, rlabel in p1_runners:
+        lines.append(f"| {rlabel} | {marg_map[rk]:.0f} | {r100_map[rk]:.0f} |")
+
+    t2_series = [
+        ("c11_ort_capi_ms", "C11 OrtApi"),
+        ("rust_ort_ffi_ms", "Rust OrtApi FFI"),
+        ("cpp17_ort_cxxapi_ms", "C++17 Ort::Session"),
+        ("shorthand_airuntime_ms", "ShortHand AIRuntime"),
+        ("python_ort_ms", "Python ORT"),
+    ]
+    lines += [
+        "",
+        "**Panel B — Track 2: Resident FP32 ONNX Runtime 1.30.0 (Mean µs/image):**",
+        "",
+        "| Cell | " + " | ".join(f"{lbl} (µs)" for _, lbl in t2_series) + " |",
+        "| --- | " + " | ".join("---:" for _ in t2_series) + " |",
+    ]
+    for cell in t2["cells"]:
+        vals = " | ".join(f"{cell[k]['mean'] * 1000.0:.3f}" for k, _ in t2_series)
+        lines.append(f"| {cell['cell'].replace('ort-', '')} | {vals} |")
+
+    t3_series = [
+        ("cpp17_avx2_aot", "C++17 AVX2 AOT"),
+        ("c11_aot", "C11 AOT"),
+        ("rust_aot", "Rust AOT"),
+        ("shorthand_aot", "ShortHand AOT"),
+        ("ort_basic", "ORT BASIC"),
+        ("ort_all", "ORT ALL"),
+    ]
+    lines += [
+        "",
+        "**Panel C — Track 3: Static Affine AOT Hot-Path Median Latency (ns/vector):**",
+        "",
+        "| Batch (Workspace) | " + " | ".join(f"{lbl} (ns)" for _, lbl in t3_series) + " |",
+        "| --- | " + " | ".join("---:" for _ in t3_series) + " |",
+    ]
+    for row in t3["rows"]:
+        med = row["hot_median_us_per_vector"]
+        vals = " | ".join(f"{med[k] * 1000.0:.0f}" for k, _ in t3_series)
+        lines.append(f"| batch = {row['batch']} ({row['workspace_bytes']} B) | {vals} |")
+
+    return _wrap_details("View data table: Tier 6 Systems Languages (C11, C++17, Rust, Go) vs. ShortHand Comparison", "\n".join(lines))
+
+
+FIGURE_ALT_TEXTS: dict[str, str] = {
+    "fig1_source_workload_comparison.svg": "Tier 1 source workload latency and paired reduction chart (see adjacent data table)",
+    "fig2_resident_onnx_runtime_comparison.svg": "Tier 2 resident ONNX Runtime latency and reduction chart (see adjacent data table)",
+    "fig3_phase_isolation_and_immutable_envelope.svg": "Tier 3 phase attribution and immutable model envelope chart (see adjacent data table)",
+    "fig4_aot_and_persistent_training.svg": "Tiers 4 and 5 static affine AOT and persistent training workers chart (see adjacent data table)",
+    "fig5_memory_rss_comparison.svg": "Cross-tier peak RSS memory footprint comparison chart (see adjacent data table)",
+    "fig6_systems_languages_comparison.svg": "Tier 6 systems languages (C11, C++17, Rust, Go) vs. ShortHand comparison chart (see adjacent data table)",
+}
+
+
+def load_artifacts(exp_dir: pathlib.Path) -> dict[str, Any]:
     summary = json.loads((exp_dir / "summary.json").read_text())
     hist_summary_path = ROOT / "experiments/energy/results/2026-09-24-run-35989782120/summary.json"
     hist_summary = json.loads(hist_summary_path.read_text()) if hist_summary_path.is_file() else summary
@@ -567,17 +917,104 @@ def generate_all(exp_dir: pathlib.Path, docs_fig_dir: pathlib.Path) -> list[path
     aot = json.loads((exp_dir / "aot/report.json").read_text())
     training = json.loads((exp_dir / "training/report.json").read_text())
     sys_report_path = exp_dir / "systems-languages/report.json"
+    sys_report = json.loads(sys_report_path.read_text()) if sys_report_path.is_file() else None
+    return {
+        "summary": summary,
+        "hist_summary": hist_summary,
+        "phases": phases,
+        "immutable": immutable,
+        "aot": aot,
+        "training": training,
+        "sys_report": sys_report,
+    }
 
+
+def build_all_markdown_tables(exp_dir: pathlib.Path) -> dict[str, str]:
+    art = load_artifacts(exp_dir)
+    tables = {
+        "fig1_source_workload_comparison.svg": build_fig1_table(art["summary"]),
+        "fig2_resident_onnx_runtime_comparison.svg": build_fig2_table(art["summary"], art["hist_summary"]),
+        "fig3_phase_isolation_and_immutable_envelope.svg": build_fig3_table(art["phases"], art["immutable"]),
+        "fig4_aot_and_persistent_training.svg": build_fig4_table(art["aot"], art["training"]),
+        "fig5_memory_rss_comparison.svg": build_fig5_table(),
+    }
+    if art["sys_report"] is not None:
+        tables["fig6_systems_languages_comparison.svg"] = build_fig6_table(art["sys_report"])
+    return tables
+
+
+def check_svg_a11y(svg_path: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    try:
+        tree = ET.parse(svg_path)
+    except ET.ParseError as exc:
+        return [f"{svg_path}: XML parse error: {exc}"]
+
+    root = tree.getroot()
+    if root.tag != f"{{{SVG_NS}}}svg":
+        errors.append(f"{svg_path}: unexpected root tag {root.tag}")
+    if root.attrib.get("role") != "img":
+        errors.append(f'{svg_path}: missing or invalid role="img" (got {root.attrib.get("role")!r})')
+
+    labelled_by = (root.attrib.get("aria-labelledby") or "").split()
+    if not labelled_by:
+        errors.append(f"{svg_path}: missing aria-labelledby attribute")
+
+    title_el = root.find(f"{{{SVG_NS}}}title")
+    desc_el = root.find(f"{{{SVG_NS}}}desc")
+    if title_el is None or not (title_el.text or "").strip():
+        errors.append(f"{svg_path}: missing or empty <title> element")
+    if desc_el is None or not (desc_el.text or "").strip():
+        errors.append(f"{svg_path}: missing or empty <desc> element")
+
+    id_map = {el.attrib["id"]: el for el in root.iter() if "id" in el.attrib}
+    for ref_id in labelled_by:
+        if ref_id not in id_map:
+            errors.append(f"{svg_path}: aria-labelledby references missing id {ref_id!r}")
+    if title_el is not None and title_el.attrib.get("id") not in labelled_by:
+        errors.append(f"{svg_path}: <title> id {title_el.attrib.get('id')!r} not referenced by aria-labelledby")
+    if desc_el is not None and desc_el.attrib.get("id") not in labelled_by:
+        errors.append(f"{svg_path}: <desc> id {desc_el.attrib.get('id')!r} not referenced by aria-labelledby")
+    return errors
+
+
+def check_all_a11y(exp_dir: pathlib.Path, docs_fig_dir: pathlib.Path) -> int:
+    expected = list(FIGURE_ALT_TEXTS.keys())
+    all_errors: list[str] = []
+    checked = 0
+    for target_dir in (exp_dir / "figures", docs_fig_dir):
+        for name in expected:
+            path = target_dir / name
+            if not path.is_file():
+                all_errors.append(f"{path}: missing expected SVG figure")
+                continue
+            checked += 1
+            errs = check_svg_a11y(path)
+            if errs:
+                all_errors.extend(errs)
+            else:
+                rel = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+                print(f"PASS {rel}")
+    if all_errors:
+        for err in all_errors:
+            print(f"FAIL {err}")
+        print(f"Accessibility check FAILED: {len(all_errors)} error(s) across {checked} SVG files.")
+        return 1
+    print(f"Accessibility check PASSED: {checked} SVG files verified with 0 errors.")
+    return 0
+
+
+def generate_all(exp_dir: pathlib.Path, docs_fig_dir: pathlib.Path) -> list[pathlib.Path]:
+    art = load_artifacts(exp_dir)
     figures = {
-        "fig1_source_workload_comparison.svg": render_fig1_source_workloads(summary),
-        "fig2_resident_onnx_runtime_comparison.svg": render_fig2_resident_runtime(summary, hist_summary),
-        "fig3_phase_isolation_and_immutable_envelope.svg": render_fig3_phase_and_immutable(phases, immutable),
-        "fig4_aot_and_persistent_training.svg": render_fig4_aot_and_training(aot, training),
+        "fig1_source_workload_comparison.svg": render_fig1_source_workloads(art["summary"]),
+        "fig2_resident_onnx_runtime_comparison.svg": render_fig2_resident_runtime(art["summary"], art["hist_summary"]),
+        "fig3_phase_isolation_and_immutable_envelope.svg": render_fig3_phase_and_immutable(art["phases"], art["immutable"]),
+        "fig4_aot_and_persistent_training.svg": render_fig4_aot_and_training(art["aot"], art["training"]),
         "fig5_memory_rss_comparison.svg": render_fig5_memory_rss(),
     }
-    if sys_report_path.is_file():
-        sys_report = json.loads(sys_report_path.read_text())
-        figures["fig6_systems_languages_comparison.svg"] = render_fig6_systems_languages_comparison(sys_report)
+    if art["sys_report"] is not None:
+        figures["fig6_systems_languages_comparison.svg"] = render_fig6_systems_languages_comparison(art["sys_report"])
 
     written: list[pathlib.Path] = []
     for target_dir in (exp_dir / "figures", docs_fig_dir):
@@ -593,8 +1030,34 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exp-dir", type=pathlib.Path, default=DEFAULT_EXP_DIR)
     parser.add_argument("--docs-fig-dir", type=pathlib.Path, default=DEFAULT_DOCS_FIG_DIR)
+    parser.add_argument(
+        "--check-a11y",
+        action="store_true",
+        help="Validate role='img', aria-labelledby, non-empty <title>, and non-empty <desc> on all generated SVGs.",
+    )
+    parser.add_argument(
+        "--print-markdown-tables",
+        action="store_true",
+        help="Print GitHub-Markdown-compatible <details> data tables generated from the JSON artifacts.",
+    )
     args = parser.parse_args()
-    written = generate_all(args.exp_dir.resolve(), args.docs_fig_dir.resolve())
+    exp_dir = args.exp_dir.resolve()
+    docs_fig_dir = args.docs_fig_dir.resolve()
+
+    if args.check_a11y:
+        return check_all_a11y(exp_dir, docs_fig_dir)
+
+    if args.print_markdown_tables:
+        tables = build_all_markdown_tables(exp_dir)
+        for name, block in tables.items():
+            print(f"<!-- {name} -->")
+            print(f"![{FIGURE_ALT_TEXTS[name]}]({name})")
+            print()
+            print(block)
+            print()
+        return 0
+
+    written = generate_all(exp_dir, docs_fig_dir)
     for p in written:
         print(f"Generated {p.relative_to(ROOT)}")
     return 0
