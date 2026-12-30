@@ -1,8 +1,27 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Figure 6 SVG pattern fills and short series tags (WCAG 1.4.1)
+
+This documentation and figure-generation update makes every grouped bar in Panels B and C of `fig6_systems_languages_comparison.svg` distinguishable without color perception (WCAG 2.2 SC 1.4.1 Use of Color) by adding self-contained static SVG `<defs><pattern>` overlays (`patternUnits="userSpaceOnUse"`) and inline short series tags (`C11`, `Rs`, `C++`, `SH`, `Py`, `OB`, `OA`) to bars and 2-row legends in [`scripts/generate_sota_comparison_graphs.py`](../scripts/generate_sota_comparison_graphs.py). Both published copies (`docs/benchmark_results/figures/fig6_systems_languages_comparison.svg` and `experiments/energy/results/2026-11-09-antigravity-run/figures/fig6_systems_languages_comparison.svg`) and the Figure 6 SHA-256 entry in [`experiments/energy/results/2026-11-09-antigravity-run/SHA256SUMS.json`](../experiments/energy/results/2026-11-09-antigravity-run/SHA256SUMS.json) were regenerated, while Figures 1–5 and all underlying numeric benchmark measurements remain byte-for-byte unchanged.
+
+This change adds no latency, energy, or power measurements and changes no compiler behavior, runtime execution path, or performance/production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline checks passed, including 5 XML/parity/checksum accessibility tests for Figure 6, 6 benchmark report contract tests, and the PR benchmark report gate:
+
+```bash
+python3 scripts/generate_sota_comparison_graphs.py
+python3 tests/tooling/test_fig6_svg_accessibility.py -v
+python3 scripts/test_pr_benchmark_report.py -v
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
