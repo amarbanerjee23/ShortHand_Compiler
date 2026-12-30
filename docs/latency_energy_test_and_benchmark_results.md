@@ -1,8 +1,31 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Pre-bind reusable ORT wrappers and eliminate resident host allocations
+
+This PR closes the resident ONNX Runtime latency gap against hand-written C++17 ONNX Runtime by introducing caller-owned pre-bound `Ort::Value` tensor wrappers (`PreparedInferenceBinding` / `OnnxPreparedSession::OnnxBinding`), POD `CompactExecutionStatus` and `SampledTelemetry` (`Disabled` / `Sampled` / `Full`), configurable `GraphOptimizationPolicy` (`Basic` / `Extended` / `All`, defaulting to `Basic`), a zero-allocation caller-owned `ClassificationWorkspace` (`output_scratch_` and precomputed finite normalization bounds), and specialized small-`k` top-`k` selection with exact `a < b_label` tie-breaking.
+
+Observed paired Track 2 resident benchmarks on the pinned Optdigits FP32 ONNX fixture (5 interleaved blocks × 3 trials = 15 trials/cell, `accuracy = 89.371%` identical across all configurations):
+
+| Cell | Base (`4f87fc36`) | Head (`shorthand_ai_qualify`) | Delta vs Base | C++17 ORT Baseline | Head vs C++17 ORT |
+|---|---:|---:|---:|---:|---:|
+| `ort-b1-t1` | `0.004783 ms/img` | `0.002824 ms/img` | **-41.0%** | `0.003076 ms/img` | **-8.2% (`0.92x`)** |
+| `ort-b16-t1` | `0.001160 ms/img` | `0.000341 ms/img` | **-70.6%** | `0.000722 ms/img` | **-52.7% (`0.47x`)** |
+| `ort-b32-t1` | `0.001019 ms/img` | `0.000273 ms/img` | **-73.2%** | `0.000608 ms/img` | **-55.0% (`0.45x`)** |
+
+Verification completed locally against real ONNX Runtime 1.30.0:
+- `tests/ai_application/test_classification_host.cpp`: Verified zero steady-state heap allocations in `classifyAppend` via global `operator new` counter and bit-for-bit top-`k` parity against `std::partial_sort` for `k = 1, 2, 3, 4, 5, 8, classes` across ties, negative scores, and `-0.0f`/`+0.0f`.
+- `tests/ai_application/test_prepared_profile.cpp`: Verified `OnnxBinding` steady-state wrapper reuse (`bindCount()` invariant), automatic safe rebinding on alternating/reallocated buffers, `GraphOptimizationPolicy` (`Basic`/`Extended`/`All` + invalid enum rejection), `SampledTelemetry` counters/JSON export, and error recovery.
+- `SHORTHAND_AI_ENERGY_REQUIRE_ONNX=1 bash scripts/check_ai_energy_qualification.sh`: Passed all CLI, application boundary, comparison integrity, energy/planner, and PR98 family checks.
+- Sanitizers & portability: Passed ASan + LSan (`detect_leaks=1`) + UBSan and TSan on `test_classification_host` and `test_prepared_profile` (real ONNX Runtime), ASan + UBSan on `test_serving_runtime`, and `-fno-exceptions` header compilation under GCC 13.3 and Clang 18.1 with `-Wall -Wextra -Wpedantic -Werror`.
+- Claim governance: `claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`. No physical watt-meter or RAPL joule measurements were collected in the sandbox; full CI runner evidence is captured by `.github/workflows/runtime-profile.yml`.
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
