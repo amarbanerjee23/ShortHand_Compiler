@@ -10,6 +10,7 @@ include(CMakePackageConfigHelpers)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 option(SHORTHAND_ENABLE_ONNXRUNTIME "Enable ONNX Runtime backend" OFF)
+option(SHORTHAND_AUTO_FETCH_ONNXRUNTIME "Auto-provision pinned ONNX Runtime CPU SDK when SHORTHAND_ENABLE_ONNXRUNTIME is ON and ONNXRUNTIME_ROOT is empty" ON)
 option(SHORTHAND_ENABLE_TENSORRT "Enable TensorRT backend" OFF)
 option(SHORTHAND_ENABLE_OPENVINO "Enable OpenVINO backend" OFF)
 option(SHORTHAND_ENABLE_LIBTORCH "Enable LibTorch backend" OFF)
@@ -43,6 +44,60 @@ function(shorthand_optional name enabled root outvar)
     set(${outvar} 0 PARENT_SCOPE)
   endif()
 endfunction()
+if(SHORTHAND_ENABLE_ONNXRUNTIME AND ONNXRUNTIME_ROOT STREQUAL "")
+  if(DEFINED ENV{ONNXRUNTIME_ROOT} AND NOT "$ENV{ONNXRUNTIME_ROOT}" STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{ONNXRUNTIME_ROOT}" ONNXRUNTIME_ROOT)
+  elseif(SHORTHAND_AUTO_FETCH_ONNXRUNTIME)
+    if(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{XDG_CACHE_HOME}/shorthand/onnxruntime-1.30.0" _shorthand_ort_cache)
+    elseif(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{HOME}/.cache/shorthand/onnxruntime-1.30.0" _shorthand_ort_cache)
+    elseif(DEFINED ENV{USERPROFILE} AND NOT "$ENV{USERPROFILE}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{USERPROFILE}/.cache/shorthand/onnxruntime-1.30.0" _shorthand_ort_cache)
+    else()
+      set(_shorthand_ort_cache "${CMAKE_BINARY_DIR}/onnxruntime-1.30.0")
+    endif()
+
+    if(WIN32)
+      set(_shorthand_ort_lib "${_shorthand_ort_cache}/lib/onnxruntime.dll")
+    elseif(APPLE)
+      set(_shorthand_ort_lib "${_shorthand_ort_cache}/lib/libonnxruntime.dylib")
+    else()
+      set(_shorthand_ort_lib "${_shorthand_ort_cache}/lib/libonnxruntime.so")
+    endif()
+
+    if(EXISTS "${_shorthand_ort_cache}/include/onnxruntime_cxx_api.h"
+       AND EXISTS "${_shorthand_ort_cache}/LICENSE"
+       AND EXISTS "${_shorthand_ort_cache}/ThirdPartyNotices.txt"
+       AND EXISTS "${_shorthand_ort_cache}/VERSION_NUMBER"
+       AND EXISTS "${_shorthand_ort_lib}")
+      message(STATUS "Reusing cached ONNX Runtime CPU SDK at ${_shorthand_ort_cache}")
+      set(ONNXRUNTIME_ROOT "${_shorthand_ort_cache}")
+    else()
+      find_program(_SHORTHAND_BASH_FOR_ORT bash)
+      if(_SHORTHAND_BASH_FOR_ORT)
+        message(STATUS "Auto-provisioning pinned ONNX Runtime CPU SDK at ${_shorthand_ort_cache}")
+        execute_process(
+          COMMAND "${_SHORTHAND_BASH_FOR_ORT}"
+                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/install_ci_onnxruntime_cpu.sh"
+                  "${_shorthand_ort_cache}"
+          RESULT_VARIABLE _shorthand_ort_fetch_rc
+        )
+        if(_shorthand_ort_fetch_rc EQUAL 0)
+          set(ONNXRUNTIME_ROOT "${_shorthand_ort_cache}")
+        elseif(SHORTHAND_STRICT_OPTIONAL_BACKENDS)
+          message(FATAL_ERROR "Failed to auto-provision ONNX Runtime CPU SDK (exit code ${_shorthand_ort_fetch_rc})")
+        else()
+          message(WARNING "Failed to auto-provision ONNX Runtime CPU SDK (exit code ${_shorthand_ort_fetch_rc}); building unavailable stub")
+        endif()
+      elseif(SHORTHAND_STRICT_OPTIONAL_BACKENDS)
+        message(FATAL_ERROR "bash is required to auto-provision ONNX Runtime CPU SDK")
+      else()
+        message(WARNING "bash not found; cannot auto-provision ONNX Runtime CPU SDK, building unavailable stub")
+      endif()
+    endif()
+  endif()
+endif()
 shorthand_optional("ONNX Runtime" SHORTHAND_ENABLE_ONNXRUNTIME "${ONNXRUNTIME_ROOT}" SHORTHAND_HAS_ONNXRUNTIME)
 if(SHORTHAND_HAS_ONNXRUNTIME)
   include(cmake/ShortHandOnnxRuntime.cmake)
@@ -443,7 +498,9 @@ if(SHORTHAND_HAS_ONNXRUNTIME)
 endif()
 
 
-if(DEFINED ENV{ONNXRUNTIME_ROOT})
+if(SHORTHAND_HAS_ONNXRUNTIME)
+  message(STATUS "ONNX Runtime root: ${ONNXRUNTIME_ROOT}")
+elseif(DEFINED ENV{ONNXRUNTIME_ROOT})
   message(STATUS "ONNX Runtime root: $ENV{ONNXRUNTIME_ROOT}")
 else()
   message(STATUS "ONNXRUNTIME_ROOT not set; optional AI runtime integration is not built by CMake")
@@ -609,7 +666,10 @@ if(SHORTHAND_BUILD_TESTING)
     NAME production_truth_traceability
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_production_truth.sh
   )
-  set_tests_properties(production_truth_traceability PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(production_truth_traceability PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_C3ECO_ASSESS_BIN=$<TARGET_FILE:shorthand_c3eco_assess>;SHORTHAND_C3ECO_AUDIT_BIN=$<TARGET_FILE:shorthand_c3eco_audit>"
+  )
 
   add_test(
     NAME production_truth_negative
@@ -706,9 +766,17 @@ if(SHORTHAND_BUILD_TESTING)
 
   add_test(NAME ai_cpu_energy_qualification
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_ai_energy_qualification.sh)
+  set(_shorthand_ai_energy_env
+    "SHORTHAND_AI_QUALIFY_BIN=$<TARGET_FILE:shorthand_ai_qualify>"
+    "SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>"
+    "SHORTHAND_AI_ENERGY_REQUIRE_ONNX=${SHORTHAND_HAS_ONNXRUNTIME}"
+  )
+  if(SHORTHAND_HAS_ONNXRUNTIME)
+    list(APPEND _shorthand_ai_energy_env "ONNXRUNTIME_ROOT=${ONNXRUNTIME_ROOT}")
+  endif()
   set_tests_properties(ai_cpu_energy_qualification PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    ENVIRONMENT "SHORTHAND_AI_QUALIFY_BIN=$<TARGET_FILE:shorthand_ai_qualify>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_AI_ENERGY_REQUIRE_ONNX=${SHORTHAND_HAS_ONNXRUNTIME}")
+    ENVIRONMENT "${_shorthand_ai_energy_env}")
   set_tests_properties(c3eco_auditor_bundle PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_C3ECO_AUDIT_BIN=$<TARGET_FILE:shorthand_c3eco_audit>"
