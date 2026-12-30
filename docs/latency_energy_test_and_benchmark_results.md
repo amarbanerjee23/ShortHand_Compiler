@@ -1,8 +1,29 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Header-only JSON core and shared C3-ECO JSON helpers
+
+Extracted a single dependency-free C++17 header-only JSON core (`Compiler_new_ws/Short_Hand/src/common/JsonCore.h`) and shared inline `shorthand::c3eco::Json` builders and canonical serializer (`Compiler_new_ws/Short_Hand/src/evidence/C3EcoEvidenceIO.h`) to remove duplicated RFC 8259 JSON parsing, escaping, value construction, and canonical serialization across `CertificationAssessment.cpp`, `AuditorBundle.cpp`, `Qualification.cpp`, `ApplicationQualification.cpp`, and `LanguageServerMain.cpp`.
+
+This internal refactor preserves byte-identical canonical JSON output, domain-specific error messages, public APIs, and standalone build target boundaries (`shorthand_lsp` remains dependency-light and `test_classification_host` remains linkable without `CertificationAssessment.cpp`). It makes no compiler codegen, language semantics, or AI workload execution changes, adds no new latency, energy, or power measurements, and changes no performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local verification checks passed under `-std=c++17 -Wall -Wextra -Wpedantic -Werror` (plus ASan/UBSan coverage on `JsonCore.h` and `C3EcoEvidenceIO.h` edge cases):
+
+```bash
+bash scripts/check_c3eco_assessment.sh
+bash scripts/check_c3eco_auditor_bundle.sh
+bash scripts/check_ai_energy_qualification.sh
+bash scripts/check_lsp_editor.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
