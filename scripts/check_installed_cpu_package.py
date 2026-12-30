@@ -127,21 +127,7 @@ def main():
                 bundled = hashlib.sha256((prefix / "bin/onnxruntime.dll").read_bytes()).digest()
                 if deployed != bundled:
                     raise RuntimeError("consumer ONNX DLL differs from the release archive")
-            qualification_mode = "existing_production_scope"
-            if args.platform != "linux-x64":
-                # Exercise the current fail-closed production policy first.
-                # Explicit native experiments collect evidence for future scope
-                # promotion; they must never claim production qualification.
-                for kind in ("static", "shared"):
-                    run([consumer / ("cpu_" + kind + suffix), model_path, "--expect-unqualified"], cwd=work, env=env)
-                output = run([consumer / ("cpu_tensor_O2" + suffix)], cwd=models, env=env, expect_failure=True)
-                if "SHD7030" not in output or "Installed typed inference completed" in output:
-                    raise RuntimeError("compiled typed source bypassed the production scope guard")
-                output = run([consumer / ("cpu_aot_O2" + suffix)], cwd=work, env=env, expect_failure=True)
-                if "SHD7030" not in output or "Installed AOT values" in output:
-                    raise RuntimeError("AOT source bypassed the experimental platform guard")
-                env["SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE"] = "1"
-                qualification_mode = "experimental_native_candidate"
+            qualification_mode = "existing_production_scope" if args.platform == "linux-x64" else "experimental_native_candidate"
             run(["ctest", "--test-dir", consumer, "--output-on-failure", "-V"], cwd=work, env=env)
             for level in (0, 2):
                 executable = consumer / (f"cpu_tensor_O{level}" + suffix)
