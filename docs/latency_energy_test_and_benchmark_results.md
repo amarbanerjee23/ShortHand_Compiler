@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Short-circuit CFG lowering, checked numeric lexing, string unescaping, and greenai overflow guard
+
+This PR fixes correctness and safety defects across both the ShortHand interpreter and LLVM IR compiler backends: short-circuit evaluation for `&&` and `||` (lazy evaluation in `Interpreter.cpp` and `rhs_bb`/`merge_bb` `CondBr` + `i1` `PHINode` CFG lowering in `IR_Generator.cpp`), checked `std::strtod`/`std::strtoll` numeric lexing with new diagnostic `SHD2017` (`ScannerNumericLiteralOverflow`) while preserving `-2147483648` and tensor initializer literals, corrected string-literal escape lexing with shared `shorthand::util::unescapeShortStringLiteral` decoding (`\"`, `\\`, `\n`, `\r`, `\t`), and an `INT32_MIN / -1` signed division overflow guard emitting `SHD7001` in `AST_GREENAI_REPORT_RULE`.
+
+This correctness and safety change adds no new latency, energy, or power measurements and changes no compiler performance or production-readiness claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local verification suites passed:
+
+```bash
+make -C Compiler_new_ws/Short_Hand/src short_hand runtime_lib
+bash scripts/check_diagnostics_coverage_matrix.sh
+bash scripts/check_parser_robustness.sh
+bash scripts/check_semantic_differential.sh
+bash scripts/check_ast_source_ranges.sh
+bash scripts/validate_language.sh --strict
+bash tests/language_comprehensive/run_comprehensive_suite.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
