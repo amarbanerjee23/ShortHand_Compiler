@@ -133,19 +133,21 @@ ShortHand supports simple AI workload declarations using `model`, `tensor`, and 
 Example:
 
 ```short_hand
+int ok;
+
 model classifier {
     format onnx;
-    path "models/classifier.onnx";
-    task "image_classification";
-    precision int8;
-    input_shape "1,3,224,224";
-    output_shape "1,1000";
+    path "examples/models/demo_linear.onnx";
+    task "classification";
+    precision float;
+    input_shape "1,3";
+    output_shape "1,3";
     backend_preference tensorrt, onnxruntime_tensorrt, onnxruntime_cuda, openvino, onnxruntime_cpu, fallback;
     compact true;
     quality_guardrail accuracy >= 90;
 };
 
-tensor image float "1,3,224,224";
+tensor image float "1,3";
 
 infer classifier(image) -> result;
 ```
