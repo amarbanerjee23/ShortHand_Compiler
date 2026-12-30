@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Shape-aware AOT/ORT cost dispatch and multi-layer MLP ops
+
+This PR adds a calibrated compile-time `(batch, M, K, N)` + layer-count cost model for hybrid AOT/ONNX Runtime dispatch (`PrepareAot.h/.cpp`, `main.cpp`), emits `shorthand.dispatch_*` and cost-estimate metadata on MLIR `ir::ModelOp` (`SemanticIR.h`, `SemanticLowering.cpp`), and extends the zero-SDK static FP32 AOT pipeline (`ImmutableOnnxEnvelope.h`, `StaticAffineModel.h/.cpp`, `SemanticVerifier.cpp`, `AotLowering.h`, `AotSupport.cpp`) to sequential multi-layer MLPs composed of `MatMul`, `Gemm` (`alpha`, `beta`, `transA`, `transB`), `Add`, and elementwise activations (`Relu`, `Sigmoid`, `Gelu` exact and `tanh`) using static ping-pong scratch arenas with zero dynamic heap allocations.
+
+Local latency measurements on the `(batch, 64, 10)` FP32 affine benchmark confirm shape-aware routing in `compile-hybrid`:
+- `batch=1`: `compile-hybrid` selects AOT (`1.19 us/vec` vs `50.83 us/vec` compiled ONNX Runtime).
+- `batch=16`: `compile-hybrid` selects ONNX Runtime (`3.83 us/vec` vs `3.61 us/vec` compiled ONNX Runtime), eliminating the batch-16 AOT regression.
+- `batch=32`: `compile-hybrid` selects ONNX Runtime (`2.01 us/vec` vs `1.94 us/vec` compiled ONNX Runtime), eliminating the batch-32 AOT regression.
+
+Hardware energy counters were unavailable during local verification (`joules: null`, `physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`). No physical energy or power savings claim is made in this PR; full CI profiling runs via `.github/workflows/runtime-profile.yml`.
+
+Verified locally with zero regressions:
+- MLIR dialect and lowering CTest (`ctest --test-dir /tmp/build-mlir`): 5/5 passed.
+- Native AOT importer (`tests/ai_application/test_native_aot_importer.py --sanitizers`): passed (60 snapshots, ASan/UBSan clean).
+- Native AOT support (`tests/ai_application/test_native_aot_support.py --sanitizers`): passed (ASan/UBSan clean).
+- Source AOT execution (`tests/mlir_lowering/test_aot_execution.py --sanitizers`): passed (121 commands, `-O0`/`-O2`, ASan/UBSan clean).
+- Cost-dispatch unit tests (`tests/ai_application/test_aot_cost_dispatch.cpp`): passed.
+- Multi-layer MLP and cost-dispatch E2E tests (`tests/mlir_lowering/test_aot_mlp_and_cost_dispatch.py --sanitizers`): passed (83 commands, `-O0`/`-O2`, ASan/UBSan clean, numerical FP32 parity against ONNX Runtime).
+- Governance and benchmark-report gates: `scripts/check_production_truth.sh`, `tests/governance/test_production_truth_negative.sh`, `scripts/check_pr_benchmark_report.py`, and `scripts/test_pr_benchmark_report.py` passed.
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
