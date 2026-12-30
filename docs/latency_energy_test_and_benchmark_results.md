@@ -1,8 +1,26 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Confine LSP module paths and bound file reads
+
+This change affects the `shorthand_lsp` editor tooling (`Compiler_new_ws/Short_Hand/src/tooling/LanguageServerMain.cpp`) and its protocol integration harness (`scripts/check_lsp_editor.sh`) only. The compiler, runtime, ABI, required CI jobs, and release conditions remain unchanged. No new latency, energy, or power measurements are added, and no performance or production claim changes (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`).
+
+- Enforced package-root confinement (`relativePathIsSafe`, `pathWithinRoot`, and `std::filesystem::canonical`), regular-file checks, `.short` extension checks, and bounded reads (`1 MiB` file limit, `4096`-line / `16 KiB`-line manifest limits) in `shorthand_lsp` manifest loading and imported-module `textDocument/definition` lookups.
+- Verified `shorthand_lsp` builds cleanly under `g++`, `clang++`, and GCC ASan+UBSan (`-std=c++17 -Wall -Wextra -Wpedantic`), and passed negative confinement and bounded-read regression cases in `scripts/check_lsp_editor.sh` (relative traversal, absolute path, escaping symlink, in-root FIFO, and oversized `.short` file alongside a valid in-root import).
+- Verified committed PR benchmark report contract and offline CI status checks pass:
+
+```bash
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+python3 scripts/test_pr_benchmark_report.py
+bash scripts/check_ci_status_hygiene.sh
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
