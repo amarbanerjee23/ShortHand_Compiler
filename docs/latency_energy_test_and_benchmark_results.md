@@ -1,8 +1,25 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### 16M FP32 tensor cap, heap allocation, bulk loader, direct tensor read, and ONNX dynamic shapes
+
+This feature PR raises the ShortHand FP32 value-tensor capacity from `65,536` to `16,777,216` (16M) elements, allocates tensors exceeding `65,536` elements on the runtime heap (`calloc`/`memset`) instead of static LLVM global arrays, adds the `load_tensor` bulk loader for delimited text and raw FP32 binary files, enables direct `read tensor[i];` into indexed tensor elements, and adds runtime dynamic-shape support to `OnnxPreparedSession`.
+
+This change adds no new latency, energy, or power measurements and makes no new performance or production claims (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). The frozen 25-symbol v1 `short_*` runtime ABI and runtime scratch retention bound (`<= 65,536` elements) remain unchanged.
+
+The following local verification checks passed against real ONNX Runtime CPU 1.30.0, LLVM 18, and MLIR 18:
+
+- `ctest --test-dir build --output-on-failure -R "onnx_dynamic_shapes|large_tensors_and_bulk_loader|ai_cpu_energy_qualification"` (including 102-command `large_tensors_and_bulk_loader` across interpreter, LLVM `-O0`/`-O2`, and MLIR `-O0`/`-O2` with `1,3,224,224` ImageNet tensor inference and 115,008-float CSV/binary bulk loading, plus `onnx_dynamic_shapes` covering variable-batch `1`, `8`, `17` `run()`/`runInto()` calls).
+- `ctest --test-dir build-mlir --output-on-failure` (5/5 MLIR suites) and `tests/mlir_lowering/test_source_tensors.py` (210 commands), `test_source_lowering.py` (213 commands), and `test_runtime_lowering.py`.
+- `tests/ai_application/test_prepared_profile.cpp` compiled with `clang++-18 -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror` and executed against the generated `digits.onnx` fixture.
+- `tests/abi/test_runtime_abi_api_stability.sh`, `scripts/check_runtime_ai_bridge_execution_path.sh`, `scripts/check_ast_source_ranges.sh`, `scripts/check_parser_robustness.sh`, `scripts/test_pr_benchmark_report.py`, and `scripts/check_pr_benchmark_report.py`.
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
