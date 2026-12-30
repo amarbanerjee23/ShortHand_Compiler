@@ -1,8 +1,34 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Strict-FP 4-row register-tiled SIMD matmul in AOT emitters
+
+Eliminated the scalar, unblocked FP32 matmul codegen bottleneck in [`mlir/lib/AotLowering.h`](../mlir/lib/AotLowering.h) and [`experiments/aot/compile_model.py`](../experiments/aot/compile_model.py) while preserving bit-exact IEEE-754 binary32 increasing-`k` reduction semantics (`0.00e+00` max abs diff, no fast-math, FMA contraction, or reassociation), external AOT ABI signatures, `M * N * 4` workspace byte sizes, and LLVM/MLIR 18.x / 22.x compatibility.
+
+- **Key codegen changes:**
+  - Padded static `weights` (`[K, N_pad]`) and `bias` (`[N_pad]`) to 8-float SIMD boundaries with `0.0f` tail columns and explicit alignment (`64`-byte `LLVM::GlobalOp` alignment in `AotLowering.h`; `alignas(32) constexpr float` in `compile_model.py`).
+  - Isolated matmul+bias compute into an internal helper with explicit disjoint pointer contracts (`llvm.noalias` + `llvm.readonly` on `%input` and `llvm.noalias` on `%workspace` in `AotLowering.h`; `const float *__restrict__` and `float *__restrict__` in `compile_model.py`), invoked only after disjointness checks succeed.
+  - Replaced scalar/flattened loops and `udiv`/`urem` index arithmetic with 4-row register-tiled SIMD loops over register-resident `<8 x float>` (and `<4 x float>` tail) accumulators, branchless bitwise IEEE-754 finiteness sweeps, and disjoint `std::memcpy` output commits.
+- **Local verification (2.30 GHz Intel Xeon x86-64 sandbox, `-O3 -fno-fast-math -ffp-contract=off`):**
+  - `objdump -d` on `[32, 64] -> [32, 10]` confirms **0** scalar `mulss`/`addss`/`ucomiss` instructions and **36** SSE2 `mulps`/`addps` / **24** AVX2 `vmulps`/`vaddps` instructions in both emitters; emitted MLIR LLVM IR contains zero `fast`/`contract`/`reassoc` flags and zero `udiv`/`urem` in the matmul kernel.
+  - Latency on `[32, 64] -> [32, 10]`: baseline scalar C++ `539.24 ns/vec` (SSE2) / `570.70 ns/vec` (AVX2) -> updated `compile_model.py` `149.90 ns/vec` (SSE2, `3.60x`) / `135.31 ns/vec` (AVX2, `4.22x`); updated `AotLowering.h` compute kernel `132.11 ns/vec` (SSE2, `4.08x`) / `119.53 ns/vec` (AVX2, `4.77x`), all bit-exact (`0.00e+00` max abs diff).
+  - Passed ASan/UBSan verification on `experiments/aot/test_compile_model.py` (`clang++-18` and `g++`), `tests/ai_application/test_native_aot_importer.py`, `tests/ai_application/test_native_aot_support.py`, MLIR `compile-aot` execution across `(1,1,1)`, `(3,5,7)`, `(4,4,8)`, `(5,3,9)`, `(16,64,10)`, `(32,64,10)`, `(64,1,1024)` at `-O0`/`-O2` (including aliased `input == output`, strict non-FMA cancellation, and finite-input overflow rollback), and CTest targets `mlir_lit`, `mlir_generation`, `semantic_ir_verifier`, and `mlir_lowering`.
+- **Energy and power:** Physical energy and power counters were unavailable on the local sandbox and were not measured (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Hosted CI `runtime-profile` captures runner evidence for this PR.
+
+```bash
+CXX=clang++-18 SHORTHAND_AOT_SANITIZERS=1 python3 experiments/aot/test_compile_model.py
+python3 tests/ai_application/test_native_aot_importer.py --cxx clang++-18 --sanitizers
+python3 tests/ai_application/test_native_aot_support.py --cxx clang++-18 --sanitizers
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
