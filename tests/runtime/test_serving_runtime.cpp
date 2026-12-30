@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace shorthand::serving;
 using namespace std::chrono_literals;
@@ -386,6 +387,316 @@ void destructorCancellation() {
             "runtime destructor did not cancel and join running work");
 }
 
+void mixedDeadlinesCancellationEvictionAndConcurrentWait() {
+    // Part A & B: Mixed short/long deadlines under queue backlog + O(1) queued cancellation
+    {
+        RuntimeLimits limits = limitsFor("indexed");
+        limits.worker_threads = 1;
+        limits.queue_capacity = 8;
+        limits.max_in_flight = 9;
+        limits.completed_result_capacity = 32;
+        limits.max_request_bytes = 16;
+        limits.max_response_bytes = 16;
+        limits.max_in_flight_request_bytes = 80;
+        limits.max_retained_result_bytes = 512;
+        limits.max_deadline = 5s;
+
+        std::mutex gate_mutex;
+        std::condition_variable gate_cv;
+        bool blocker_started = false;
+        bool release_blocker = false;
+        ServingRuntime runtime(limits, [&](const Request &value, const CancellationToken &token) {
+            if (value.request_id == "blocker") {
+                std::unique_lock<std::mutex> lock(gate_mutex);
+                blocker_started = true;
+                gate_cv.notify_all();
+                gate_cv.wait(lock, [&] { return release_blocker || token.stopRequested(); });
+            }
+            if (token.stopRequested()) return HandlerResult::failed("cancelled");
+            return HandlerResult::succeeded(value.payload);
+        });
+
+        require(runtime.submit(request("blocker", "indexed", "12345678", 3s)).accepted(),
+                "blocker request rejected");
+        {
+            std::unique_lock<std::mutex> lock(gate_mutex);
+            require(gate_cv.wait_for(lock, 1s, [&] { return blocker_started; }),
+                    "blocker did not start");
+        }
+
+        // Fill all 8 queue slots with interleaved long and out-of-order short deadlines.
+        require(runtime.submit(request("long-0", "indexed", "aaaaaaaa", 3s)).accepted(),
+                "long-0 rejected");
+        require(runtime.submit(request("short-0", "indexed", "bbbbbbbb", 25ms)).accepted(),
+                "short-0 rejected");
+        require(runtime.submit(request("long-1", "indexed", "cccccccc", 3s)).accepted(),
+                "long-1 rejected");
+        require(runtime.submit(request("short-1", "indexed", "dddddddd", 15ms)).accepted(),
+                "short-1 rejected");
+        require(runtime.submit(request("long-2", "indexed", "eeeeeeee", 3s)).accepted(),
+                "long-2 rejected");
+        require(runtime.submit(request("short-2", "indexed", "ffffffff", 20ms)).accepted(),
+                "short-2 rejected");
+        require(runtime.submit(request("long-3", "indexed", "gggggggg", 3s)).accepted(),
+                "long-3 rejected");
+        require(runtime.submit(request("long-4", "indexed", "hhhhhhhh", 3s)).accepted(),
+                "long-4 rejected");
+
+        require(runtime.submit(request("overflow", "indexed", "xxxxxxxx", 3s)).status ==
+                    AdmissionStatus::RejectedCapacity,
+                "saturated mixed-deadline queue accepted overflow");
+
+        // Let short-0, short-1, and short-2 expire while queued.
+        std::this_thread::sleep_for(60ms);
+
+        // Submitting new requests must trigger min-heap expiration and reclaim capacity & bytes.
+        require(runtime.submit(request("reclaimed-0", "indexed", "11111111", 3s)).accepted(),
+                "reclaimed-0 rejected after short deadlines expired");
+        require(runtime.submit(request("reclaimed-1", "indexed", "22222222", 3s)).accepted(),
+                "reclaimed-1 rejected after short deadlines expired");
+        require(runtime.submit(request("reclaimed-2", "indexed", "33333333", 3s)).accepted(),
+                "reclaimed-2 rejected after short deadlines expired");
+
+        for (const char *expired_id : {"short-0", "short-1", "short-2"}) {
+            const ResultLookup expired = runtime.wait("indexed", expired_id, 1s);
+            require(expired.status == LookupStatus::Ready &&
+                        expired.result.status == TerminalStatus::DeadlineExceeded &&
+                        expired.result.detail == "deadline_exceeded_while_queued",
+                    std::string("mixed-deadline request did not expire as expected: ") +
+                        expired_id);
+        }
+
+        // Cancel queued entries at front, middle, and back of the queue.
+        for (const char *cancel_id : {"long-0", "long-2", "reclaimed-2"}) {
+            require(runtime.cancel("indexed", cancel_id),
+                    std::string("queued cancel failed for ") + cancel_id);
+            require(!runtime.cancel("indexed", cancel_id),
+                    std::string("duplicate queued cancel succeeded for ") + cancel_id);
+            const ResultLookup cancelled = runtime.wait("indexed", cancel_id, 1s);
+            require(cancelled.status == LookupStatus::Ready &&
+                        cancelled.result.status == TerminalStatus::Cancelled &&
+                        cancelled.result.detail == "cancelled_while_queued",
+                    std::string("queued cancel produced wrong result for ") + cancel_id);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex);
+            release_blocker = true;
+        }
+        gate_cv.notify_all();
+
+        for (const char *live_id :
+             {"blocker", "long-1", "long-3", "long-4", "reclaimed-0", "reclaimed-1"}) {
+            const ResultLookup res = runtime.wait("indexed", live_id, 1s);
+            require(res.status == LookupStatus::Ready &&
+                        res.result.status == TerminalStatus::Succeeded,
+                    std::string("remaining live request did not succeed: ") + live_id);
+        }
+        require(runtime.shutdown(1s), "indexed runtime did not shut down gracefully");
+    }
+
+    // Part C: Deterministic FIFO result eviction
+    {
+        RuntimeLimits limits = limitsFor("fifo-evict");
+        limits.worker_threads = 1;
+        limits.queue_capacity = 8;
+        limits.max_in_flight = 9;
+        limits.completed_result_capacity = 3;
+        limits.max_request_bytes = 32;
+        limits.max_response_bytes = 32;
+        limits.max_retained_result_bytes = 256;
+        ServingRuntime runtime(limits, [](const Request &value, const CancellationToken &) {
+            return HandlerResult::succeeded("out-" + value.payload);
+        });
+        for (int i = 0; i < 6; ++i) {
+            require(runtime.submit(request("evict-" + std::to_string(i), "fifo-evict",
+                                           std::to_string(i)))
+                        .accepted(),
+                    "fifo eviction request rejected");
+        }
+        const ResultLookup last = runtime.wait("fifo-evict", "evict-5", 1s);
+        require(last.status == LookupStatus::Ready && last.result.output == "out-5",
+                "latest fifo eviction request did not succeed");
+        for (int i = 0; i < 3; ++i) {
+            require(runtime.wait("fifo-evict", "evict-" + std::to_string(i), 1ms).status ==
+                        LookupStatus::NotFound,
+                    "oldest result was not evicted in FIFO order");
+        }
+        for (int i = 3; i < 5; ++i) {
+            const ResultLookup retained =
+                runtime.wait("fifo-evict", "evict-" + std::to_string(i), 1s);
+            require(retained.status == LookupStatus::Ready &&
+                        retained.result.output == "out-" + std::to_string(i),
+                    "retained result missing or corrupted");
+        }
+        const RuntimeMetrics metrics = runtime.metrics();
+        require(metrics.result_evictions == 3 && metrics.retained_results == 0 &&
+                    metrics.retained_result_bytes == 0,
+                "fifo eviction accounting mismatch");
+        require(runtime.shutdown(1s), "fifo-evict runtime did not shut down");
+    }
+
+    // Part D: Concurrent wait calls on the same request_id
+    {
+        RuntimeLimits limits = limitsFor("concurrent-wait");
+        limits.worker_threads = 1;
+        limits.max_request_bytes = 8192;
+        limits.max_response_bytes = 8192;
+        limits.max_in_flight_request_bytes = 65536;
+        limits.max_retained_result_bytes = 65536;
+        limits.max_deadline = 5s;
+
+        std::mutex gate_mutex;
+        std::condition_variable gate_cv;
+        bool started = false;
+        bool release = false;
+        const std::string expected_payload(4096, 'z');
+        ServingRuntime runtime(limits, [&](const Request &value, const CancellationToken &token) {
+            std::unique_lock<std::mutex> lock(gate_mutex);
+            started = true;
+            gate_cv.notify_all();
+            gate_cv.wait(lock, [&] { return release || token.stopRequested(); });
+            if (token.stopRequested()) return HandlerResult::failed("cancelled");
+            return HandlerResult::succeeded(value.payload);
+        });
+
+        require(runtime.submit(request("shared-req", "concurrent-wait", expected_payload, 3s))
+                    .accepted(),
+                "shared-req rejected");
+        {
+            std::unique_lock<std::mutex> lock(gate_mutex);
+            require(gate_cv.wait_for(lock, 1s, [&] { return started; }),
+                    "shared-req did not start");
+        }
+
+        constexpr int kWaiters = 4;
+        std::vector<ResultLookup> results(kWaiters);
+        std::vector<std::thread> waiters;
+        waiters.reserve(kWaiters);
+        for (int i = 0; i < kWaiters; ++i) {
+            waiters.emplace_back([&, i] {
+                results[static_cast<std::size_t>(i)] =
+                    runtime.wait("concurrent-wait", "shared-req", 3s);
+            });
+        }
+        std::this_thread::sleep_for(20ms);
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex);
+            release = true;
+        }
+        gate_cv.notify_all();
+        for (auto &waiter : waiters) waiter.join();
+
+        for (int i = 0; i < kWaiters; ++i) {
+            const auto &lookup = results[static_cast<std::size_t>(i)];
+            require(lookup.status == LookupStatus::Ready &&
+                        lookup.result.status == TerminalStatus::Succeeded &&
+                        lookup.result.output == expected_payload,
+                    "concurrent waiter did not receive complete shared result");
+        }
+        const RuntimeMetrics metrics = runtime.metrics();
+        require(metrics.retained_results == 0 && metrics.retained_result_bytes == 0,
+                "concurrent wait left retained result accounting nonzero");
+        require(runtime.shutdown(1s), "concurrent-wait runtime did not shut down");
+    }
+}
+
+void backlogScaleNoQuadraticGrowth() {
+    auto runBatch = [](int count) -> double {
+        RuntimeLimits limits;
+        limits.tenant_scope = "scale";
+        limits.worker_threads = 2;
+        limits.queue_capacity = 4096;
+        limits.max_in_flight = 4098;
+        limits.completed_result_capacity = 4096;
+        limits.max_request_bytes = 512;
+        limits.max_response_bytes = 512;
+        limits.max_in_flight_request_bytes = 64 * 1024 * 1024;
+        limits.max_retained_result_bytes = 64 * 1024 * 1024;
+        limits.max_deadline = 30s;
+
+        std::mutex gate_mutex;
+        std::condition_variable gate_cv;
+        int gated_started = 0;
+        bool release_gates = false;
+        ServingRuntime runtime(limits, [&](const Request &value, const CancellationToken &token) {
+            if (value.request_id == "gate-0" || value.request_id == "gate-1") {
+                std::unique_lock<std::mutex> lock(gate_mutex);
+                ++gated_started;
+                gate_cv.notify_all();
+                gate_cv.wait(lock, [&] { return release_gates || token.stopRequested(); });
+            }
+            if (token.stopRequested()) return HandlerResult::failed("cancelled");
+            return HandlerResult::succeeded(value.payload);
+        });
+
+        require(runtime.submit(request("gate-0", "scale", "g", 20s)).accepted(), "gate-0 rejected");
+        require(runtime.submit(request("gate-1", "scale", "g", 20s)).accepted(), "gate-1 rejected");
+        {
+            std::unique_lock<std::mutex> lock(gate_mutex);
+            require(gate_cv.wait_for(lock, 2s, [&] { return gated_started == 2; }),
+                    "scale gate workers did not start");
+        }
+
+        std::vector<std::string> ids;
+        ids.reserve(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) ids.push_back("scale-" + std::to_string(i));
+        const std::string payload(256, 's');
+
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < count; ++i) {
+            require(runtime.submit(request(ids[static_cast<std::size_t>(i)], "scale", payload, 20s))
+                        .accepted(),
+                    "scale submit rejected");
+        }
+        // Cancel every 8th queued request while all `count` items are queued.
+        for (int i = 0; i < count; i += 8) {
+            require(runtime.cancel("scale", ids[static_cast<std::size_t>(i)]),
+                    "scale queued cancel failed");
+        }
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex);
+            release_gates = true;
+        }
+        gate_cv.notify_all();
+        require(runtime.wait("scale", "gate-0", 10s).result.status == TerminalStatus::Succeeded,
+                "gate-0 failed");
+        require(runtime.wait("scale", "gate-1", 10s).result.status == TerminalStatus::Succeeded,
+                "gate-1 failed");
+
+        // Wait in reverse order to exercise O(1) completed_order unlinking.
+        for (int i = count - 1; i >= 0; --i) {
+            const ResultLookup res =
+                runtime.wait("scale", ids[static_cast<std::size_t>(i)], 15s);
+            require(res.status == LookupStatus::Ready, "scale wait timed out");
+            if (i % 8 == 0) {
+                require(res.result.status == TerminalStatus::Cancelled,
+                        "cancelled scale request had wrong status");
+            } else {
+                require(res.result.status == TerminalStatus::Succeeded &&
+                            res.result.output.size() == 256,
+                        "completed scale request had wrong status or payload");
+            }
+        }
+        const auto end = std::chrono::steady_clock::now();
+        const RuntimeMetrics metrics = runtime.metrics();
+        require(metrics.retained_results == 0 && metrics.retained_result_bytes == 0 &&
+                    metrics.in_flight == 0 && metrics.in_flight_request_bytes == 0,
+                "scale metrics accounting mismatch");
+        require(runtime.shutdown(5s), "scale runtime did not shut down");
+        return std::chrono::duration<double, std::milli>(end - start).count();
+    };
+
+    const double small_ms = runBatch(500);
+    const double large_ms = runBatch(4000);
+    // An 8x larger backlog grows >30x under O(N^2) linear scans, whereas
+    // O(N log N) indexed queues grow ~6-12x even under sanitizers.
+    const double baseline_ms = small_ms > 0.5 ? small_ms : 0.5;
+    require(large_ms < baseline_ms * 22.0 && large_ms < 5000.0,
+            "4,000-request backlog exhibited quadratic growth (small_ms=" +
+                std::to_string(small_ms) + ", large_ms=" + std::to_string(large_ms) + ")");
+}
+
 } // namespace
 
 int main() {
@@ -396,6 +707,8 @@ int main() {
     boundedResultRetention();
     forcedShutdownAndRestart();
     destructorCancellation();
+    mixedDeadlinesCancellationEvictionAndConcurrentWait();
+    backlogScaleNoQuadraticGrowth();
     std::cout << "PASS serving runtime deadlines cancellation backpressure quotas isolation health metrics restart and graceful shutdown\n";
     return 0;
 }
