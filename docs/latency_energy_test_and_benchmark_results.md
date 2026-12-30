@@ -1,8 +1,28 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Phase 1 stdlib builtins and Phase 2 MLIR tensor & runtime ABI v2 expansion
+
+This PR adds Phase 1 portable checked numeric conversions (`int(expr)`, `float(expr)`), unary logical negation (`!`), and `std.math` / `std.str` built-ins, along with Phase 2 heap-backed multi-dtype/dynamic tensors, multi-dimensional indexing, MLIR `linalg` tensor operations (`std.tensor.add`/`sub`/`mul`/`scale`/`matmul`), and additive runtime ABI v2 (`short_ai_infer_v2`). The frozen 25-symbol runtime ABI 1.0.0 and 15-symbol core FFI ABI 1.0.0 remain unmodified.
+
+This functional compiler, stdlib, MLIR lowering, and additive runtime ABI v2 change adds no new latency, energy, or power measurements and changes no performance or production claim (`production_claim: false`).
+
+Verified local checks:
+
+```bash
+bash tests/language_comprehensive/run_comprehensive_suite.sh
+bash tests/stdlib/test_phase1_stdlib_differential.sh
+bash tests/mlir_lowering/test_phase2_tensors_and_abi_v2.sh
+bash tests/abi/test_runtime_abi_api_stability.sh
+bash scripts/check_semantic_differential.sh
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 

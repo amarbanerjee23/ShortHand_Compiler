@@ -1201,9 +1201,9 @@ int Interpreter::visit(AST_SIMPLE_VARIABLE *variable)
 
 int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
 {
-    str = variable->array_name;
+    const std::string array_name = variable->array_name;
     if (variable->tensor_element) {
-        auto values = tensorValues.find(str);
+        auto values = tensorValues.find(array_name);
         if (values == tensorValues.end()) {
             runtimeError(variable, diag::RuntimeInvalidState, "tensor declaration has not executed");
             return 0;
@@ -1235,6 +1235,7 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
                 linear = linear * rt.dims[d] + idx;
             }
         }
+        str = array_name;
         last_tensor_linear_index = linear;
         num = static_cast<int>(linear);
         const std::size_t ulinear = static_cast<std::size_t>(linear);
@@ -1265,12 +1266,14 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
                 return 0;
         }
     }
-    num = evaluate(variable->index).int_value;
+    const int idx = evaluate(variable->index).int_value;
     if (runtime_failed) return 0;
+    str = array_name;
+    num = idx;
     RuntimeValue value;
-    if (!readArray(str, num, value)) {
+    if (!readArray(array_name, idx, value)) {
         runtimeError(variable, diag::RuntimeArrayBounds,
-                     "array index is outside declared bounds for `" + str + "`");
+                     "array index is outside declared bounds for `" + array_name + "`");
         return 0;
     }
     current_value = value;
