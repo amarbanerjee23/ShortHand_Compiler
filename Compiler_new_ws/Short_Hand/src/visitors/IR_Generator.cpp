@@ -17,11 +17,34 @@
 #include <llvm/Target/TargetOptions.h>
 #if LLVM_VERSION_MAJOR >= 17
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 #else
+#include <llvm/ADT/Triple.h>
 #include <llvm/Support/Host.h>
 #endif
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#ifdef ERROR
+#undef ERROR
+#endif
 #include <cerrno>
+#else
+#include <cerrno>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char **environ;
+#endif
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -173,13 +196,33 @@ static std::string joinStrings(const std::vector<std::string> &values, const std
     return out;
 }
 
+static Triple resolveTargetTriple(const Module *mod) {
+    if (mod) {
+#if LLVM_VERSION_MAJOR >= 21
+        const Triple &mod_triple = mod->getTargetTriple();
+        if (!mod_triple.str().empty()) return mod_triple;
+#else
+        const std::string &mod_triple = mod->getTargetTriple();
+        if (!mod_triple.empty()) return Triple(mod_triple);
+#endif
+    }
+    return Triple(sys::getDefaultTargetTriple());
+}
+
+static const char *shortHandMetadataSection(const Module *mod) {
+    const Triple triple = resolveTargetTriple(mod);
+    if (triple.isOSDarwin()) return "__DATA,__sh_ai_meta";
+    if (triple.isOSWindows()) return ".sh_ai";
+    return "shorthand_ai_metadata";
+}
+
 static void emitShortHandMetadata(const std::string &kind, const std::string &name, const std::string &payload) {
     if (!module) return;
     std::string text = "shorthand." + kind + "|" + payload;
     Constant *data = ConstantDataArray::getString(ShortGlobalContext, text, true);
     std::string global_name = "shorthand_ai_" + safeMetadataName(kind) + "_" + safeMetadataName(name) + "_" + std::to_string(++ShortHandMetadataCounter);
     GlobalVariable *gv = new GlobalVariable(*module, data->getType(), true, GlobalValue::PrivateLinkage, data, global_name);
-    gv->setSection("shorthand_ai_metadata");
+    gv->setSection(shortHandMetadataSection(module));
 }
 
 static Function *ensureShortHandRuntimeHook(const std::string &name, size_t argc) {
@@ -215,24 +258,94 @@ static bool fileExists(const std::string &path) {
     return in.good();
 }
 
-static std::string shellQuote(const std::string &value) {
 #if defined(_WIN32)
-    if (value.find_first_of(" \t\"&|<>^") == std::string::npos) return value;
-    std::string out = "\"";
-    for (char c : value) {
-        if (c == '"') out += "\\\"";
-        else out += c;
+static bool utf8ToWide(const std::string &input, std::wstring &out) {
+    out.clear();
+    if (input.empty()) return true;
+    const int needed = MultiByteToWideChar(
+        CP_UTF8, 0, input.data(), static_cast<int>(input.size()), nullptr, 0);
+    if (needed <= 0) return false;
+    out.assign(static_cast<size_t>(needed), L'\0');
+    return MultiByteToWideChar(
+        CP_UTF8, 0, input.data(), static_cast<int>(input.size()), &out[0], needed) > 0;
+}
+
+static std::wstring quoteWindowsCommandArg(const std::wstring &arg) {
+    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+        return arg;
     }
-    out += "\"";
+    std::wstring out = L"\"";
+    size_t backslashes = 0;
+    for (wchar_t ch : arg) {
+        if (ch == L'\\') {
+            ++backslashes;
+        } else if (ch == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+            out.push_back(L'"');
+            backslashes = 0;
+        } else {
+            if (backslashes > 0) {
+                out.append(backslashes, L'\\');
+                backslashes = 0;
+            }
+            out.push_back(ch);
+        }
+    }
+    if (backslashes > 0) {
+        out.append(backslashes * 2, L'\\');
+    }
+    out.push_back(L'"');
     return out;
+}
+#endif
+
+static bool runToolProcess(const std::vector<std::string> &args) {
+    if (args.empty() || args[0].empty()) return false;
+#if defined(_WIN32)
+    std::wstring cmd_line;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i > 0) cmd_line.push_back(L' ');
+        std::wstring wide_arg;
+        if (!utf8ToWide(args[i], wide_arg)) return false;
+        cmd_line += quoteWindowsCommandArg(wide_arg);
+    }
+    std::vector<wchar_t> cmd_buf(cmd_line.begin(), cmd_line.end());
+    cmd_buf.push_back(L'\0');
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE, 0,
+                        nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    const DWORD wait_rc = WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    const bool ok = (wait_rc == WAIT_OBJECT_0) &&
+                    GetExitCodeProcess(pi.hProcess, &exit_code) != 0 &&
+                    exit_code == 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return ok;
 #else
-    std::string out = "'";
-    for (char c : value) {
-        if (c == '\'') out += "'\\''";
-        else out += c;
+    std::vector<char *> argv;
+    argv.reserve(args.size() + 1);
+    for (const std::string &arg : args) {
+        argv.push_back(const_cast<char *>(arg.c_str()));
     }
-    out += "'";
-    return out;
+    argv.push_back(nullptr);
+
+    pid_t pid = 0;
+    const int spawn_rc = posix_spawnp(
+        &pid, args[0].c_str(), nullptr, nullptr, argv.data(), environ);
+    if (spawn_rc != 0) return false;
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #endif
 }
 
@@ -253,16 +366,7 @@ static std::string resolveShortHandRuntimeLibrary() {
 
 static std::string resolveShortHandNativeLinker() {
     const char *env = std::getenv("SHORTHAND_NATIVE_LINKER");
-    if (env && *env) {
-        std::string linker(env);
-#if defined(_WIN32)
-        if (linker.find_first_of(" \t\"") != std::string::npos) {
-            cerr << "SHORTHAND_NATIVE_LINKER on Windows must be a PATH-resolved command token without whitespace.\n";
-            return "";
-        }
-#endif
-        return linker;
-    }
+    if (env && *env) return std::string(env);
     return "clang++";
 }
 
@@ -721,22 +825,25 @@ bool IR_Generator::dumpNativeBinary() {
     std::string resolved_features;
     resolveTargetCpuAndFeatures(resolved_cpu, resolved_features);
 
-    std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc") + " " + llc_opt_flag;
+    std::vector<std::string> obj_args = {
+        "llc", "-filetype=obj", base + ".bc", llc_opt_flag
+    };
     if (!resolved_cpu.empty()) {
-        cmd_obj += " -mcpu=" + shellQuote(resolved_cpu);
+        obj_args.push_back("-mcpu=" + resolved_cpu);
     }
     if (!resolved_features.empty()) {
-        cmd_obj += " -mattr=" + shellQuote(resolved_features);
+        obj_args.push_back("-mattr=" + resolved_features);
     }
     const FpContractModeInternal eff_fp = effectiveFpContractMode();
     if (eff_fp == FpContractModeInternal::Fast) {
-        cmd_obj += " -fp-contract=fast";
+        obj_args.push_back("-fp-contract=fast");
     } else if (eff_fp == FpContractModeInternal::On) {
-        cmd_obj += " -fp-contract=on";
+        obj_args.push_back("-fp-contract=on");
     } else {
-        cmd_obj += " -fp-contract=off";
+        obj_args.push_back("-fp-contract=off");
     }
-    cmd_obj += " -o " + shellQuote(object_file);
+    obj_args.push_back("-o");
+    obj_args.push_back(object_file);
     const bool needs_cpp_runtime = moduleNeedsExternalCppRuntime(module);
     const char *env_linker = std::getenv("SHORTHAND_NATIVE_LINKER");
     const bool use_c_driver = !needs_cpp_runtime && (!env_linker || !*env_linker);
@@ -747,29 +854,31 @@ bool IR_Generator::dumpNativeBinary() {
     std::string native_linker = resolveShortHandNativeLinker();
 #endif
     if (native_linker.empty()) return false;
-    std::string cmd_bin = shellQuote(native_linker);
-#if !defined(_WIN32)
-    cmd_bin += " -no-pie";
+    std::vector<std::string> link_args = {native_linker};
+#if defined(__linux__)
+    link_args.push_back("-no-pie");
 #endif
-    cmd_bin += " " + shellQuote(object_file);
+    link_args.push_back(object_file);
     if (!runtime_lib.empty()) {
-        cmd_bin += " " + shellQuote(runtime_lib);
+        link_args.push_back(runtime_lib);
     } else if (needs_cpp_runtime) {
         cerr << "No ShortHand runtime library found. Native linking will fail if AI/GreenAI runtime hooks are referenced.\n";
     } else if (use_c_driver) {
 #if defined(__linux__)
-        cmd_bin += " -Wl,--as-needed -lm";
+        link_args.push_back("-Wl,--as-needed");
+        link_args.push_back("-lm");
 #elif !defined(_WIN32)
-        cmd_bin += " -lm";
+        link_args.push_back("-lm");
 #endif
     }
-    cmd_bin += " -o " + shellQuote(binary_file);
+    link_args.push_back("-o");
+    link_args.push_back(binary_file);
 
-    if (std::system(cmd_obj.c_str()) != 0) {
+    if (!runToolProcess(obj_args)) {
         cerr << "Failed to run llc. Ensure LLVM tools are installed and in PATH.\n";
         return false;
     }
-    if (std::system(cmd_bin.c_str()) != 0) {
+    if (!runToolProcess(link_args)) {
         cerr << "Failed to run C++ linker step. Build libshorthand_runtime.a or set SHORTHAND_RUNTIME_LIB for AI/GreenAI programs.\n";
         return false;
     }

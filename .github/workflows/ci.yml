@@ -316,6 +316,9 @@ jobs:
           test -x core_control
           ./core_control > /tmp/shorthand_arm64_native.out
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_arm64_native.out
+          SHORTHAND_BIN="$PWD/build-arm64/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-arm64/libshorthand_runtime.a" \
+            bash tests/codegen/test_ai_metadata_ir.sh
 
       - name: Run comprehensive cross-mode language suite (Linux arm64)
         run: |
@@ -383,6 +386,11 @@ jobs:
           test -x core_control
           ./core_control > /tmp/shorthand_macos_native.out
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_macos_native.out
+          PATH="$(brew --prefix llvm@18)/bin:${PATH}" \
+          SHORTHAND_BIN="$PWD/build-macos/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-macos/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER="$(brew --prefix llvm@18)/bin/clang++" \
+            bash tests/codegen/test_ai_metadata_ir.sh
 
       - name: Run comprehensive cross-mode language suite (macOS arm64)
         run: |
@@ -490,6 +498,10 @@ jobs:
             exit 1
           fi
           grep -Fq '[SHD7001]' /tmp/shorthand_windows_divzero_native.err
+          SHORTHAND_BIN="$PWD/build-windows/short_hand.exe" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-windows/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER=clang++ \
+            bash tests/codegen/test_ai_metadata_ir.sh
 
       - name: Run comprehensive cross-mode language suite (Windows x64)
         run: |
