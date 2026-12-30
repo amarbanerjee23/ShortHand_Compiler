@@ -1,8 +1,28 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Portable platform layer for AI runtime and qualification
+
+This change introduces a header-only cross-platform host probe adapter (`Compiler_new_ws/Short_Hand/src/ai_runtime/PlatformProbe.h`) and wires it into CPU backend qualification, hardware discovery, peak memory enforcement, and energy collectors so CPU inference (`BackendKind::OnnxRuntimeCPU`) and pure-CPU AOT kernels (`sh_aot_v1_prepare`) qualify by default across Linux, macOS, and Windows on `x64` and `arm64`, with route-cache invalidation on `SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE` changes, CRLF normalization for external meter CSVs, and explicit `powercap_unsupported_platform` reporting on non-Linux hosts.
+
+No new physical latency, energy, or power measurements are added by this change (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`). Unverified GPU, TPU, and NPU backends remain fail-closed and excluded from production qualification.
+
+The following offline and local verification checks passed, including CPU platform matrix qualification, hardware capability routing and route-cache invalidation, LF/CRLF meter CSV parsing and RAPL platform gating, zero-allocation AOT support under ASan+UBSan, and CPU release candidate packaging tests:
+
+```bash
+bash tests/integration/test_production_backend_hardware_qualification.sh
+bash tests/integration/test_hardware_capability_routing.sh
+bash scripts/check_ai_energy_qualification.sh
+python3 -m unittest tests/packaging/test_cpu_release_candidates.py -v
+python3 scripts/test_pr_benchmark_report.py
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
