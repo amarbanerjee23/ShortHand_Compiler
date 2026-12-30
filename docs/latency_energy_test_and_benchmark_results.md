@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### ORT CUDA/OpenVINO EPs and energy-contracted execution plan lowering
+
+This PR wires `OnnxRuntimeCUDA` and `OpenVINO` execution provider backends, thread-safe live numerical parity qualification and invalidation in `ProductionBackendQualification.h`, MLIR lowering of `ShortHand_GreenAIContractOp` to retained `shorthand.energy.execution_plan.v1` metadata, frozen-ABI runtime contract binding in `ShorthandRuntime.cpp`, fail-closed `NvmlEnergyCollector`, and heterogeneous `FAST`/`BALANCED`/`ECO` plan selection in `ExecutionPlan.{h,cpp}`.
+
+No physical GPU, NVML, RAPL, or wall-meter benchmark campaign was executed in this PR; physical energy telemetry remains explicitly unavailable (`physical_energy_measured: false`, `claim_authorized: false`, `comparative_energy_claim: false`, `accelerator_production_support: false`, `production_claim: false`, `lowest_carbon_claim_status: not_substantiated`, `ga_publication_authorized: false`). Full compiler/MLIR and ONNX Runtime CPU host profiling run on CI via `.github/workflows/runtime-profile.yml`.
+
+The following local validation checks passed (including 93/93 energy/NVML/planner assertions under AddressSanitizer + UBSan and frozen 25-symbol Runtime ABI v1 stability):
+
+```bash
+bash scripts/check_ai_energy_qualification.sh
+bash scripts/check_runtime_abi_api_stability.sh
+bash tests/ai_runtime/test_cuda_openvino_energy_plan.sh
+bash tests/runtime/test_runtime_state_thread_safety.sh
+bash tests/integration/test_production_backend_hardware_qualification.sh
+bash scripts/check_openvino_optional_fixture.sh
+bash scripts/check_hardware_capability_routing.sh
+bash tests/ai_runtime/test_onnxruntime_backend_source.sh
+python3 scripts/test_pr_benchmark_report.py
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
