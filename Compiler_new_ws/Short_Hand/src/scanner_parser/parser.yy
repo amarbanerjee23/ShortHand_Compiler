@@ -81,15 +81,52 @@ static ShorthandParserAllocationRegistry &shorthand_parser_allocation_registry()
     return registry;
 }
 
+static std::vector<std::vector<std::pair<AST_EXPRESSION_RULE *, YYLTYPE>>> &
+shorthand_pending_int32_min_stack() {
+    static std::vector<std::vector<std::pair<AST_EXPRESSION_RULE *, YYLTYPE>>> stack(1);
+    return stack;
+}
+
+static std::vector<std::pair<AST_EXPRESSION_RULE *, YYLTYPE>> &
+shorthand_pending_int32_min_literals() {
+    auto &stack = shorthand_pending_int32_min_stack();
+    if (stack.empty()) stack.emplace_back();
+    return stack.back();
+}
+
+static bool shorthand_reject_int32_overflow(const AST_INTEGER_TOKEN &token, const YYLTYPE &loc) {
+    if (!token.exceeds_int32_max) return false;
+    const char *path = shorthand_source_path == nullptr ? "<input>" : shorthand_source_path;
+    fprintf(stderr, "----------------ERROR----------------\n");
+    fprintf(stderr,
+            "%s:%d:%d: error: [%s] %s [range %d:%d-%d:%d]\n",
+            path,
+            loc.first_line,
+            loc.first_column,
+            shorthand::diagnostics::ScannerNumericLiteralOverflow,
+            "integer literal out of 32-bit signed range",
+            loc.first_line,
+            loc.first_column,
+            loc.last_line,
+            loc.last_column);
+    return true;
+}
+
 shorthand::parser::ParseSession::ParseSession()
     : checkpoint_(shorthand_parser_allocation_registry().size()),
       scanner_checkpoint_(shorthand::parser::liveScannerStringCount()),
       previous_program_(main_program), previous_preamble_(main_module_preamble) {
+    shorthand_pending_int32_min_stack().emplace_back();
     main_program = nullptr;
     main_module_preamble = nullptr;
 }
 
 shorthand::parser::ParseSession::~ParseSession() {
+    if (shorthand_pending_int32_min_stack().size() > 1) {
+        shorthand_pending_int32_min_stack().pop_back();
+    } else if (!shorthand_pending_int32_min_stack().empty()) {
+        shorthand_pending_int32_min_stack().back().clear();
+    }
     shorthand_parser_allocation_registry().releaseFrom(checkpoint_);
     shorthand_release_scanner_strings_from(scanner_checkpoint_);
     main_program = previous_program_;
@@ -240,6 +277,16 @@ static std::string shorthand_decimal_text(double value) {
 
 PROGRAMME_RULE: MODULE_PREAMBLE_RULE DECLARATION_STATEMENT_LIST_RULE FUNCTION_LIST_RULE LOGIC_BLOCK
     {
+        auto &pending = shorthand_pending_int32_min_literals();
+        if (!pending.empty()) {
+            const YYLTYPE loc = pending.front().second;
+            pending.clear();
+            shorthand_parser_diagnostic(
+                shorthand::diagnostics::ScannerNumericLiteralOverflow,
+                "integer literal out of 32-bit signed range",
+                loc);
+            YYERROR;
+        }
         AST_MODULE_PREAMBLE *preamble = shorthand_ensure_module_preamble(@1);
         if (preamble->hasAnyDeclaration() && !preamble->hasModule()) {
             shorthand_parser_diagnostic(
@@ -340,9 +387,9 @@ DECLARATION_STATEMENT_RULE: ShortType DECLARATION_VARIABLE_LIST_RULE { $$=$2; $$
 
 DECLARATION_VARIABLE_LIST_RULE:
       DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER { $$=$1; $$->push_back(string($3)); located($$, @$); }
-    | DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER '[' INT_LITERAL ']' { $$=$1; $$->push_back(string($3),$5); located($$, @$); }
+    | DECLARATION_VARIABLE_LIST_RULE ',' IDENTIFIER '[' INT_LITERAL ']' { if (shorthand_reject_int32_overflow($5, @5)) YYERROR; $$=$1; $$->push_back(string($3),$5); located($$, @$); }
     | IDENTIFIER { $$=located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(string($1)); }
-    | IDENTIFIER '[' INT_LITERAL ']' { $$=located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(string($1),$3); }
+    | IDENTIFIER '[' INT_LITERAL ']' { if (shorthand_reject_int32_overflow($3, @3)) YYERROR; $$=located(new AST_DATA_DECLARATION_BLOCK(), @$); $$->push_back(string($1),$3); }
     | %empty { $$=located(new AST_DATA_DECLARATION_BLOCK(), @$); };
 
 /*
@@ -435,17 +482,17 @@ TENSOR_NUMBER: INT_LITERAL { $$=$1.tensor; }
 
 MODEL_DECLARATION: MODEL IDENTIFIER '{' { current_model=ModelDeclarationData(); current_model.name=$2; } MODEL_FIELD_LIST '}' ';' { $$=located(new AST_MODEL_DECLARATION(current_model), @$); };
 MODEL_FIELD_LIST: MODEL_FIELD_LIST MODEL_FIELD | %empty;
-MODEL_FIELD: FORMAT FORMAT_NAME ';' { current_model.format=$2; } | PATH STRING_LITERAL ';' { current_model.path=string($2).substr(1,string($2).size()-2); } | TASK STRING_LITERAL ';' { current_model.task=string($2).substr(1,string($2).size()-2); } | PRECISION PRECISION_NAME ';' { current_model.precision=$2; } | INPUT_SHAPE STRING_LITERAL ';' { current_model.input_shape=string($2).substr(1,string($2).size()-2); } | OUTPUT_SHAPE STRING_LITERAL ';' { current_model.output_shape=string($2).substr(1,string($2).size()-2); } | BACKEND_PREFERENCE BACKEND_LIST ';' | COMPACT TRUE ';' { current_model.compact=true; } | COMPACT FALSE ';' { current_model.compact=false; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { current_model.has_quality_guardrail=true; current_model.quality_guardrail={string($2),">=",(double)$4}; };
+MODEL_FIELD: FORMAT FORMAT_NAME ';' { current_model.format=$2; } | PATH STRING_LITERAL ';' { current_model.path=string($2).substr(1,string($2).size()-2); } | TASK STRING_LITERAL ';' { current_model.task=string($2).substr(1,string($2).size()-2); } | PRECISION PRECISION_NAME ';' { current_model.precision=$2; } | INPUT_SHAPE STRING_LITERAL ';' { current_model.input_shape=string($2).substr(1,string($2).size()-2); } | OUTPUT_SHAPE STRING_LITERAL ';' { current_model.output_shape=string($2).substr(1,string($2).size()-2); } | BACKEND_PREFERENCE BACKEND_LIST ';' | COMPACT TRUE ';' { current_model.compact=true; } | COMPACT FALSE ';' { current_model.compact=false; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { if (shorthand_reject_int32_overflow($4, @4)) YYERROR; current_model.has_quality_guardrail=true; current_model.quality_guardrail={string($2),">=",(double)$4}; };
 BACKEND_LIST: BACKEND_LIST ',' BACKEND_NAME { current_model.backend_preference.push_back($3); } | BACKEND_NAME { current_model.backend_preference.push_back($1); };
 
 GREENAI_CONTRACT: GREENAI_CONTRACT_T IDENTIFIER '{' { current_contract=GreenAIContractData(); current_contract.name=$2; } CONTRACT_FIELD_LIST '}' ';' { $$=located(new AST_GREENAI_CONTRACT(current_contract), @$); };
 CONTRACT_FIELD_LIST: CONTRACT_FIELD_LIST CONTRACT_FIELD | %empty;
-CONTRACT_FIELD: FUNCTIONAL_UNIT STRING_LITERAL ';' { current_contract.functional_unit=string($2).substr(1,string($2).size()-2); current_contract.has_functional_unit=true; } | SUCCESS_CRITERIA STRING_LITERAL ';' { current_contract.success_criteria=string($2).substr(1,string($2).size()-2); current_contract.has_success_criteria=true; } | BOUNDARY BOUNDARY_LIST ';' { current_contract.has_boundary=true; } | MEASUREMENT_QUALITY MQ_NAME ';' { current_contract.measurement_quality=$2; current_contract.has_mq=true; } | DATA_QUALITY DQ_NAME ';' { current_contract.data_quality=$2; current_contract.has_dq=true; } | CARBON_FACTOR LOCATION INT_LITERAL ';' { current_contract.carbon_factor_scope="location"; current_contract.carbon_factor=$3; current_contract.has_carbon_factor=true; } | ENERGY_BUDGET_J INT_LITERAL ';' { current_contract.energy_budget_j=$2; } | CARBON_BUDGET_GCO2E INT_LITERAL ';' { current_contract.carbon_budget_gco2e=$2; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { current_contract.has_quality_guardrail=true; current_contract.quality_guardrail={string($2),">=",(double)$4}; } | EVIDENCE_RETENTION STRING_LITERAL ';' { current_contract.evidence_retention=string($2).substr(1,string($2).size()-2); } | CLAIMS_MODE EVIDENCE_ONLY ';' { current_contract.claims_mode="evidence_only"; };
+CONTRACT_FIELD: FUNCTIONAL_UNIT STRING_LITERAL ';' { current_contract.functional_unit=string($2).substr(1,string($2).size()-2); current_contract.has_functional_unit=true; } | SUCCESS_CRITERIA STRING_LITERAL ';' { current_contract.success_criteria=string($2).substr(1,string($2).size()-2); current_contract.has_success_criteria=true; } | BOUNDARY BOUNDARY_LIST ';' { current_contract.has_boundary=true; } | MEASUREMENT_QUALITY MQ_NAME ';' { current_contract.measurement_quality=$2; current_contract.has_mq=true; } | DATA_QUALITY DQ_NAME ';' { current_contract.data_quality=$2; current_contract.has_dq=true; } | CARBON_FACTOR LOCATION INT_LITERAL ';' { if (shorthand_reject_int32_overflow($3, @3)) YYERROR; current_contract.carbon_factor_scope="location"; current_contract.carbon_factor=$3; current_contract.has_carbon_factor=true; } | ENERGY_BUDGET_J INT_LITERAL ';' { if (shorthand_reject_int32_overflow($2, @2)) YYERROR; current_contract.energy_budget_j=$2; } | CARBON_BUDGET_GCO2E INT_LITERAL ';' { if (shorthand_reject_int32_overflow($2, @2)) YYERROR; current_contract.carbon_budget_gco2e=$2; } | QUALITY_GUARDRAIL IDENTIFIER GREATER_OR_EQUAL INT_LITERAL ';' { if (shorthand_reject_int32_overflow($4, @4)) YYERROR; current_contract.has_quality_guardrail=true; current_contract.quality_guardrail={string($2),">=",(double)$4}; } | EVIDENCE_RETENTION STRING_LITERAL ';' { current_contract.evidence_retention=string($2).substr(1,string($2).size()-2); } | CLAIMS_MODE EVIDENCE_ONLY ';' { current_contract.claims_mode="evidence_only"; };
 BOUNDARY_LIST: BOUNDARY_LIST ',' BOUNDARY_NAME { current_contract.boundary.push_back($3); } | BOUNDARY_NAME { current_contract.boundary.push_back($1); };
 
 GREENAI_MEASUREMENT: GREENAI_MEASURE IDENTIFIER '{' { current_measure=GreenAIMeasurementData(); current_measure.workload=$2; } MEASURE_FIELD_LIST '}' ';' { $$=located(new AST_GREENAI_MEASUREMENT(current_measure), @$); };
 MEASURE_FIELD_LIST: MEASURE_FIELD_LIST MEASURE_FIELD | %empty;
-MEASURE_FIELD: IDENTIFIER INT_LITERAL ';' { string n=$1; if(n=="inferences") current_measure.inferences=$2; else if(n=="watts") current_measure.watts=$2; else if(n=="seconds") current_measure.seconds=$2; } | IDENTIFIER IDENTIFIER ';' { if(string($1)=="backend") current_measure.backend=$2; };
+MEASURE_FIELD: IDENTIFIER INT_LITERAL ';' { if (shorthand_reject_int32_overflow($2, @2)) YYERROR; string n=$1; if(n=="inferences") current_measure.inferences=$2; else if(n=="watts") current_measure.watts=$2; else if(n=="seconds") current_measure.seconds=$2; } | IDENTIFIER IDENTIFIER ';' { if(string($1)=="backend") current_measure.backend=$2; };
 
 C3ECO_DECLARATION:
       CERTIFICATION_PROFILE IDENTIFIER '{' { shorthand_begin_c3eco(C3EcoDeclarationKind::CertificationProfile, $2); } C3ECO_FIELD_LIST '}' ';' { $$=located(new AST_C3ECO_DECLARATION(current_c3eco), @$); }
@@ -463,7 +510,7 @@ C3ECO_FIELD_LIST: C3ECO_FIELD_LIST C3ECO_FIELD | %empty;
 C3ECO_FIELD:
       C3ECO_FIELD_NAME STRING_LITERAL ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::String, shorthand_unquote($2)); }
     | C3ECO_FIELD_NAME C3ECO_IDENTIFIER_VALUE ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Identifier, $2 == nullptr ? "" : std::string($2)); }
-    | C3ECO_FIELD_NAME INT_LITERAL ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Integer, std::to_string($2)); }
+    | C3ECO_FIELD_NAME INT_LITERAL ';' { if (shorthand_reject_int32_overflow($2, @2)) YYERROR; shorthand_add_c3eco_field($1, C3EcoValueKind::Integer, std::to_string($2)); }
     | C3ECO_FIELD_NAME FLOAT_LITERAL ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Decimal, shorthand_decimal_text($2)); }
     | C3ECO_FIELD_NAME TRUE ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Boolean, "true"); }
     | C3ECO_FIELD_NAME FALSE ';' { shorthand_add_c3eco_field($1, C3EcoValueKind::Boolean, "false"); };
@@ -523,11 +570,32 @@ EXPRESSION_RULE:
     | EXPRESSION_RULE NOT_EQUAL EXPRESSION_RULE { $$=located(new AST_BINARY_EXPRESSION_RULE($1,$3,"!="), @$); }
     | EXPRESSION_RULE OR EXPRESSION_RULE { $$=located(new AST_BINARY_EXPRESSION_RULE($1,$3,"||"), @$); }
     | EXPRESSION_RULE AND EXPRESSION_RULE { $$=located(new AST_BINARY_EXPRESSION_RULE($1,$3,"&&"), @$); }
-    | '-' EXPRESSION_RULE %prec UMINUS { $$=located(new AST_UNARY_EXPRESSION_RULE($2,"-"), @$); }
+    | '-' EXPRESSION_RULE %prec UMINUS {
+        auto &pending = shorthand_pending_int32_min_literals();
+        bool consumed_int32_min = false;
+        for (auto it = pending.begin(); it != pending.end(); ++it) {
+            if (it->first == $2) {
+                pending.erase(it);
+                consumed_int32_min = true;
+                break;
+            }
+        }
+        if (consumed_int32_min) {
+            $$ = located($2, @$);
+        } else {
+            $$ = located(new AST_UNARY_EXPRESSION_RULE($2, "-"), @$);
+        }
+    }
     | '(' EXPRESSION_RULE ')' { $$=$2; located($$, @$); }
     | IDENTIFIER '(' EXPRESSION_LIST_OPT ')' { $$=located(new AST_FUNCTION_CALL_EXPRESSION(string($1),*$3), @$); }
     | VARIABLE_RULE { $$=$1; }
-    | INT_LITERAL { $$=located(new AST_LITERAL($1), @$); }
+    | INT_LITERAL {
+        AST_LITERAL *lit = located(new AST_LITERAL($1), @$);
+        if ($1.exceeds_int32_max) {
+            shorthand_pending_int32_min_literals().push_back({lit, @$});
+        }
+        $$ = lit;
+    }
     | FLOAT_LITERAL { $$=located(new AST_FLOAT_LITERAL($1), @$); }
     | STRING_LITERAL { $$=located(new AST_STRING_LITERAL(string($1)), @$); }
     | TRUE { $$=located(new AST_BOOL_LITERAL(true), @$); }

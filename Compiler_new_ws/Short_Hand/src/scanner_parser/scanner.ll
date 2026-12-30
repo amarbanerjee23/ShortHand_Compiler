@@ -4,9 +4,13 @@
 #include "./parser/ParseSession.h"
 #include "./visitors/DiagnosticCodes.h"
 #include "parser.tab.hh"
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 #define YY_DECL extern "C" int yylex()
@@ -259,12 +263,42 @@ C3OPTGAP [ \t\r\n]*
 
 [0-9]+"."[0-9]+ {
     if (!shorthand_accept_token_size()) return ETOK;
-    yylval.float_val = atof(yytext);
+    errno = 0;
+    char *end = nullptr;
+    const double value = std::strtod(yytext, &end);
+    if (errno == ERANGE || end != yytext + yyleng || !std::isfinite(value)) {
+        return shorthand_scanner_failure(
+            shorthand::diagnostics::ScannerNumericLiteralOverflow,
+            "floating-point literal out of range");
+    }
+    yylval.float_val = value;
     return FLOAT_LITERAL;
 }
 [0-9][0-9]* {
     if (!shorthand_accept_token_size()) return ETOK;
-    yylval.integer_token = {atoi(yytext), strtod(yytext, nullptr)};
+    errno = 0;
+    char *int_end = nullptr;
+    const long long parsed_int = std::strtoll(yytext, &int_end, 10);
+    const bool int_range_error = (errno == ERANGE || int_end != yytext + yyleng);
+
+    errno = 0;
+    char *tensor_end = nullptr;
+    const double tensor_val = std::strtod(yytext, &tensor_end);
+    const bool tensor_range_error =
+        (errno == ERANGE || tensor_end != yytext + yyleng || !std::isfinite(tensor_val));
+
+    constexpr long long kInt32Max = std::numeric_limits<std::int32_t>::max();
+    constexpr long long kInt32MinMagnitude = kInt32Max + 1LL;
+    if (int_range_error || tensor_range_error || parsed_int < 0 || parsed_int > kInt32MinMagnitude) {
+        return shorthand_scanner_failure(
+            shorthand::diagnostics::ScannerNumericLiteralOverflow,
+            "integer literal out of 32-bit signed range");
+    }
+    const bool exceeds_int32_max = (parsed_int > kInt32Max);
+    const int legacy_val = exceeds_int32_max
+        ? std::numeric_limits<std::int32_t>::min()
+        : static_cast<int>(parsed_int);
+    yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max};
     fprintf(flex_output, "integer literal: %s\n", yytext);
     return INT_LITERAL;
 }
@@ -274,13 +308,13 @@ C3OPTGAP [ \t\r\n]*
     fprintf(flex_output, "identifier: %s\n", yytext);
     return IDENTIFIER;
 }
-\"(\.|[^\"])*\" {
+\"(\\.|[^\"\\\n])*\" {
     if (!shorthand_accept_token_size()) return ETOK;
     yylval.string_val = shorthand_strdup_token(yytext);
     fprintf(flex_output, "string literal: %s\n", yytext);
     return STRING_LITERAL;
 }
-\"(\.|[^\"\n])* {
+\"(\\.|[^\"\\\n])* {
     if (!shorthand_accept_token_size()) return ETOK;
     return shorthand_scanner_failure(
         shorthand::diagnostics::ScannerUnterminatedString,

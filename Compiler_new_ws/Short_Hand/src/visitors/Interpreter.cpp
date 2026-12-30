@@ -2,6 +2,7 @@
 
 #include "../ai_runtime/AI_Runtime.h"
 #include "../ast/SourceRange.h"
+#include "../util/StringUnescape.h"
 #include "DiagnosticCodes.h"
 
 #include <cstdint>
@@ -22,9 +23,7 @@ using std::vector;
 
 static string unquoteShortString(const string &value)
 {
-    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
-        return value.substr(1, value.size() - 2);
-    return value;
+    return shorthand::util::unescapeShortStringLiteral(value);
 }
 
 static vector<float> parseShortFloatCsv(const string &csv)
@@ -601,6 +600,11 @@ int Interpreter::visit(AST_GREENAI_REPORT_RULE *greenai_report)
     const IntValue seconds = evaluate(greenai_report->seconds).int_value;
     if (runtime_failed) return 1;
     const IntValue energy_joules = wrapMul(watts, seconds);
+    if (inferences == std::numeric_limits<IntValue>::min() && energy_joules == -1) {
+        runtimeError(greenai_report, diag::RuntimeArithmeticDomainError,
+                     "greenai report division overflow for INT_MIN / -1");
+        return 1;
+    }
     const IntValue inferences_per_joule = energy_joules == 0 ? 0 : inferences / energy_joules;
     cout << "GreenAI workload " << unquoteShortString(greenai_report->workload_name)
          << ": inferences=" << inferences
@@ -637,6 +641,32 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
 {
     const RuntimeValue left_value = evaluate(expression->left);
     if (runtime_failed) return 0;
+
+    if (expression->op == AST_BINARY_EXPRESSION_RULE::AND) {
+        current_value = defaultValue(ShortType::Boolean);
+        if (left_value.int_value == 0) {
+            current_value.int_value = 0;
+            return 0;
+        }
+        const RuntimeValue right_value = evaluate(expression->right);
+        if (runtime_failed) return 0;
+        current_value = defaultValue(ShortType::Boolean);
+        current_value.int_value = (right_value.int_value != 0) ? 1 : 0;
+        return current_value.int_value;
+    }
+    if (expression->op == AST_BINARY_EXPRESSION_RULE::OR) {
+        current_value = defaultValue(ShortType::Boolean);
+        if (left_value.int_value != 0) {
+            current_value.int_value = 1;
+            return 1;
+        }
+        const RuntimeValue right_value = evaluate(expression->right);
+        if (runtime_failed) return 0;
+        current_value = defaultValue(ShortType::Boolean);
+        current_value.int_value = (right_value.int_value != 0) ? 1 : 0;
+        return current_value.int_value;
+    }
+
     const RuntimeValue right_value = evaluate(expression->right);
     if (runtime_failed) return 0;
 
@@ -711,8 +741,6 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
         case AST_BINARY_EXPRESSION_RULE::GREATER_OR_EQUAL: return current_value.int_value = left >= right;
         case AST_BINARY_EXPRESSION_RULE::EQUAL: return current_value.int_value = left == right;
         case AST_BINARY_EXPRESSION_RULE::NOT_EQUAL: return current_value.int_value = left != right;
-        case AST_BINARY_EXPRESSION_RULE::OR: return current_value.int_value = (left != 0) || (right != 0);
-        case AST_BINARY_EXPRESSION_RULE::AND: return current_value.int_value = (left != 0) && (right != 0);
         default:
             runtimeError(expression, diag::RuntimeInvalidState, "unsupported binary operator reached runtime");
             return 0;
