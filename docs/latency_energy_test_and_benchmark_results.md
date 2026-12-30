@@ -1,8 +1,28 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### CLI target ISA flags, `-O3` native default, TTI SIMD widths, FMA, and IR aliasing metadata
+
+This PR extends `short_hand` (`Compiler_new_ws/Short_Hand/src/main.cpp`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp`) with:
+
+- CLI flags `-O0`, `-O1`, `-O2`, `-O3`, `-mcpu=<native|cpu>`, `-mattr=<features>`, and `-ffp-contract=<fast|on|off>` validated upfront against LLVM's `MCSubtargetInfo` before codegen or `llc` invocation.
+- Default `-O3` optimization and host CPU/feature detection (`sys::getHostCPUName()` / `sys::getHostCPUFeatures()`) in `compile-native`, while preserving `SHORTHAND_OPT_LEVEL` overrides when no CLI `-O*` flag is passed and enabling `optimizeModuleForNative()` in `compile`, `compile-veda`, and `compile-bc` when `-O1`..`-O3` is explicitly requested.
+- `noalias` and `readonly` parameter attributes on eligible immutable string pointer parameters, a ShortHand `!tbaa` metadata hierarchy on scalar and array loads/stores, `!llvm.loop` (`llvm.loop.vectorize.enable = true`) metadata on counted `for` loop latches, `llvm.fmuladd` contraction under `-ffp-contract=on|fast` (with strict unfused rounding preserved via `-ffp-contract=off`), and `TargetTransformInfo`-parameterized SIMD vector widths in `tryEmitUnrollAndJamReductionLoop()` and `tryEmitStep4TiledSimd()`.
+- Fixed-point pure helper function analysis (`analyzePureHelperFunctions()`) preserving `static_int_intervals` across pure helper calls so `tryEmitVersionedAffineForLoop()` can hoist affine loop bounds checks.
+
+Local verification passed on an AVX2+FMA x86-64 host:
+- `ctest --test-dir build -R "target_isa_and_metadata|language_comprehensive|language_differential_fuzzer|functions_control_error_semantics|cmake_short_hand_greenai_run"`: 5/5 passed (including 92/92 comprehensive language scenarios and 60/60 differential fuzzer seeds).
+- `python3 tests/mlir_lowering/test_step4_simd_parity.py`, `bash scripts/check_semantic_differential.sh`, `bash scripts/check_toolchain_platform_contract.sh`, `bash scripts/check_no_mandatory_test_skips.sh`, and `python3 scripts/test_pr_benchmark_report.py` passed.
+- Optdigits real test dataset (`1,797` images) preserved `1606/1797` (`89.371%`) classification accuracy, and native disassembly verified 256-bit AVX2/FMA (`vfmadd` on `%ymm`) code generation.
+
+No physical watt-meter, RAPL, or dedicated bare-metal comparative wall-clock/energy benchmark claim is made in this PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
