@@ -1,8 +1,37 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Ubuntu prerequisite sync, non-destructive smoke tests, and scratch output isolation
+
+This change affects developer onboarding prerequisites, build preflight checks, smoke-test/validation scratch isolation, `.gitignore` hygiene, and a CI prerequisite parity guard. The compiler, runtime, required CI jobs, and release conditions remain unchanged. No new latency, energy, or power measurements are collected, and no performance or production claim changes (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+- Synchronized Ubuntu 24.04 prerequisite packages (`libssl-dev`, `openssl`, `python3`, `jq`) across `README.md`, `docs/toolchain_policy.md`, `setup_build_infra.sh`, `Dockerfile`, and `.github/workflows/ci.yml` (removing the duplicate `jq` entry in `ubuntu-core`).
+- Expanded `setup_build_infra.sh` preflight checks to verify `cmake`, `ninja`, `python3`, `jq`, `openssl`, and OpenSSL 3.0 Crypto (`-lcrypto`) header/link availability.
+- Changed `scripts/smoke_test.sh` to run incremental builds (`make -C "${SRC_DIR}" compiler green_ai_tool`) by default so optional AI binaries (`short_ai_app`, `short_ai_train`) are preserved, with an explicit `--clean` flag for clean rebuilds.
+- Isolated `greenai_report`, `greenai_report.bc`, and `greenai_report.o` scratch compilation outputs in `scripts/smoke_test.sh` and `scripts/validate_language.sh` inside `mktemp -d` temporary directories cleaned up via `trap`, and added `shorthand_env.sh` and `greenai_report` to `.gitignore`.
+- Added `scripts/check_ubuntu_prerequisite_parity.sh` and `tests/ci/test_ubuntu_prerequisite_parity_negative.sh` to `ubuntu-core` in `.github/workflows/ci.yml`.
+
+The following local checks passed:
+
+```bash
+bash scripts/check_ubuntu_prerequisite_parity.sh
+bash tests/ci/test_ubuntu_prerequisite_parity_negative.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash scripts/check_production_truth.sh
+bash tests/governance/test_production_truth_negative.sh
+bash scripts/check_action_pinning.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
