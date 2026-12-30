@@ -1,6 +1,6 @@
 """Mandatory real ONNX CPU execution through generated code and the frozen ABI."""
 from pathlib import Path
-import base64, os, platform, subprocess, sys, tempfile
+import base64, os, platform, shutil, subprocess, sys, tempfile
 root,build,probe,sdk=(Path(x).resolve() for x in sys.argv[1:5])
 assert (sdk/"include/onnxruntime_cxx_api.h").is_file(),"real ONNX SDK is mandatory"
 sys_name=platform.system()
@@ -83,7 +83,13 @@ int short_greenai_record_measurement(const char*,const char*,const char*,const c
 ''')
         big_llvm_mlir = work / "big_tensor.llvm.mlir"
         run(mlir_driver, big_mlir, "--lower-shorthand-to-llvm", "--canonicalize", "--cse", "-o", big_llvm_mlir)
-        mlir_translate = os.environ.get("SHORTHAND_MLIR_TRANSLATE", "mlir-translate-18")
+        mlir_translate = (
+            os.environ.get("SHORTHAND_MLIR_TRANSLATE")
+            or shutil.which("mlir-translate-18")
+            or shutil.which("mlir-translate-22")
+            or shutil.which("mlir-translate")
+            or "mlir-translate"
+        )
         big_ll = work / "big_tensor.ll"
         run(mlir_translate, "--mlir-to-llvmir", big_llvm_mlir, "-o", big_ll)
         big_stub = work / "big_stub.cpp"

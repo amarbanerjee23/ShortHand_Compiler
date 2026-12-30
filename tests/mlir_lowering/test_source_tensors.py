@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
     for name, text in {
         "wrong_count": 'tensor data fp32 "2"=[1];',
         "empty": 'tensor data fp32 "1"=[];',
-        "integer_type": 'tensor data int8 "1"=[1];',
+        "unsupported_type": 'tensor data fp16 "1"=[1];',
         "dynamic": 'tensor data fp32 "?"=[1];',
         "shape_overflow": 'tensor data fp32 "9223372036854775807,2"=[1];',
         "too_large": 'tensor data fp32 "65537"=[1];',
@@ -172,7 +172,8 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
     for name, declaration in (("wrong_precision", model(precision="fp16")),
                               ("dynamic_model", model(shape="?"))):
         reject(name, declaration + '''tensor input fp32 "1"=[1]; tensor output fp32 "1";
-          infer identity(input) -> output;''', "matching static FP32", semantic=True)
+          infer identity(input) -> output;''',
+               "compatible model precision, element types, and static tensor shapes", semantic=True)
     artifact.write_bytes(b"not an ONNX model")
     execute("malformed_model", inference, error="SHD7030")
     artifact.unlink()

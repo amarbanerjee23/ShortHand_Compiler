@@ -27,6 +27,11 @@ if [[ -x "${LLVM_BIN}/llvm-readobj${EXE_SUFFIX}" ]]; then
 else
   export SHORTHAND_LLVM_READOBJ="$(command -v llvm-readobj || true)"
 fi
+if [[ -x "${LLVM_BIN}/mlir-translate${EXE_SUFFIX}" ]]; then
+  export SHORTHAND_MLIR_TRANSLATE="${LLVM_BIN}/mlir-translate${EXE_SUFFIX}"
+else
+  export SHORTHAND_MLIR_TRANSLATE="$(command -v mlir-translate-18 || command -v mlir-translate-22 || command -v mlir-translate || true)"
+fi
 for tool in cmake ninja python3 llc clang "${SHORTHAND_LLVM_CLANG}" "${SHORTHAND_LLVM_LLI}" "${SHORTHAND_LLVM_OBJCOPY}" "${SHORTHAND_LLVM_READOBJ}"; do
   [[ -n "${tool}" ]] && command -v "${tool}" >/dev/null || { echo "error: mandatory lowering tool missing: ${tool}" >&2; exit 1; }
 done

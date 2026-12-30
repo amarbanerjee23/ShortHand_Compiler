@@ -35,7 +35,12 @@ struct CodeBuilder {
         auto wo=mlir::LLVM::LLVMDialect::getWriteOnlyAttrName();
         auto nc=mlir::LLVM::LLVMDialect::getNoCaptureAttrName();
         auto setMem=[&](mlir::LLVM::ModRefInfo other, mlir::LLVM::ModRefInfo argMem, mlir::LLVM::ModRefInfo inacc) {
-            fn.setMemoryAttr(mlir::LLVM::MemoryEffectsAttr::get(ctx,other,argMem,inacc));
+#if LLVM_VERSION_MAJOR >= 22
+            fn.setMemoryEffectsAttr(
+                mlir::LLVM::MemoryEffectsAttr::get(ctx, other, argMem, inacc, other, other, other));
+#else
+            fn.setMemoryAttr(mlir::LLVM::MemoryEffectsAttr::get(ctx, other, argMem, inacc));
+#endif
         };
         auto name=fn.getName();
         const unsigned n=fn.getNumArguments();
