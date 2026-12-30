@@ -74,6 +74,16 @@ int shimpl_ai_infer_f32(const char *model_name,
                         float *output_values,
                         int output_capacity,
                         int *output_count);
+int shimpl_ai_prepare_handle(const char *model_name,
+                             const char *input_name,
+                             const char *output_name,
+                             void **out_handle);
+int shimpl_ai_infer_f32_handle(void *handle,
+                               const float *input_values,
+                               int input_count,
+                               float *output_values,
+                               int output_capacity,
+                               int *output_count);
 int shimpl_ai_infer_legacy(const char *model_path,
                            const char *shape_csv,
                            const char *input_csv);
@@ -266,6 +276,27 @@ extern "C" int short_ai_infer_f32(const char *model_name,
     return lockedInt([&] {
         return shimpl_ai_infer_f32(model_name, input_name, input_values, input_count,
                                    output_name, output_values, output_capacity, output_count);
+    });
+}
+
+extern "C" int short_ai_prepare_handle(const char *model_name,
+                                        const char *input_name,
+                                        const char *output_name,
+                                        void **out_handle) {
+    return lockedInt([&] {
+        return shimpl_ai_prepare_handle(model_name, input_name, output_name, out_handle);
+    });
+}
+
+extern "C" int short_ai_infer_f32_handle(void *handle,
+                                          const float *input_values,
+                                          int input_count,
+                                          float *output_values,
+                                          int output_capacity,
+                                          int *output_count) {
+    return lockedInt([&] {
+        return shimpl_ai_infer_f32_handle(handle, input_values, input_count,
+                                          output_values, output_capacity, output_count);
     });
 }
 

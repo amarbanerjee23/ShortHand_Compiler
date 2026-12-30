@@ -73,6 +73,12 @@ public:
         profile={};
         return runInto(input,output,output_elements);
     }
+    // Zero-allocation steady-state handle fast path. Retains finite-value and
+    // shape/size checks while avoiding per-call string/JSON allocations.
+    virtual InferenceStatus runIntoFast(const float *,std::size_t,float *,std::size_t,const char **reason_out) {
+        if (reason_out) *reason_out="fast_path_unsupported";
+        return InferenceStatus::BackendUnavailable;
+    }
 
     virtual InferenceResult runApplicationValidated(const TensorBuffer &input,const ApplicationValidatedInput &) {
         return run(input);

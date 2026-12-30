@@ -113,6 +113,500 @@ struct Generator {
         auto *entry=new Block; g.getInitializerRegion().push_back(entry); b.setInsertionPointToStart(entry);
         b.create<LLVM::ReturnOp>(c.loc,zero(t));
     }
+    LLVM::LLVMFuncOp ensureStdinGetc() {
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_stdin_getc")) return existing;
+        constexpr int64_t kBufSize = 65536;
+        auto bufTy = LLVM::LLVMArrayType::get(b.getI8Type(), kBufSize);
+        if (!module->lookupSymbol("__sh_stdin_buf")) {
+            global("__sh_stdin_buf", bufTy);
+            global("__sh_stdin_pos", b.getI32Type());
+            global("__sh_stdin_len", b.getI32Type());
+        }
+        OpBuilder::InsertionGuard guard(b);
+        b.setInsertionPointToEnd(module->getBody());
+        auto fn = b.create<LLVM::LLVMFuncOp>(
+            c.loc, "__sh_stdin_getc", LLVM::LLVMFunctionType::get(b.getI32Type(), {}, false),
+            LLVM::Linkage::Internal);
+        auto *entry = c.entryBlock(fn);
+        auto *hit = new Block, *refill = new Block, *eof = new Block, *ok = new Block;
+        fn.getBody().push_back(hit); fn.getBody().push_back(refill);
+        fn.getBody().push_back(eof); fn.getBody().push_back(ok);
+
+        auto bufGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_buf");
+        auto posGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_pos");
+        auto lenGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_len");
+
+        b.setInsertionPointToStart(entry);
+        Value posPtr = b.create<LLVM::AddressOfOp>(c.loc, posGv);
+        Value lenPtr = b.create<LLVM::AddressOfOp>(c.loc, lenGv);
+        Value pos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
+        Value len = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), lenPtr);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, pos, len), hit, refill);
+
+        b.setInsertionPointToStart(hit);
+        Value bufPtr = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
+        Value bytePtr = c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, pos});
+        Value ch = b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), bytePtr);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, pos, c.integer(1)), posPtr);
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), ch)));
+
+        b.setInsertionPointToStart(refill);
+        Value bufBase = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
+        Value nRead = c.call("read", b.getI64Type(), {c.integer(0), bufBase, c.integer(kBufSize, 64)}).getResult();
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, nRead, c.integer(0, 64)), eof, ok);
+
+        b.setInsertionPointToStart(eof);
+        b.create<LLVM::ReturnOp>(c.loc, c.integer(-1));
+
+        b.setInsertionPointToStart(ok);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI32Type(), nRead), lenPtr);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(1), posPtr);
+        Value firstCh = b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), bufBase);
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), firstCh)));
+        return fn;
+    }
+    LLVM::LLVMFuncOp ensureFastReadI32() {
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_read_i32")) return existing;
+        auto getcFn = ensureStdinGetc();
+        OpBuilder::InsertionGuard guard(b);
+        b.setInsertionPointToEnd(module->getBody());
+        auto fn = b.create<LLVM::LLVMFuncOp>(
+            c.loc, "__sh_read_i32", LLVM::LLVMFunctionType::get(b.getI32Type(), {b.getI32Type()}, false),
+            LLVM::Linkage::Internal);
+        auto *entry = c.entryBlock(fn);
+        Value defArg = entry->getArgument(0);
+        auto *wsLoop = new Block, *wsCheck = new Block, *eof = new Block;
+        auto *signCheck = new Block, *signAdv = new Block, *digLoop = new Block;
+        auto *digBody = new Block, *done = new Block;
+        for (Block *bb : {wsLoop, wsCheck, eof, signCheck, signAdv, digLoop, digBody, done})
+            fn.getBody().push_back(bb);
+
+        b.setInsertionPointToStart(entry);
+        Value cSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value negSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
+        Value accSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value cntSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 1), negSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), accSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), cntSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, wsLoop);
+
+        b.setInsertionPointToStart(wsLoop);
+        Value chWs = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
+        b.create<LLVM::StoreOp>(c.loc, chWs, cSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, chWs, c.integer(0)), eof, wsCheck);
+
+        b.setInsertionPointToStart(eof);
+        b.create<LLVM::ReturnOp>(c.loc, defArg);
+
+        b.setInsertionPointToStart(wsCheck);
+        Value chChk = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chChk, c.integer(32)), wsLoop, signCheck);
+
+        b.setInsertionPointToStart(signCheck);
+        Value chSgn = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
+        Value isMinus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(45));
+        Value isPlus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(43));
+        b.create<LLVM::StoreOp>(c.loc, isMinus, negSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::OrOp>(c.loc, isMinus, isPlus), signAdv, digLoop);
+
+        b.setInsertionPointToStart(signAdv);
+        Value chAfter = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
+        b.create<LLVM::StoreOp>(c.loc, chAfter, cSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, digLoop);
+
+        b.setInsertionPointToStart(digLoop);
+        Value chCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
+        Value dig = b.create<LLVM::SubOp>(c.loc, chCur, c.integer(48));
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, dig, c.integer(10)), digBody, done);
+
+        b.setInsertionPointToStart(digBody);
+        Value accCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), accSlot);
+        Value accNext = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, accCur, c.integer(10)), dig);
+        b.create<LLVM::StoreOp>(c.loc, accNext, accSlot);
+        Value cntCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cntSlot);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, cntCur, c.integer(1)), cntSlot);
+        Value chNext = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
+        b.create<LLVM::StoreOp>(c.loc, chNext, cSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, digLoop);
+
+        b.setInsertionPointToStart(done);
+        Value cntFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cntSlot);
+        Value hasDigs = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, cntFin, c.integer(0));
+        Value accFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), accSlot);
+        Value isNegFin = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), negSlot);
+        Value negAcc = b.create<LLVM::SubOp>(c.loc, c.integer(0), accFin);
+        Value signedVal = b.create<LLVM::SelectOp>(c.loc, isNegFin, negAcc, accFin);
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::SelectOp>(c.loc, hasDigs, signedVal, defArg)));
+        return fn;
+    }
+    LLVM::LLVMFuncOp ensureFastReadF64() {
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_read_f64")) return existing;
+        auto getcFn = ensureStdinGetc();
+        OpBuilder::InsertionGuard guard(b);
+        auto pow10Ty = LLVM::LLVMArrayType::get(b.getF64Type(), 10);
+        auto pow10Gv = module->lookupSymbol<LLVM::GlobalOp>("__sh_pow10_table");
+        if (!pow10Gv) {
+            b.setInsertionPointToEnd(module->getBody());
+            SmallVector<double> p10{1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9};
+            auto dense = DenseElementsAttr::get(RankedTensorType::get({10}, b.getF64Type()), ArrayRef<double>(p10));
+            pow10Gv = b.create<LLVM::GlobalOp>(c.loc, pow10Ty, true, LLVM::Linkage::Private, "__sh_pow10_table", dense);
+        }
+
+        b.setInsertionPointToEnd(module->getBody());
+        auto fnType = LLVM::LLVMFunctionType::get(b.getF64Type(), {b.getF64Type()}, false);
+        auto slowFn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_read_f64_slow", fnType, LLVM::Linkage::Internal);
+        auto *entry = c.entryBlock(slowFn);
+        Value defArg = entry->getArgument(0);
+        auto *wsLoop = new Block, *wsCheck = new Block, *eof = new Block;
+        auto *signCheck = new Block, *signAdv = new Block, *parseLoop = new Block;
+        auto *bufStore = new Block, *bufOverflow = new Block, *charDispatch = new Block;
+        auto *digitBb = new Block, *fracInc = new Block, *nonDigit = new Block;
+        auto *dotBb = new Block, *otherChar = new Block, *nextChar = new Block;
+        auto *finishCheck = new Block, *fastPath = new Block, *strtodBb = new Block;
+        for (Block *bb : {wsLoop, wsCheck, eof, signCheck, signAdv, parseLoop, bufStore, bufOverflow,
+                          charDispatch, digitBb, fracInc, nonDigit, dotBb, otherChar, nextChar,
+                          finishCheck, fastPath, strtodBb})
+            slowFn.getBody().push_back(bb);
+
+        auto bufArrTy = LLVM::LLVMArrayType::get(b.getI8Type(), 64);
+        b.setInsertionPointToStart(entry);
+        Value cSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value negSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
+        Value mantSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI64Type(), c.integer(1, 64));
+        Value sigSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value totSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value fracSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value inFracSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
+        Value fbSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
+        Value lenSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value bufSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), bufArrTy, c.integer(1, 64));
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 1), negSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 64), mantSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), sigSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), totSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), fracSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 1), inFracSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 1), fbSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), lenSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, wsLoop);
+
+        b.setInsertionPointToStart(wsLoop);
+        Value chWs = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
+        b.create<LLVM::StoreOp>(c.loc, chWs, cSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, chWs, c.integer(0)), eof, wsCheck);
+
+        b.setInsertionPointToStart(eof);
+        b.create<LLVM::ReturnOp>(c.loc, defArg);
+
+        b.setInsertionPointToStart(wsCheck);
+        Value chChk = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chChk, c.integer(32)), wsLoop, signCheck);
+
+        b.setInsertionPointToStart(signCheck);
+        Value chSgn = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
+        Value isMinus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(45));
+        Value isPlus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(43));
+        b.create<LLVM::StoreOp>(c.loc, isMinus, negSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::OrOp>(c.loc, isMinus, isPlus), signAdv, parseLoop);
+
+        b.setInsertionPointToStart(signAdv);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), chSgn),
+                                c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, 0}));
+        b.create<LLVM::StoreOp>(c.loc, c.integer(1), lenSlot);
+        Value chAfter = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
+        b.create<LLVM::StoreOp>(c.loc, chAfter, cSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, parseLoop);
+
+        b.setInsertionPointToStart(parseLoop);
+        Value chCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
+        Value isDelim = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chCur, c.integer(32));
+        Value lenCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), lenSlot);
+        b.create<LLVM::CondBrOp>(c.loc, isDelim, finishCheck, bufStore);
+
+        b.setInsertionPointToStart(bufStore);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, lenCur, c.integer(62)), charDispatch, bufOverflow);
+
+        b.setInsertionPointToStart(bufOverflow);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(1, 1), fbSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, nextChar);
+
+        b.setInsertionPointToStart(charDispatch);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), chCur),
+                                c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, lenCur}));
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, lenCur, c.integer(1)), lenSlot);
+        Value dig = b.create<LLVM::SubOp>(c.loc, chCur, c.integer(48));
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, dig, c.integer(10)), digitBb, nonDigit);
+
+        b.setInsertionPointToStart(digitBb);
+        Value totCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), totSlot);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, totCur, c.integer(1)), totSlot);
+        Value d64 = b.create<LLVM::ZExtOp>(c.loc, b.getI64Type(), dig);
+        Value mantCur = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), mantSlot);
+        Value sigCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sigSlot);
+        Value incSig = b.create<LLVM::OrOp>(c.loc,
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, mantCur, c.integer(0, 64)),
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, d64, c.integer(0, 64)));
+        Value sigNext = b.create<LLVM::SelectOp>(c.loc, incSig, b.create<LLVM::AddOp>(c.loc, sigCur, c.integer(1)), sigCur);
+        b.create<LLVM::StoreOp>(c.loc, sigNext, sigSlot);
+        Value sigFits = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, sigNext, c.integer(18));
+        Value mantMul = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, mantCur, c.integer(10, 64)), d64);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::SelectOp>(c.loc, sigFits, mantMul, mantCur), mantSlot);
+        Value inFrac = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), inFracSlot);
+        b.create<LLVM::CondBrOp>(c.loc, inFrac, fracInc, nextChar);
+
+        b.setInsertionPointToStart(fracInc);
+        Value fracCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), fracSlot);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, fracCur, c.integer(1)), fracSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, nextChar);
+
+        b.setInsertionPointToStart(nonDigit);
+        Value isDot = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chCur, c.integer(46));
+        Value alreadyFrac = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), inFracSlot);
+        Value notFrac = b.create<LLVM::XOrOp>(c.loc, alreadyFrac, c.integer(1, 1));
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::AndOp>(c.loc, isDot, notFrac), dotBb, otherChar);
+
+        b.setInsertionPointToStart(dotBb);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(1, 1), inFracSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, nextChar);
+
+        b.setInsertionPointToStart(otherChar);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(1, 1), fbSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, nextChar);
+
+        b.setInsertionPointToStart(nextChar);
+        Value chNxt = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
+        b.create<LLVM::StoreOp>(c.loc, chNxt, cSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, parseLoop);
+
+        b.setInsertionPointToStart(finishCheck);
+        Value fb = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), fbSlot);
+        Value notFb = b.create<LLVM::XOrOp>(c.loc, fb, c.integer(1, 1));
+        Value totFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), totSlot);
+        Value sigFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sigSlot);
+        Value fracFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), fracSlot);
+        Value ok1 = b.create<LLVM::AndOp>(c.loc, notFb, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, totFin, c.integer(0)));
+        Value ok2 = b.create<LLVM::AndOp>(c.loc,
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, sigFin, c.integer(15)),
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, fracFin, c.integer(9)));
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::AndOp>(c.loc, ok1, ok2), fastPath, strtodBb);
+
+        b.setInsertionPointToStart(fastPath);
+        Value mantFin = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), mantSlot);
+        Value fpMant = b.create<LLVM::UIToFPOp>(c.loc, b.getF64Type(), mantFin);
+        Value p10Addr = b.create<LLVM::AddressOfOp>(c.loc, pow10Gv);
+        Value scale = b.create<LLVM::LoadOp>(c.loc, b.getF64Type(), c.gep(pow10Ty, p10Addr, ArrayRef<LLVM::GEPArg>{0, fracFin}));
+        Value scaled = b.create<LLVM::FDivOp>(c.loc, fpMant, scale);
+        Value negFin = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), negSlot);
+        Value negScaled = b.create<LLVM::FNegOp>(c.loc, scaled);
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::SelectOp>(c.loc, negFin, negScaled, scaled)));
+
+        b.setInsertionPointToStart(strtodBb);
+        Value lenFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), lenSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 8), c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, lenFin}));
+        Value bufBase = c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, 0});
+        Value strtodRes = c.call("strtod", b.getF64Type(), {bufBase, zero(c.ptr())}).getResult();
+        Value hasAny = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, lenFin, c.integer(0));
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::SelectOp>(c.loc, hasAny, strtodRes, defArg)));
+
+        // Fast inline wrapper for 1- or 2-digit non-negative integers in stdin buffer.
+        b.setInsertionPointToEnd(module->getBody());
+        auto readerFn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_read_f64", fnType, LLVM::Linkage::Internal);
+        auto *fEntry = c.entryBlock(readerFn);
+        Value fDef = fEntry->getArgument(0);
+        auto *fDig0 = new Block, *fDig1 = new Block, *fDig2 = new Block;
+        auto *fAcc1 = new Block, *fAcc2 = new Block, *fSlow = new Block;
+        for (Block *bb : {fDig0, fDig1, fDig2, fAcc1, fAcc2, fSlow})
+            readerFn.getBody().push_back(bb);
+
+        auto stdinBufTy = LLVM::LLVMArrayType::get(b.getI8Type(), 65536);
+        auto stdinBufGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_buf");
+        auto stdinPosGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_pos");
+        auto stdinLenGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_len");
+
+        b.setInsertionPointToStart(fEntry);
+        Value sPosPtr = b.create<LLVM::AddressOfOp>(c.loc, stdinPosGv);
+        Value sLenPtr = b.create<LLVM::AddressOfOp>(c.loc, stdinLenGv);
+        Value sBufPtr = b.create<LLVM::AddressOfOp>(c.loc, stdinBufGv);
+        Value pos0 = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sPosPtr);
+        Value end0 = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sLenPtr);
+        Value avail = b.create<LLVM::SubOp>(c.loc, end0, pos0);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sge, avail, c.integer(3)), fDig0, fSlow);
+
+        auto loadByte = [&](Value idx) -> Value {
+            Value p = c.gep(stdinBufTy, sBufPtr, ArrayRef<LLVM::GEPArg>{0, idx});
+            return b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), p));
+        };
+
+        b.setInsertionPointToStart(fDig0);
+        Value b0 = loadByte(pos0);
+        Value d0 = b.create<LLVM::SubOp>(c.loc, b0, c.integer('0'));
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, d0, c.integer(10)), fDig1, fSlow);
+
+        b.setInsertionPointToStart(fDig1);
+        Value b1 = loadByte(b.create<LLVM::AddOp>(c.loc, pos0, c.integer(1)));
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ule, b1, c.integer(32)), fAcc1, fDig2);
+
+        b.setInsertionPointToStart(fAcc1);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, pos0, c.integer(2)), sPosPtr);
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::UIToFPOp>(c.loc, b.getF64Type(), d0)));
+
+        b.setInsertionPointToStart(fDig2);
+        Value d1 = b.create<LLVM::SubOp>(c.loc, b1, c.integer('0'));
+        Value b2 = loadByte(b.create<LLVM::AddOp>(c.loc, pos0, c.integer(2)));
+        Value okTwo = b.create<LLVM::AndOp>(c.loc,
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, d1, c.integer(10)),
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ule, b2, c.integer(32)));
+        b.create<LLVM::CondBrOp>(c.loc, okTwo, fAcc2, fSlow);
+
+        b.setInsertionPointToStart(fAcc2);
+        Value val2 = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, d0, c.integer(10)), d1);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, pos0, c.integer(3)), sPosPtr);
+        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::UIToFPOp>(c.loc, b.getF64Type(), val2)));
+
+        b.setInsertionPointToStart(fSlow);
+        Value slowVal = b.create<LLVM::CallOp>(c.loc, slowFn, ValueRange{fDef}).getResult();
+        b.create<LLVM::ReturnOp>(c.loc, slowVal);
+        return readerFn;
+    }
+    LLVM::LLVMFuncOp ensureFlushStdout() {
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_flush_stdout")) return existing;
+        constexpr int64_t kStdoutBufSize = 4096;
+        auto bufTy = LLVM::LLVMArrayType::get(b.getI8Type(), kStdoutBufSize);
+        if (!module->lookupSymbol("__sh_stdout_buf")) {
+            global("__sh_stdout_buf", bufTy);
+            global("__sh_stdout_pos", b.getI32Type());
+        }
+        OpBuilder::InsertionGuard guard(b);
+        b.setInsertionPointToEnd(module->getBody());
+        auto fn = b.create<LLVM::LLVMFuncOp>(
+            c.loc, "__sh_flush_stdout", LLVM::LLVMFunctionType::get(c.voidTy(), {}, false),
+            LLVM::Linkage::Internal);
+        auto *entry = c.entryBlock(fn);
+        auto *flushBody = new Block, *loopCond = new Block, *loopBody = new Block;
+        auto *loopDone = new Block, *done = new Block;
+        for (Block *bb : {flushBody, loopCond, loopBody, loopDone, done})
+            fn.getBody().push_back(bb);
+
+        auto bufGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdout_buf");
+        auto posGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdout_pos");
+
+        b.setInsertionPointToStart(entry);
+        Value writtenSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI64Type(), c.integer(1, 64));
+        Value posPtr = b.create<LLVM::AddressOfOp>(c.loc, posGv);
+        Value pos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, pos, c.integer(0)), flushBody, done);
+
+        b.setInsertionPointToStart(flushBody);
+        c.call("fflush", b.getI32Type(), {zero(c.ptr())});
+        Value pos64 = b.create<LLVM::SExtOp>(c.loc, b.getI64Type(), pos);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 64), writtenSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, loopCond);
+
+        b.setInsertionPointToStart(loopCond);
+        Value written = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), writtenSlot);
+        Value rem = b.create<LLVM::SubOp>(c.loc, pos64, written);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, rem, c.integer(0, 64)), loopBody, loopDone);
+
+        b.setInsertionPointToStart(loopBody);
+        Value bufPtr = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
+        Value ptr = c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, written});
+        Value nw = c.call("write", b.getI64Type(), {c.integer(1), ptr, rem}).getResult();
+        Value nextWritten = b.create<LLVM::AddOp>(c.loc, written, nw);
+        b.create<LLVM::StoreOp>(c.loc, nextWritten, writtenSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, nw, c.integer(0, 64)), loopCond, loopDone);
+
+        b.setInsertionPointToStart(loopDone);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), posPtr);
+        b.create<LLVM::ReturnOp>(c.loc, ValueRange{});
+
+        b.setInsertionPointToStart(done);
+        b.create<LLVM::ReturnOp>(c.loc, ValueRange{});
+        return fn;
+    }
+    LLVM::LLVMFuncOp ensureFastPrintI32() {
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_print_i32")) return existing;
+        auto flushFn = ensureFlushStdout();
+        OpBuilder::InsertionGuard guard(b);
+        b.setInsertionPointToEnd(module->getBody());
+        auto fn = b.create<LLVM::LLVMFuncOp>(
+            c.loc, "__sh_print_i32",
+            LLVM::LLVMFunctionType::get(c.voidTy(), {b.getI32Type(), b.getI32Type()}, false),
+            LLVM::Linkage::Internal);
+        auto *entry = c.entryBlock(fn);
+        Value valArg = entry->getArgument(0), sepArg = entry->getArgument(1);
+        auto *doFlush = new Block, *afterFlush = new Block;
+        auto *digLoop = new Block, *copyLoop = new Block, *done = new Block;
+        for (Block *bb : {doFlush, afterFlush, digLoop, copyLoop, done})
+            fn.getBody().push_back(bb);
+
+        auto bufTy = LLVM::LLVMArrayType::get(b.getI8Type(), 4096);
+        auto tmpTy = LLVM::LLVMArrayType::get(b.getI8Type(), 16);
+        auto bufGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdout_buf");
+        auto posGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdout_pos");
+
+        b.setInsertionPointToStart(entry);
+        Value tmp = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), tmpTy, c.integer(1, 64));
+        Value magSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI64Type(), c.integer(1, 64));
+        Value dlenSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value outPosSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value posPtr = b.create<LLVM::AddressOfOp>(c.loc, posGv);
+        Value pos0 = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, pos0, c.integer(4060)), doFlush, afterFlush);
+
+        b.setInsertionPointToStart(doFlush);
+        b.create<LLVM::CallOp>(c.loc, flushFn, ValueRange{});
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, afterFlush);
+
+        b.setInsertionPointToStart(afterFlush);
+        Value posCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
+        Value bufPtr = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
+        Value val64 = b.create<LLVM::SExtOp>(c.loc, b.getI64Type(), valArg);
+        Value isNeg = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, val64, c.integer(0, 64));
+        Value negV = b.create<LLVM::SubOp>(c.loc, c.integer(0, 64), val64);
+        Value mag0 = b.create<LLVM::SelectOp>(c.loc, isNeg, negV, val64);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(45, 8), c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, posCur}));
+        Value startPos = b.create<LLVM::AddOp>(c.loc, posCur, b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), isNeg));
+        b.create<LLVM::StoreOp>(c.loc, mag0, magSlot);
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0), dlenSlot);
+        b.create<LLVM::StoreOp>(c.loc, startPos, outPosSlot);
+        b.create<LLVM::BrOp>(c.loc, ValueRange{}, digLoop);
+
+        b.setInsertionPointToStart(digLoop);
+        Value mag = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), magSlot);
+        Value dlen = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), dlenSlot);
+        Value rem10 = b.create<LLVM::URemOp>(c.loc, mag, c.integer(10, 64));
+        Value chDig = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), rem10), c.integer(48, 8));
+        b.create<LLVM::StoreOp>(c.loc, chDig, c.gep(tmpTy, tmp, ArrayRef<LLVM::GEPArg>{0, dlen}));
+        Value magNext = b.create<LLVM::UDivOp>(c.loc, mag, c.integer(10, 64));
+        Value dlenNext = b.create<LLVM::AddOp>(c.loc, dlen, c.integer(1));
+        b.create<LLVM::StoreOp>(c.loc, magNext, magSlot);
+        b.create<LLVM::StoreOp>(c.loc, dlenNext, dlenSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, magNext, c.integer(0, 64)), digLoop, copyLoop);
+
+        b.setInsertionPointToStart(copyLoop);
+        Value remIdx = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), dlenSlot);
+        Value revIdx = b.create<LLVM::SubOp>(c.loc, remIdx, c.integer(1));
+        Value outPos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), outPosSlot);
+        Value dch = b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), c.gep(tmpTy, tmp, ArrayRef<LLVM::GEPArg>{0, revIdx}));
+        b.create<LLVM::StoreOp>(c.loc, dch, c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, outPos}));
+        Value outNext = b.create<LLVM::AddOp>(c.loc, outPos, c.integer(1));
+        b.create<LLVM::StoreOp>(c.loc, revIdx, dlenSlot);
+        b.create<LLVM::StoreOp>(c.loc, outNext, outPosSlot);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, revIdx, c.integer(0)), copyLoop, done);
+
+        b.setInsertionPointToStart(done);
+        Value finPos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), outPosSlot);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), sepArg),
+                                c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, finPos}));
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, finPos, c.integer(1)), posPtr);
+        b.create<LLVM::ReturnOp>(c.loc, ValueRange{});
+        return fn;
+    }
+    void flushStdoutIfBuffered() {
+        if (!targetTriple(*module).isOSWindows())
+            b.create<LLVM::CallOp>(c.loc, ensureFlushStdout(), ValueRange{});
+    }
     Binding lookup(StringRef name) {
         for(auto it=scopes.rbegin();it!=scopes.rend();++it) { auto found=it->find(name.str()); if(found!=it->end()) return found->second; }
         const auto &v=globals.at(name.str());
@@ -279,16 +773,43 @@ struct Generator {
             b.create<LLVM::StoreOp>(c.loc,stored,pointer(record)); break;
         }
         case S::Kind::Expression:expr(s.expressions[0]);break;
-        case S::Kind::Read:
-            for(const auto &e:s.expressions) c.call("scanf",b.getI32Type(),{c.string(e.type==T::Float64?"%lf":"%d"),pointer(e)},true);
+        case S::Kind::Read: {
+            const bool windows = targetTriple(*module).isOSWindows();
+            for (const auto &e : s.expressions) {
+                auto target = pointer(e);
+                if (!windows && e.type == T::Float64) {
+                    auto cur = b.create<LLVM::LoadOp>(c.loc, b.getF64Type(), target);
+                    auto parsed = b.create<LLVM::CallOp>(c.loc, ensureFastReadF64(), ValueRange{cur}).getResult();
+                    b.create<LLVM::StoreOp>(c.loc, parsed, target);
+                } else if (!windows && (e.type == T::Int32 || e.type == T::Bool)) {
+                    auto cur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), target);
+                    auto parsed = b.create<LLVM::CallOp>(c.loc, ensureFastReadI32(), ValueRange{cur}).getResult();
+                    b.create<LLVM::StoreOp>(c.loc, parsed, target);
+                } else {
+                    c.call("scanf", b.getI32Type(), {c.string(e.type == T::Float64 ? "%lf" : "%d"), target}, true);
+                }
+            }
             break;
-        case S::Kind::Print:
-            for(std::size_t i=0;i<s.expressions.size();++i) {
-                const auto &e=s.expressions[i]; auto value=expr(e);
-                if(e.type==T::String) value=safeString(value);
-                c.call("printf",b.getI32Type(),{c.string(e.type==T::Float64?"%.17g":e.type==T::String?"%s":"%d"),value},true);
-                c.call("printf",b.getI32Type(),{c.string("%s"),c.string(i+1==s.expressions.size()?"\n":" ")},true);
-            } break;
+        }
+        case S::Kind::Print: {
+            const bool windows = targetTriple(*module).isOSWindows();
+            for (std::size_t i = 0; i < s.expressions.size(); ++i) {
+                const auto &e = s.expressions[i];
+                auto value = expr(e);
+                const char *sep = (i + 1 == s.expressions.size()) ? "\n" : " ";
+                if (!windows && (e.type == T::Int32 || e.type == T::Bool)) {
+                    b.create<LLVM::CallOp>(c.loc, ensureFastPrintI32(),
+                                           ValueRange{value, c.integer(static_cast<unsigned char>(sep[0]))});
+                    continue;
+                }
+                flushStdoutIfBuffered();
+                if (e.type == T::String) value = safeString(value);
+                std::string fmt = (e.type == T::Float64 ? "%.17g" : e.type == T::String ? "%s" : "%d");
+                fmt += sep;
+                c.call("printf", b.getI32Type(), {c.string(fmt), value}, true);
+            }
+            break;
+        }
         case S::Kind::If: {
             auto *yes=block(),*no=block(),*next=block(); auto condition=boolValue(expr(s.expressions[0]));
             b.create<LLVM::CondBrOp>(c.loc,condition,yes,no);
@@ -370,12 +891,14 @@ struct Generator {
                 attr("backend",bk),attr("inferences",b.getI64IntegerAttr(m.inferences)),attr("watts",b.getF64FloatAttr(m.watts)),attr("seconds",b.getF64FloatAttr(m.seconds))}); break;
         }
         case S::Kind::LegacyInfer: {
+            flushStdoutIfBuffered();
             SmallVector<Value> args; for(const auto &str:s.strings) args.push_back(c.string(str));
             c.call("printf",b.getI32Type(),{c.string("AI inference request: model=%s shape=%s input=%s\n"),args[0],args[1],args[2]},true);
             auto status=c.call("short_ai_infer_legacy",b.getI32Type(),args).getResult();
             failureIf(boolValue(status),"SHD7030","AI runtime did not execute inference");break;
         }
         case S::Kind::GreenReport: {
+            flushStdoutIfBuffered();
             auto inferences=expr(s.expressions[0]),watts=expr(s.expressions[1]),seconds=expr(s.expressions[2]);
             auto energy=b.create<LLVM::MulOp>(c.loc,watts,seconds); auto z=b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,energy,c.integer(0));
             auto safe=b.create<LLVM::SelectOp>(c.loc,z,c.integer(1),energy); auto overflow=b.create<LLVM::AndOp>(c.loc,b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,inferences,c.integer(INT32_MIN)),b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,safe,c.integer(-1)));
@@ -464,6 +987,15 @@ struct Generator {
                 if(main) b.create<LLVM::ReturnOp>(c.loc,c.integer(0));
                 else if(isa<LLVM::LLVMVoidType>(fn.getFunctionType().getReturnType())) b.create<LLVM::ReturnOp>(c.loc,ValueRange{});
                 else c.failureBody("SHD7004","non-void function completed without returning a value");
+            }
+            if(main) {
+                if(auto flushFn=module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_flush_stdout")) {
+                    fn.walk([&](LLVM::ReturnOp retOp) {
+                        OpBuilder::InsertionGuard guard(b);
+                        b.setInsertionPoint(retOp);
+                        b.create<LLVM::CallOp>(retOp.getLoc(), flushFn, ValueRange{});
+                    });
+                }
             }
             scopes.pop_back();
         };

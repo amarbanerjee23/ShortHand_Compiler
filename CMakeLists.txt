@@ -149,8 +149,8 @@ set(SHORTHAND_AI_RUNTIME_SOURCES
   ${SRC_DIR}/ai_runtime/backends/LlamaCppBackend.cpp
 )
 
-set(SHORTHAND_RUNTIME_ABI_VERSION "1.0.0")
-set(SHORTHAND_RUNTIME_API_VERSION "1.0.0")
+set(SHORTHAND_RUNTIME_ABI_VERSION "1.1.0")
+set(SHORTHAND_RUNTIME_API_VERSION "1.1.0")
 set(SHORTHAND_RUNTIME_ABI_VERSION_MAJOR 1)
 set(SHORTHAND_AI_BRIDGE_CONTRACT_VERSION "shorthand.runtime.ai_runtime_execution_adapter.v1")
 set(SHORTHAND_CORE_FFI_ABI_VERSION "1.0.0")
@@ -181,6 +181,8 @@ set(SHORTHAND_RUNTIME_ABI_RENAMES
   short_greenai_record_measurement=shimpl_greenai_record_measurement
   short_ai_infer=shimpl_ai_infer
   short_ai_infer_f32=shimpl_ai_infer_f32
+  short_ai_prepare_handle=shimpl_ai_prepare_handle
+  short_ai_infer_f32_handle=shimpl_ai_infer_f32_handle
   short_ai_infer_legacy=shimpl_ai_infer_legacy
 )
 set_source_files_properties(

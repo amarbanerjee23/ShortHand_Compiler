@@ -51,6 +51,65 @@ public:
         profile={};
         return runIntoImpl<true,false>(input,output,output_elements,&profile);
     }
+    InferenceStatus runIntoFast(const float *input,std::size_t input_elements,
+                                float *output,std::size_t output_elements,
+                                const char **reason_out) override {
+        try {
+            if (!input || !output || input_elements!=in_.element_count || output_elements!=out_.element_count) {
+                if (reason_out) *reason_out="prepared_input_shape_or_dtype_mismatch";
+                return InferenceStatus::InvalidInput;
+            }
+            for (std::size_t i=0;i<input_elements;++i) {
+                if (!std::isfinite(input[i])) {
+                    if (reason_out) *reason_out="nonfinite_prepared_input";
+                    return InferenceStatus::InvalidInput;
+                }
+            }
+            auto input_tensor=Ort::Value::CreateTensor<float>(
+                memory_,const_cast<float *>(input),input_elements,
+                in_.shape.data(),in_.shape.size());
+            auto output_tensor=Ort::Value::CreateTensor<float>(
+                memory_,output,output_elements,out_.shape.data(),out_.shape.size());
+            const char *inputs[]={in_name_.c_str()}, *outputs[]={out_name_.c_str()};
+            {
+                SHORTHAND_PHASE_SCOPE(ort_run);
+                session_->Run(Ort::RunOptions{nullptr},inputs,&input_tensor,1,outputs,&output_tensor,1);
+            }
+            if (!output_tensor.IsTensor()) {
+                if (reason_out) *reason_out="prepared_output_not_tensor";
+                return InferenceStatus::RuntimeError;
+            }
+            auto info=output_tensor.GetTensorTypeAndShapeInfo();
+            if (info.GetElementType()!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+                info.GetElementCount()!=out_.element_count) {
+                if (reason_out) *reason_out="prepared_output_shape_or_dtype_mismatch";
+                return InferenceStatus::RuntimeError;
+            }
+            const std::size_t rank=info.GetDimensionsCount();
+            if (rank!=out_.shape.size()) {
+                if (reason_out) *reason_out="prepared_output_shape_or_dtype_mismatch";
+                return InferenceStatus::RuntimeError;
+            }
+            if (rank<=16) {
+                std::int64_t dims[16];
+                Ort::ThrowOnError(Ort::GetApi().GetDimensions(info,dims,rank));
+                for (std::size_t d=0;d<rank;++d) {
+                    if (dims[d]!=out_.shape[d]) {
+                        if (reason_out) *reason_out="prepared_output_shape_or_dtype_mismatch";
+                        return InferenceStatus::RuntimeError;
+                    }
+                }
+            } else if (!matchesOutputShape(info)) {
+                if (reason_out) *reason_out="prepared_output_shape_or_dtype_mismatch";
+                return InferenceStatus::RuntimeError;
+            }
+            if (reason_out) *reason_out="executed";
+            return InferenceStatus::Success;
+        } catch (...) {
+            if (reason_out) *reason_out="prepared_inference_exception";
+            return InferenceStatus::RuntimeError;
+        }
+    }
     InferenceResult runApplicationValidated(const TensorBuffer &input,const ApplicationValidatedInput &) override {
         return runImpl<false,true>(input,nullptr);
     }

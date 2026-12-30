@@ -19,6 +19,7 @@ class PreparedInferenceCache {
 public:
     void clear() { session_.reset(); snapshot_.clear(); candidate_snapshot_.clear(); model_=ModelSpec{}; }
     std::uint64_t preparations() const { return preparations_; }
+    PreparedInference *preparedSession() const { return session_.get(); }
 private:
     friend class AIRuntime;
     ModelSpec model_;
