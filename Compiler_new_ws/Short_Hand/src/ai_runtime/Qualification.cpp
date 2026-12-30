@@ -307,7 +307,6 @@ J qualifyWorkload(const QualificationConfiguration &c) {
     }
     const auto total=meter->end(all_start,1); auto plan=selectEnergyPlan(std::move(candidates),p); J serialized=makeJsonArray();
     for (std::size_t n=0;n<plan.candidates.size();++n) serialized.array.push_back(candidateJson(plan.candidates[n],training_records[n]));
-<<<<<<< HEAD
     J selected; if (plan.selected_candidate) selected=makeJsonNumber(*plan.selected_candidate, "nonfinite_report_value");
     return makeJsonObject({{"schema",makeJsonString("shorthand.ai.cpu_qualification.v1")},{"mode",makeJsonString(c.mode)},{"workload",makeJsonString(p.workload)},
         {"configuration_sha256",makeJsonString(c.configuration_sha256)},{"model_sha256",makeJsonString(c.model_sha256)},
@@ -323,27 +322,8 @@ J qualifyWorkload(const QualificationConfiguration &c) {
         {"synthetic_energy_test",makeJsonBoolean(false)},{"official_certification",makeJsonBoolean(false)},{"lowest_carbon_language_claim",makeJsonBoolean(false)},
         {"qualification_total_energy",measurementJson(total)},{"qualification_total_functional_unit",makeJsonString("qualification_run")},
         {"accounting_boundary",makeJsonString("qualification total includes preparation, warmup, validation, search and failed attempts; overlaps candidate windows; artifact acquisition/hash validation and report export excluded; no idle subtraction or amortization claim")},
-        {"peak_process_memory_bytes",makeJsonNumber(peakMemoryBytes(), "nonfinite_report_value")},{"memory_guard",makeJsonString("input/model limits and Linux process high-water check; controlled runner must also enforce an OS memory limit")},
+        {"peak_process_memory_bytes",makeJsonNumber(peakMemoryBytes(), "nonfinite_report_value")},{"memory_guard",makeJsonString("input/model limits and process peak memory check; controlled runner must also enforce an OS memory limit")},
         {"uncertainty_method",makeJsonString("instrument uncertainty plus twice sample standard deviation / mean; not a confidence interval")}});
-=======
-    J selected; if (plan.selected_candidate) selected=num(*plan.selected_candidate);
-    return obj({{"schema",str("shorthand.ai.cpu_qualification.v1")},{"mode",str(c.mode)},{"workload",str(p.workload)},
-        {"configuration_sha256",str(c.configuration_sha256)},{"model_sha256",str(c.model_sha256)},
-        {"hardware_sha256",str(hardwareFingerprint())},{"compiler_revision",str(SHORTHAND_QUALIFICATION_REVISION)},
-        {"precision",str(p.precision)},{"math_policy",str(p.math_policy)},{"device_policy",str(p.device_policy)},
-        {"functional_unit",str(p.functional_unit)},{"units_per_trial",num(p.units_per_trial)},{"quality_metric",str(p.quality_metric)},
-        {"dataset_class",str(c.mode=="training"?"synthetic_stripe_classification":"synthetic_inputs_no_task_accuracy")},
-        {"quality_scope",str("numerical equivalence or synthetic validation only; standard dataset accuracy and external certification remain pending")},
-        {"seed",num(c.seed)},{"warmups",num(p.warmups)},{"repetitions",num(p.repetitions)},{"trials",num(p.trials)},
-        {"inventory",inventory},{"accelerator_qualification",str("unavailable; CPU execution only")},
-        {"candidates",serialized},{"selected_candidate",selected},{"selection_reason",str(plan.selection_reason)},
-        {"comparative_energy_claim",flag(plan.comparative_energy_claim)},{"reduction_percent",num(plan.reduction_percent)},
-        {"synthetic_energy_test",flag(false)},{"official_certification",flag(false)},{"lowest_carbon_language_claim",flag(false)},
-        {"qualification_total_energy",measurementJson(total)},{"qualification_total_functional_unit",str("qualification_run")},
-        {"accounting_boundary",str("qualification total includes preparation, warmup, validation, search and failed attempts; overlaps candidate windows; artifact acquisition/hash validation and report export excluded; no idle subtraction or amortization claim")},
-        {"peak_process_memory_bytes",num(peakMemoryBytes())},{"memory_guard",str("input/model limits and process peak memory check; controlled runner must also enforce an OS memory limit")},
-        {"uncertainty_method",str("instrument uncertainty plus twice sample standard deviation / mean; not a confidence interval")}});
->>>>>>> origin/stitch/portable-ai-runtime-platform-layer-jm0-da80127f-2c53-4b41-9c16-1d31e99783bd
 }
 J executeQualifiedProfile(const QualificationConfiguration &c,const std::string &path,const std::string &trusted_sha256) {
     const auto r=readTrustedReport(path,trusted_sha256); validateProfile(c,r);
