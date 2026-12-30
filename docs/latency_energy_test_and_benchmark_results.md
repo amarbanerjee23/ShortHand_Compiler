@@ -1,8 +1,33 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Local, CMake, and Docker ONNX Runtime 1.30.0 auto-provisioning
+
+This PR updates build, onboarding, and container packaging infrastructure (`setup_build_infra.sh`, `CMakeLists.txt`, `Dockerfile`, and `README.md`) to auto-provision the pinned, SHA-256 verified ONNX Runtime 1.30.0 CPU SDK via `scripts/install_ci_onnxruntime_cpu.sh` while preserving deterministic offline fallback (`--no-onnx`, `-DSHORTHAND_AUTO_FETCH_ONNXRUNTIME=OFF`, unsupported host platforms) and existing `CI=true` / default CMake behavior (`SHORTHAND_ENABLE_ONNXRUNTIME=OFF`).
+
+No compiler codegen, runtime ABI, or benchmark workload behavior is modified. This change adds no new latency, energy, or power measurements and does not alter any performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+Verified locally across onboarding, CMake/CTest, container hardening/runtime, and CI policy gates:
+
+```bash
+bash setup_build_infra.sh
+bash setup_build_infra.sh --no-onnx
+bash setup_build_infra.sh --ci
+bash scripts/check_container_kubernetes_hardening.sh
+bash scripts/check_deployment_security_baseline.sh
+bash scripts/check_cmake_ctest_parity.sh
+bash scripts/check_no_mandatory_test_skips.sh
+bash scripts/check_pr_task_stability.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
