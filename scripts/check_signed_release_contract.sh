@@ -98,6 +98,24 @@ if [[ "$(grep -Fc 'environment: production-release' "${WORKFLOW}")" != 1 ]]; the
   exit 1
 fi
 
+extract_job_block() {
+  local job_name="$1"
+  awk -v job="${job_name}" '
+    $0 == "  " job ":" { capture=1; print; next }
+    capture && (/^  [A-Za-z0-9_-]+:/ || /^[^[:space:]#]/) { capture=0 }
+    capture { print }
+  ' "${WORKFLOW}"
+}
+
+for local_job in policy candidate release-policy-preflight publish; do
+  job_block="$(extract_job_block "${local_job}")"
+  [[ -n "${job_block}" ]] || { echo "error: release job block could not be isolated: ${local_job}" >&2; exit 1; }
+  if ! grep -Eq '^    timeout-minutes:[[:space:]]*[1-9][0-9]*([[:space:]]*(#.*)?)?$' <<<"${job_block}"; then
+    echo "error: release workflow job missing positive timeout-minutes: ${local_job}" >&2
+    exit 1
+  fi
+done
+
 python3 tests/packaging/test_cpu_release_candidates.py
 python3 tests/packaging/test_build_releases.py
 
