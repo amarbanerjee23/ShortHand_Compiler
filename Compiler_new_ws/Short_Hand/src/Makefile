@@ -318,9 +318,10 @@ sanitize:
 
 format-check:
 	@if ! command -v clang-format >/dev/null 2>&1; then \
-	  echo "warning: clang-format is not installed; format check is environment-limited"; \
+	  echo "error: clang-format is not installed" >&2; \
+	  exit 1; \
 	elif [ "$${CLANG_FORMAT_STRICT:-0}" = "1" ]; then \
 	  clang-format --dry-run --Werror main.cpp ast/*.h ast/*.cpp module/*.h module/*.cpp visitors/*.h visitors/*.cpp ai_runtime/*.h ai_runtime/*.cpp green_ai/*.cpp evidence/*.cpp runtime/*.h runtime/*.cpp semantic_ir/*.h; \
 	else \
-	  echo "clang-format available; set CLANG_FORMAT_STRICT=1 to enforce full legacy formatting"; \
+	  bash ../../../scripts/check_cpp_format.sh; \
 	fi

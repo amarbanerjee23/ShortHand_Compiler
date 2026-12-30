@@ -30,6 +30,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
 
       - name: Test Ubuntu package mirror failover
         run: bash tests/ci/test_install_ci_ubuntu_packages.sh
@@ -64,6 +66,8 @@ jobs:
           command -v llc
           command -v clang
           command -v clang++
+          command -v clang-format
+          command -v git-clang-format
           command -v cmake
           command -v ninja
           command -v base64
@@ -74,6 +78,7 @@ jobs:
           lli --version
           llc --version
           clang --version
+          clang-format --version
           cmake --version
           ninja --version
 
@@ -88,6 +93,19 @@ jobs:
           bash scripts/check_toolchain_platform_contract.sh
           bash tests/ci/test_toolchain_platform_contract_negative.sh
           bash tests/ci/test_cmake_ctest_parity_negative.sh
+
+      - name: Enforce diff-scoped C++ formatting
+        env:
+          SHORTHAND_FORMAT_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SHORTHAND_FORMAT_HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          base="${SHORTHAND_FORMAT_BASE_REF}"
+          if [[ -z "${base}" || "${base}" =~ ^0+$ ]]; then
+            base="$(git rev-parse HEAD^)"
+          fi
+          bash scripts/check_cpp_format.sh "${base}" "${SHORTHAND_FORMAT_HEAD_REF}"
+          bash tests/ci/test_check_cpp_format.sh
 
       - name: Setup build infrastructure
         run: bash setup_build_infra.sh
