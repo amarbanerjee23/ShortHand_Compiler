@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Fail fast on AI inference errors with plain guidance and demo ONNX fixture
+
+This change updates interpreter `run`-mode AI inference error handling (`Compiler_new_ws/Short_Hand/src/visitors/Interpreter.h`, `Compiler_new_ws/Short_Hand/src/visitors/Interpreter.cpp`), bundles a minimal 156-byte deterministic ONNX opset 13 float32 Identity fixture (`models/demo.onnx`), updates the documented AI examples (`ai_infer.short`, `ai_library_abstraction.short`, `README.md`), and adds the fail-fast regression suite (`tests/ai_runtime/test_interpreter_ai_fail_fast.sh` wired into `tests/run_language_tests.sh`).
+
+Hard AI inference failures in `short_hand <file> run` now route through `Interpreter::runtimeError` (`[SHD7030]` / `[SHD7004]`), emit structured diagnostics with plain-language explanations and concrete recovery steps to `stderr`, and exit with status `1`, while preserving raw `snake_case` tokens in C ABI/telemetry/qualification contracts and explicit `InferenceStatus::NotExecuted` fallback compatibility. This change touches interpreter diagnostics, examples, and tests only; it adds no latency, energy, or power measurements and makes no changes to compiler codegen hot paths, runtime ABI, or performance/production claims (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following local checks passed:
+
+```bash
+bash tests/ai_runtime/test_interpreter_ai_fail_fast.sh
+bash tests/ai_runtime/test_fallback.sh
+bash tests/integration/test_backend_failure_mode_matrix.sh
+bash tests/integration/test_production_backend_hardware_qualification.sh
+bash tests/run_language_tests.sh ai
+bash scripts/check_diagnostics_coverage_matrix.sh
+bash scripts/smoke_test.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
