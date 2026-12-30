@@ -1,8 +1,38 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Two-tier cross-OS CI parity, MLIR 18/22 verification, deterministic release bundles, and nightly deep gates
+
+This PR updates CI workflows, cross-OS qualification scripts, release packaging determinism, and nightly deep gates (`.github/workflows/ci.yml`, `.github/workflows/cpu-packages.yml`, `.github/workflows/nightly-deep-gates.yml`, `scripts/check_mlir_dialect.sh`, `scripts/check_mlir_lowering.sh`, `scripts/check_reproducible_builds.sh`, `scripts/prepare_release_bundle.sh`, and portable sanitizer/differential scripts). It changes no compiler optimization pass, runtime execution hot path, or benchmark claim.
+
+No physical watt-meter or RAPL joule measurement is added (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline contract, hygiene, determinism, sanitizer, and benchmark-report guards passed locally:
+
+```bash
+bash tests/ci/test_install_ci_ubuntu_packages.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_fuzz_safety_contract.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash tests/ci/test_cmake_ctest_parity_negative.sh
+bash scripts/check_action_pinning.sh
+bash scripts/check_no_mandatory_test_skips.sh
+bash scripts/check_external_security_policy.sh
+bash scripts/check_signed_release_contract.sh
+bash tests/release/test_release_bundle_tamper.sh
+SHORTHAND_MEMORY_SANITIZER_CXX=g++ bash scripts/check_runtime_memory_sanitizer.sh
+SHORTHAND_TSAN_CXX=g++ bash scripts/check_thread_sanitizer.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 

@@ -72,9 +72,11 @@ IMPL_RENAMES=(
   "${WORK_DIR}/memory_stress.o" "${WORK_DIR}/runtime_impl.o" "${WORK_DIR}/runtime_facade.o" \
   -o "${WORK_DIR}/runtime_memory_stress"
 
-ASAN_DETECT_LEAKS=1
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  ASAN_DETECT_LEAKS=0
+  # LeakSanitizer is unsupported on Darwin arm64; omit detect_leaks so ASan uses the platform default.
+  ASAN_OPTS="halt_on_error=1:strict_string_checks=1"
+else
+  ASAN_OPTS="detect_leaks=1:halt_on_error=1:strict_string_checks=1"
 fi
 
 run_with_timeout() {
@@ -97,7 +99,7 @@ except subprocess.TimeoutExpired:
 }
 
 set +e
-ASAN_OPTIONS="detect_leaks=${ASAN_DETECT_LEAKS}:halt_on_error=1:strict_string_checks=1" \
+ASAN_OPTIONS="${ASAN_OPTS}" \
 UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
   run_with_timeout 45 \
   "${WORK_DIR}/runtime_memory_stress" \
@@ -124,7 +126,7 @@ grep -Fq 'PASS runtime concurrency stress' /tmp/shorthand_runtime_memory_sanitiz
   "${SERVING_SRC}" "${SERVING_STRESS_SRC}" \
   -o "${WORK_DIR}/serving_memory_stress"
 set +e
-ASAN_OPTIONS="detect_leaks=${ASAN_DETECT_LEAKS}:halt_on_error=1:strict_string_checks=1" \
+ASAN_OPTIONS="${ASAN_OPTS}" \
 UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
   run_with_timeout 60 \
   "${WORK_DIR}/serving_memory_stress" \
