@@ -2,15 +2,25 @@
 from pathlib import Path
 import base64
 import os
+import platform
 import subprocess
 import sys
 import tempfile
 
 root, build, sdk = (Path(x).resolve() for x in sys.argv[1:4])
-compiler = build / "short_hand"
+sys_name = platform.system()
+is_windows = (sys_name == "Windows" or sys_name.startswith(("MINGW", "MSYS", "CYGWIN")))
+is_darwin = (sys_name == "Darwin")
+exe_suffix = ".exe" if is_windows else ""
+compiler = build / ("short_hand" + exe_suffix)
 clang = os.environ.get("SHORTHAND_LLVM_CLANG", "clang++")
 env = dict(os.environ)
-env["LD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
+if is_windows:
+    env["PATH"] = str(sdk / "lib") + os.pathsep + str(sdk / "bin") + os.pathsep + env.get("PATH", "")
+elif is_darwin:
+    env["DYLD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("DYLD_LIBRARY_PATH", "")
+else:
+    env["LD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
 env["ORT_DISABLE_TELEMETRY"] = "1"
 flags = (["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
          if os.environ.get("SHORTHAND_MLIR_SANITIZERS") == "ON" else [])
@@ -47,7 +57,7 @@ def execute(name, text, expected="", error=None):
         ir = work / (name + suffix)
         run(compiler, path, mode, "--output", ir)
         for level in ("-O0", "-O2"):
-            executable = work / (name + suffix + level)
+            executable = work / (name + suffix + level + exe_suffix)
             run(clang, ir, level, *flags, build / "libshorthand_runtime.a",
                 "-L", sdk / "lib", "-lonnxruntime", "-pthread", "-o", executable)
             result = run(executable, success=error is None)

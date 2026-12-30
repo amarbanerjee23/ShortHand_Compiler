@@ -72,10 +72,34 @@ IMPL_RENAMES=(
   "${WORK_DIR}/memory_stress.o" "${WORK_DIR}/runtime_impl.o" "${WORK_DIR}/runtime_facade.o" \
   -o "${WORK_DIR}/runtime_memory_stress"
 
+ASAN_DETECT_LEAKS=1
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  ASAN_DETECT_LEAKS=0
+fi
+
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  else
+    python3 -c '
+import subprocess, sys
+secs = int(sys.argv[1])
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=secs).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "${secs}" "$@"
+  fi
+}
+
 set +e
-ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:strict_string_checks=1" \
+ASAN_OPTIONS="detect_leaks=${ASAN_DETECT_LEAKS}:halt_on_error=1:strict_string_checks=1" \
 UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
-  timeout --signal=TERM --kill-after=2 45 \
+  run_with_timeout 45 \
   "${WORK_DIR}/runtime_memory_stress" \
   >/tmp/shorthand_runtime_memory_sanitizer.out \
   2>/tmp/shorthand_runtime_memory_sanitizer.err
@@ -100,9 +124,9 @@ grep -Fq 'PASS runtime concurrency stress' /tmp/shorthand_runtime_memory_sanitiz
   "${SERVING_SRC}" "${SERVING_STRESS_SRC}" \
   -o "${WORK_DIR}/serving_memory_stress"
 set +e
-ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:strict_string_checks=1" \
+ASAN_OPTIONS="detect_leaks=${ASAN_DETECT_LEAKS}:halt_on_error=1:strict_string_checks=1" \
 UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
-  timeout --signal=TERM --kill-after=2 60 \
+  run_with_timeout 60 \
   "${WORK_DIR}/serving_memory_stress" \
   >/tmp/shorthand_serving_memory_sanitizer.out \
   2>/tmp/shorthand_serving_memory_sanitizer.err

@@ -48,13 +48,42 @@ fail_case() {
   return 1
 }
 
-for command in timeout lli llc clang++; do
+EXE_SUFFIX=""
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+esac
+
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  else
+    python3 -c '
+import subprocess, sys
+secs = int(sys.argv[1])
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=secs).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "${secs}" "$@"
+  fi
+}
+
+for command in lli llc clang++; do
   command -v "${command}" >/dev/null 2>&1 || {
     write_failure infrastructure "${command}" "required tool missing"
     echo "error: semantic differential gate requires ${command}" >&2
     exit 1
   }
 done
+if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  write_failure infrastructure timeout "required timeout or python3 tool missing"
+  echo "error: semantic differential gate requires timeout, gtimeout, or python3" >&2
+  exit 1
+fi
 
 for file in \
   "${FIXTURE_DIR}/core_control.short" \
@@ -104,7 +133,7 @@ fi
 run_valid_interpreter() {
   local fixture="$1"
   local output="$2"
-  timeout --signal=TERM --kill-after=2 15 "${SHORT}" "${fixture}" run >"${output}" 2>"${output}.err" || {
+  run_with_timeout 15 "${SHORT}" "${fixture}" run >"${output}" 2>"${output}.err" || {
     cat "${output}.err" >&2 || true
     fail_case "$(basename "${fixture}")" interpreter "expected successful execution"
   }
@@ -117,9 +146,9 @@ run_valid_lli() {
   mkdir -p "${case_dir}"
   (
     cd "${case_dir}"
-    timeout --signal=TERM --kill-after=2 20 "${SHORT}" "${fixture}" compile-bc >compile.out 2>compile.err
+    run_with_timeout 20 "${SHORT}" "${fixture}" compile-bc >compile.out 2>compile.err
     [[ -s "$(basename "${fixture}" .short).bc" ]]
-    timeout --signal=TERM --kill-after=2 15 lli "$(basename "${fixture}" .short).bc" >"${output}" 2>"${output}.err"
+    run_with_timeout 15 lli "$(basename "${fixture}" .short).bc" >"${output}" 2>"${output}.err"
   ) || {
     cat "${case_dir}/compile.err" >&2 2>/dev/null || true
     cat "${output}.err" >&2 2>/dev/null || true
@@ -134,9 +163,9 @@ run_valid_native() {
   mkdir -p "${case_dir}"
   (
     cd "${case_dir}"
-    SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" timeout --signal=TERM --kill-after=2 30 \
+    SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 \
       "${SHORT}" "${fixture}" compile-native >compile.out 2>compile.err
-    timeout --signal=TERM --kill-after=2 15 "./$(basename "${fixture}" .short)" >"${output}" 2>"${output}.err"
+    run_with_timeout 15 "./$(basename "${fixture}" .short)${EXE_SUFFIX}" >"${output}" 2>"${output}.err"
   ) || {
     cat "${case_dir}/compile.err" >&2 2>/dev/null || true
     cat "${output}.err" >&2 2>/dev/null || true
@@ -189,7 +218,7 @@ expect_semantic_failure() {
   case_name="$(basename "${fixture}" .short)"
   for mode in run compile-bc compile-native; do
     local output="${WORK_DIR}/${case_name}.${mode}.semantic"
-    if SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" timeout --signal=TERM --kill-after=2 20 \
+    if SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 20 \
          "${SHORT}" "${fixture}" "${mode}" >"${output}.out" 2>"${output}.err"; then
       fail_case "${case_name}" "${mode}" "semantic-negative program unexpectedly succeeded"
       return 1
@@ -238,7 +267,7 @@ expect_runtime_failure() {
   case_name="$(basename "${fixture}" .short)"
 
   local interpreter="${WORK_DIR}/${case_name}.runtime.interpreter"
-  if timeout --signal=TERM --kill-after=2 15 "${SHORT}" "${fixture}" run >"${interpreter}.out" 2>"${interpreter}.err"; then
+  if run_with_timeout 15 "${SHORT}" "${fixture}" run >"${interpreter}.out" 2>"${interpreter}.err"; then
     fail_case "${case_name}" interpreter "runtime-negative program unexpectedly succeeded"
     return 1
   fi
@@ -252,13 +281,13 @@ expect_runtime_failure() {
   mkdir -p "${lli_dir}"
   (
     cd "${lli_dir}"
-    timeout --signal=TERM --kill-after=2 20 "${SHORT}" "${fixture}" compile-bc >compile.out 2>compile.err
+    run_with_timeout 20 "${SHORT}" "${fixture}" compile-bc >compile.out 2>compile.err
   ) || {
     cat "${lli_dir}/compile.err" >&2 || true
     fail_case "${case_name}" lli "runtime-negative fixture failed to compile"
     return 1
   }
-  if timeout --signal=TERM --kill-after=2 15 lli "${lli_dir}/${case_name}.bc" >"${lli_dir}/run.out" 2>"${lli_dir}/run.err"; then
+  if run_with_timeout 15 lli "${lli_dir}/${case_name}.bc" >"${lli_dir}/run.out" 2>"${lli_dir}/run.err"; then
     fail_case "${case_name}" lli "runtime-negative bitcode unexpectedly succeeded"
     return 1
   fi
@@ -272,14 +301,14 @@ expect_runtime_failure() {
   mkdir -p "${native_dir}"
   (
     cd "${native_dir}"
-    SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" timeout --signal=TERM --kill-after=2 30 \
+    SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 \
       "${SHORT}" "${fixture}" compile-native >compile.out 2>compile.err
   ) || {
     cat "${native_dir}/compile.err" >&2 || true
     fail_case "${case_name}" native "runtime-negative fixture failed to compile"
     return 1
   }
-  if timeout --signal=TERM --kill-after=2 15 "${native_dir}/${case_name}" >"${native_dir}/run.out" 2>"${native_dir}/run.err"; then
+  if run_with_timeout 15 "${native_dir}/${case_name}${EXE_SUFFIX}" >"${native_dir}/run.out" 2>"${native_dir}/run.err"; then
     fail_case "${case_name}" native "runtime-negative binary unexpectedly succeeded"
     return 1
   fi
