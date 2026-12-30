@@ -45,57 +45,73 @@ static vector<int64_t> parseShortShapeCsv(const string &csv)
     return shorthand::ai::parseShapeCsv(csv);
 }
 
-static string extractAIReasonToken(const string &raw)
-{
+static string extractAIReasonToken(const string &raw) {
     const std::size_t first = raw.find(':');
-    if (first == string::npos) return raw;
+    if (first == string::npos)
+        return raw;
     const std::size_t second = raw.find(':', first + 1);
-    if (second == string::npos) return raw;
+    if (second == string::npos)
+        return raw;
     return raw.substr(second + 1);
 }
 
-static string explainAIReason(const string &raw_reason)
-{
+static string explainAIReason(const string &raw_reason) {
     const string token = extractAIReasonToken(raw_reason);
     if (token == "backend_not_available") {
-        return "no compatible native AI backend (such as ONNX Runtime CPU) is available for this build or device policy. "
-               "Next step: rebuild with ONNXRUNTIME_ROOT=/path/to/onnxruntime (or enable SHORTHAND_ENABLE_ONNXRUNTIME) "
-               "and verify SHORTHAND_DEVICE_DENY and SHORTHAND_ALLOW_CPU_FALLBACK allow CPU execution.";
+        return "no compatible native AI backend (such as ONNX Runtime CPU) is available for this "
+               "build or device policy. "
+               "Next step: rebuild with ONNXRUNTIME_ROOT=/path/to/onnxruntime (or enable "
+               "SHORTHAND_ENABLE_ONNXRUNTIME) "
+               "and verify SHORTHAND_DEVICE_DENY and SHORTHAND_ALLOW_CPU_FALLBACK allow CPU "
+               "execution.";
     }
     if (token == "no_execution_ready_hardware_backend") {
-        return "no execution-ready hardware backend was found for this model (for example, ONNX Runtime CPU was not built in "
+        return "no execution-ready hardware backend was found for this model (for example, ONNX "
+               "Runtime CPU was not built in "
                "or the requested device is unavailable/denied). "
-               "Next step: build with ONNXRUNTIME_ROOT=/path/to/onnxruntime for Linux x86_64 CPU execution, "
-               "check SHORTHAND_DEVICE_DENY / SHORTHAND_DEVICE_OVERRIDE, or include `fallback` in `backend_preference`.";
+               "Next step: build with ONNXRUNTIME_ROOT=/path/to/onnxruntime for Linux x86_64 CPU "
+               "execution, "
+               "check SHORTHAND_DEVICE_DENY / SHORTHAND_DEVICE_OVERRIDE, or include `fallback` in "
+               "`backend_preference`.";
     }
     if (token == "backend_device_not_production_qualified") {
-        return "the selected backend/device is not production-qualified; ShortHand v1 only qualifies `onnxruntime_cpu` "
+        return "the selected backend/device is not production-qualified; ShortHand v1 only "
+               "qualifies `onnxruntime_cpu` "
                "on Linux x86_64 CPU hosts for production execution. "
-               "Next step: target `onnxruntime_cpu` on Linux x86_64, or set SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 "
+               "Next step: target `onnxruntime_cpu` on Linux x86_64, or set "
+               "SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 "
                "to opt into experimental unqualified hardware execution.";
     }
     if (token == "unknown_model") {
         return "the model referenced by `infer` has not been declared or executed yet. "
-               "Next step: declare `model <name> { ... };` before the `infer` statement and check that the model name matches.";
+               "Next step: declare `model <name> { ... };` before the `infer` statement and check "
+               "that the model name matches.";
     }
     if (token == "unknown_tensor") {
         return "the input tensor referenced by `infer` has not been declared or executed yet. "
-               "Next step: declare `tensor <name> <type> \"<shape>\";` before the `infer` statement and check that the tensor name matches.";
+               "Next step: declare `tensor <name> <type> \"<shape>\";` before the `infer` "
+               "statement and check that the tensor name matches.";
     }
     if (token == "missing_model_path") {
         return "the model file path is empty. "
-               "Next step: provide a valid `.onnx` model path (for example, `examples/models/demo_linear.onnx`).";
+               "Next step: provide a valid `.onnx` model path (for example, "
+               "`examples/models/demo_linear.onnx`).";
     }
     if (token == "input_shape_mismatch") {
         return "the input data element count does not match the declared tensor shape. "
-               "Next step: ensure the number of input values equals the product of the declared shape dimensions.";
+               "Next step: ensure the number of input values equals the product of the declared "
+               "shape dimensions.";
     }
     if (token.rfind("onnxruntime_exception:", 0) == 0) {
-        return "ONNX Runtime failed while loading or executing the model (" + token.substr(22) + "). "
-               "Next step: verify that the `.onnx` file exists, is readable, and matches the declared float32 input/output shapes.";
+        return "ONNX Runtime failed while loading or executing the model (" + token.substr(22) +
+               "). "
+               "Next step: verify that the `.onnx` file exists, is readable, and matches the "
+               "declared float32 input/output shapes.";
     }
-    return "AI inference failed (" + raw_reason + "). "
-           "Next step: verify the model path, tensor shapes, and backend configuration (for example, ONNXRUNTIME_ROOT).";
+    return "AI inference failed (" + raw_reason +
+           "). "
+           "Next step: verify the model path, tensor shapes, and backend configuration (for "
+           "example, ONNXRUNTIME_ROOT).";
 }
 
 static shorthand::ai::ModelSpec toModelSpec(const ModelDeclarationData &d)
@@ -436,39 +452,44 @@ int Interpreter::visit(AST_ASSIGNMENT_RULE *assignment_statement)
         auto &buf = tensorValues.at(str);
         const std::size_t idx = static_cast<std::size_t>(num);
         switch (buf.spec.element_type) {
-            case shorthand::ai::ElementType::Float32:
-                if(!std::isfinite(value.float_value) || std::abs(value.float_value)>std::numeric_limits<float>::max()) {
-                    runtimeError(assignment_statement,diag::RuntimeInvalidState,"tensor store is outside the finite FP32 range");
-                    return 1;
-                }
-                buf.f32_data.at(idx)=static_cast<float>(value.float_value);
-                return 0;
-            case shorthand::ai::ElementType::Int8:
-                if(value.int_value < -128 || value.int_value > 127) {
-                    runtimeError(assignment_statement,diag::RuntimeInvalidState,"tensor store is outside the int8 range [-128, 127]");
-                    return 1;
-                }
-                buf.i8_data.at(idx)=static_cast<std::int8_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::UInt8:
-                if(value.int_value < 0 || value.int_value > 255) {
-                    runtimeError(assignment_statement,diag::RuntimeInvalidState,"tensor store is outside the uint8 range [0, 255]");
-                    return 1;
-                }
-                buf.u8_data.at(idx)=static_cast<std::uint8_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::Int32:
-                buf.i32_data.at(idx)=static_cast<std::int32_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::Int64:
-                buf.i64_data.at(idx)=static_cast<std::int64_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::Bool:
-                buf.bool_data.at(idx)=static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
-                return 0;
-            default:
-                runtimeError(assignment_statement,diag::RuntimeInvalidState,"unsupported tensor element type for store");
+        case shorthand::ai::ElementType::Float32:
+            if (!std::isfinite(value.float_value) ||
+                std::abs(value.float_value) > std::numeric_limits<float>::max()) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the finite FP32 range");
                 return 1;
+            }
+            buf.f32_data.at(idx) = static_cast<float>(value.float_value);
+            return 0;
+        case shorthand::ai::ElementType::Int8:
+            if (value.int_value < -128 || value.int_value > 127) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the int8 range [-128, 127]");
+                return 1;
+            }
+            buf.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::UInt8:
+            if (value.int_value < 0 || value.int_value > 255) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the uint8 range [0, 255]");
+                return 1;
+            }
+            buf.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::Int32:
+            buf.i32_data.at(idx) = static_cast<std::int32_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::Int64:
+            buf.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::Bool:
+            buf.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
+            return 0;
+        default:
+            runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                         "unsupported tensor element type for store");
+            return 1;
         }
     }
     if (assignment_statement->variable->type == "array") {
@@ -662,35 +683,39 @@ int Interpreter::visit(AST_READ_RULE *read_statement)
             runtimeError(read_statement, diag::RuntimeInvalidState, "read failed to parse typed input");
             return 1;
         }
-        if (auto *tensor = dynamic_cast<AST_ARRAY_VARIABLE *>(variable); tensor && tensor->tensor_element) {
+        if (auto *tensor = dynamic_cast<AST_ARRAY_VARIABLE *>(variable);
+            tensor && tensor->tensor_element) {
             auto &buf = tensorValues.at(str);
             const std::size_t idx = static_cast<std::size_t>(num);
             switch (buf.spec.element_type) {
-                case shorthand::ai::ElementType::Float32:
-                    if (!std::isfinite(value.float_value) || std::abs(value.float_value) > std::numeric_limits<float>::max()) {
-                        runtimeError(read_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP32 range");
-                        return 1;
-                    }
-                    buf.f32_data.at(idx) = static_cast<float>(value.float_value);
-                    break;
-                case shorthand::ai::ElementType::Int8:
-                    buf.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
-                    break;
-                case shorthand::ai::ElementType::UInt8:
-                    buf.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
-                    break;
-                case shorthand::ai::ElementType::Int32:
-                    buf.i32_data.at(idx) = static_cast<std::int32_t>(value.int_value);
-                    break;
-                case shorthand::ai::ElementType::Int64:
-                    buf.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
-                    break;
-                case shorthand::ai::ElementType::Bool:
-                    buf.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
-                    break;
-                default:
-                    runtimeError(read_statement, diag::RuntimeInvalidState, "unsupported tensor element type for read");
+            case shorthand::ai::ElementType::Float32:
+                if (!std::isfinite(value.float_value) ||
+                    std::abs(value.float_value) > std::numeric_limits<float>::max()) {
+                    runtimeError(read_statement, diag::RuntimeInvalidState,
+                                 "tensor store is outside the finite FP32 range");
                     return 1;
+                }
+                buf.f32_data.at(idx) = static_cast<float>(value.float_value);
+                break;
+            case shorthand::ai::ElementType::Int8:
+                buf.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::UInt8:
+                buf.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::Int32:
+                buf.i32_data.at(idx) = static_cast<std::int32_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::Int64:
+                buf.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::Bool:
+                buf.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
+                break;
+            default:
+                runtimeError(read_statement, diag::RuntimeInvalidState,
+                             "unsupported tensor element type for read");
+                return 1;
             }
             continue;
         }
@@ -756,16 +781,16 @@ int Interpreter::visit(AST_AI_INFER_RULE *ai_infer)
     if (!runtime.loadModel(model_path)) {
         const string err = runtime.getLastError();
         runtimeError(ai_infer, diag::RuntimeInferenceFailure,
-                     "AI inference failed to load model `" + model_path + "` (" + err + "): " +
-                         explainAIReason(err));
+                     "AI inference failed to load model `" + model_path + "` (" + err +
+                         "): " + explainAIReason(err));
         return 1;
     }
     vector<float> output;
     if (!runtime.run(tensor, output)) {
         const string err = runtime.getLastError();
         runtimeError(ai_infer, diag::RuntimeInferenceFailure,
-                     "AI inference failed for model `" + model_path + "` (" + err + "): " +
-                         explainAIReason(err));
+                     "AI inference failed for model `" + model_path + "` (" + err +
+                         "): " + explainAIReason(err));
         return 1;
     }
     cout << "AI inference output:";
@@ -899,38 +924,39 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
             runtimeError(variable,diag::RuntimeInvalidState,"tensor declaration has not executed"); return 0;
         }
         const auto &buf = values->second;
-        if(num<0 || static_cast<std::size_t>(num)>=buf.elementCount()) {
+        if (num < 0 || static_cast<std::size_t>(num) >= buf.elementCount()) {
             runtimeError(variable,diag::RuntimeArrayBounds,"tensor index is outside bounds"); return 0;
         }
         const std::size_t idx = static_cast<std::size_t>(num);
         switch (buf.spec.element_type) {
-            case shorthand::ai::ElementType::Float32:
-                current_value=defaultValue(ShortType::Float);
-                current_value.float_value=buf.f32_data[idx];
-                return 0;
-            case shorthand::ai::ElementType::Int8:
-                current_value=defaultValue(ShortType::Int);
-                current_value.int_value=static_cast<IntValue>(buf.i8_data[idx]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::UInt8:
-                current_value=defaultValue(ShortType::Int);
-                current_value.int_value=static_cast<IntValue>(buf.u8_data[idx]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::Int32:
-                current_value=defaultValue(ShortType::Int);
-                current_value.int_value=static_cast<IntValue>(buf.i32_data[idx]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::Int64:
-                current_value=defaultValue(ShortType::Int);
-                current_value.int_value=static_cast<IntValue>(buf.i64_data[idx]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::Bool:
-                current_value=defaultValue(ShortType::Boolean);
-                current_value.int_value=buf.bool_data[idx] ? 1 : 0;
-                return current_value.int_value;
-            default:
-                runtimeError(variable,diag::RuntimeInvalidState,"unsupported tensor element type for read");
-                return 0;
+        case shorthand::ai::ElementType::Float32:
+            current_value = defaultValue(ShortType::Float);
+            current_value.float_value = buf.f32_data[idx];
+            return 0;
+        case shorthand::ai::ElementType::Int8:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(buf.i8_data[idx]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::UInt8:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(buf.u8_data[idx]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::Int32:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(buf.i32_data[idx]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::Int64:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(buf.i64_data[idx]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::Bool:
+            current_value = defaultValue(ShortType::Boolean);
+            current_value.int_value = buf.bool_data[idx] ? 1 : 0;
+            return current_value.int_value;
+        default:
+            runtimeError(variable, diag::RuntimeInvalidState,
+                         "unsupported tensor element type for read");
+            return 0;
         }
     }
     RuntimeValue value;
@@ -995,8 +1021,8 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
     aiTensors[n->data.name] = n->data;
     const auto &d=n->data;
     const auto et = shorthand::ai::parseElementType(d.element_type);
-    if(shorthand::ai::isSupportedCpuElementType(et) &&
-       !d.dynamic && d.total_elements>0 && d.total_elements<=16777216) {
+    if (shorthand::ai::isSupportedCpuElementType(et) && !d.dynamic && d.total_elements > 0 &&
+        d.total_elements <= 16777216) {
         shorthand::ai::TensorBuffer buf;
         buf.spec.name = d.name;
         buf.spec.element_type = et;
@@ -1004,38 +1030,38 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
         buf.spec.element_count = static_cast<std::size_t>(d.total_elements);
         const std::size_t count = static_cast<std::size_t>(d.total_elements);
         switch (et) {
-            case shorthand::ai::ElementType::Float32:
-                buf.f32_data.assign(count, 0.0f);
-                for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                    buf.f32_data[i] = static_cast<float>(d.values[i]);
-                break;
-            case shorthand::ai::ElementType::Int8:
-                buf.i8_data.assign(count, 0);
-                for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                    buf.i8_data[i] = static_cast<std::int8_t>(d.values[i]);
-                break;
-            case shorthand::ai::ElementType::UInt8:
-                buf.u8_data.assign(count, 0);
-                for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                    buf.u8_data[i] = static_cast<std::uint8_t>(d.values[i]);
-                break;
-            case shorthand::ai::ElementType::Int32:
-                buf.i32_data.assign(count, 0);
-                for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                    buf.i32_data[i] = static_cast<std::int32_t>(d.values[i]);
-                break;
-            case shorthand::ai::ElementType::Int64:
-                buf.i64_data.assign(count, 0);
-                for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                    buf.i64_data[i] = static_cast<std::int64_t>(d.values[i]);
-                break;
-            case shorthand::ai::ElementType::Bool:
-                buf.bool_data.assign(count, 0);
-                for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                    buf.bool_data[i] = static_cast<std::uint8_t>(d.values[i] != 0.0 ? 1 : 0);
-                break;
-            default:
-                break;
+        case shorthand::ai::ElementType::Float32:
+            buf.f32_data.assign(count, 0.0f);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                buf.f32_data[i] = static_cast<float>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::Int8:
+            buf.i8_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                buf.i8_data[i] = static_cast<std::int8_t>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::UInt8:
+            buf.u8_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                buf.u8_data[i] = static_cast<std::uint8_t>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::Int32:
+            buf.i32_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                buf.i32_data[i] = static_cast<std::int32_t>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::Int64:
+            buf.i64_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                buf.i64_data[i] = static_cast<std::int64_t>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::Bool:
+            buf.bool_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                buf.bool_data[i] = static_cast<std::uint8_t>(d.values[i] != 0.0 ? 1 : 0);
+            break;
+        default:
+            break;
         }
         tensorValues[d.name] = std::move(buf);
     }
@@ -1068,11 +1094,15 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
 
     bool typed = in_names.size() > 1 || out_names.size() > 1;
     for (const auto *d : n->input_declarations)
-        if (d && (d->initialized || d->accessed)) typed = true;
+        if (d && (d->initialized || d->accessed))
+            typed = true;
     for (const auto *d : n->output_declarations)
-        if (d && (d->initialized || d->accessed)) typed = true;
-    if (!typed && ((n->input_declaration && (n->input_declaration->initialized || n->input_declaration->accessed)) ||
-                   (n->output_declaration && (n->output_declaration->initialized || n->output_declaration->accessed)))) {
+        if (d && (d->initialized || d->accessed))
+            typed = true;
+    if (!typed && ((n->input_declaration &&
+                    (n->input_declaration->initialized || n->input_declaration->accessed)) ||
+                   (n->output_declaration &&
+                    (n->output_declaration->initialized || n->output_declaration->accessed)))) {
         typed = true;
     }
 
@@ -1084,13 +1114,15 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
         }
         for (const auto &in_name : in_names) {
             if (tensorValues.count(in_name) == 0) {
-                runtimeError(n, diag::RuntimeInvalidState, "inference input tensor declaration has not executed: " + in_name);
+                runtimeError(n, diag::RuntimeInvalidState,
+                             "inference input tensor declaration has not executed: " + in_name);
                 return 1;
             }
         }
         for (const auto &out_name : out_names) {
             if (tensorValues.count(out_name) == 0) {
-                runtimeError(n, diag::RuntimeInvalidState, "inference output tensor declaration has not executed: " + out_name);
+                runtimeError(n, diag::RuntimeInvalidState,
+                             "inference output tensor declaration has not executed: " + out_name);
                 return 1;
             }
         }
@@ -1108,14 +1140,17 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
         for (const auto &out_name : out_names) {
             model.outputs.push_back(tensorValues.at(out_name).spec);
         }
-        if (model.inputs.size() == 1) model.input = model.inputs[0];
-        if (model.outputs.size() == 1) model.output = model.outputs[0];
+        if (model.inputs.size() == 1)
+            model.input = model.inputs[0];
+        if (model.outputs.size() == 1)
+            model.output = model.outputs[0];
 
         shorthand::ai::AIRuntime runtime;
         auto result = runtime.inferMulti(model, inputs);
         if (result.status != shorthand::ai::InferenceStatus::Success ||
             result.outputs.size() != out_names.size()) {
-            runtimeError(n, diag::RuntimeInferenceFailure, "typed inference failed: " + result.reason);
+            runtimeError(n, diag::RuntimeInferenceFailure,
+                         "typed inference failed: " + result.reason);
             return 1;
         }
         // Validate all outputs before committing any output tensor
@@ -1129,9 +1164,11 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
                 return 1;
             }
             if (actual.spec.element_type == shorthand::ai::ElementType::Float32 &&
-                !std::all_of(actual.f32_data.begin(), actual.f32_data.end(), [](float v) { return std::isfinite(v); })) {
+                !std::all_of(actual.f32_data.begin(), actual.f32_data.end(),
+                             [](float v) { return std::isfinite(v); })) {
                 runtimeError(n, diag::RuntimeInferenceFailure,
-                             "typed inference produced non-finite FP32 output for tensor " + out_names[i]);
+                             "typed inference produced non-finite FP32 output for tensor " +
+                                 out_names[i]);
                 return 1;
             }
         }
@@ -1147,14 +1184,15 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
     auto tensorIt = aiTensors.find(n->input_name);
     if (modelIt == aiModels.end()) {
         runtimeError(n, diag::RuntimeInvalidState,
-                     "AI inference failed for unknown model `" + n->model_name + "` (unknown_model): " +
-                         explainAIReason("unknown_model"));
+                     "AI inference failed for unknown model `" + n->model_name +
+                         "` (unknown_model): " + explainAIReason("unknown_model"));
         return 1;
     }
     if (tensorIt == aiTensors.end()) {
         runtimeError(n, diag::RuntimeInvalidState,
                      "AI inference failed for model `" + n->model_name + "` with unknown tensor `" +
-                         n->input_name + "` (unknown_tensor): " + explainAIReason("unknown_tensor"));
+                         n->input_name +
+                         "` (unknown_tensor): " + explainAIReason("unknown_tensor"));
         return 1;
     }
     auto model = toModelSpec(modelIt->second);
@@ -1165,8 +1203,8 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
     input.spec.element_count = shorthand::ai::productOfShape(input.spec.shape);
     input.f32_data.assign(input.spec.element_count, 0.0f);
     cerr << "warning: untyped `infer` for model `" << n->model_name
-         << "` is using zero-filled placeholder input tensor `" << n->input_name
-         << "` (" << input.spec.element_count
+         << "` is using zero-filled placeholder input tensor `" << n->input_name << "` ("
+         << input.spec.element_count
          << " elements); initialize and access typed tensors to pass real input values.\n";
     shorthand::ai::AIRuntime runtime;
     auto result = runtime.infer(model, input);
@@ -1176,9 +1214,8 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
              << " provider=" << result.provider_name
              << " outputs=" << result.output_f32.size() << endl;
         cerr << "note: untyped `infer` discarded " << result.output_f32.size()
-             << " output element(s) for `" << n->output_name
-             << "`; declare and access `" << n->output_name
-             << "` as a typed tensor to inspect output values.\n";
+             << " output element(s) for `" << n->output_name << "`; declare and access `"
+             << n->output_name << "` as a typed tensor to inspect output values.\n";
     } else if (result.backend == shorthand::ai::BackendKind::Fallback ||
                result.status == shorthand::ai::InferenceStatus::NotExecuted) {
         cout << "AI inference fallback: model=" << n->model_name
@@ -1189,34 +1226,38 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
     } else {
         runtimeError(n, diag::RuntimeInferenceFailure,
                      "AI inference failed for model `" + n->model_name + "` on backend `" +
-                         result.backend_name + "` (" + result.reason + "): " + explainAIReason(result.reason));
+                         result.backend_name + "` (" + result.reason +
+                         "): " + explainAIReason(result.reason));
         return 1;
     }
     return 0;
 }
 
-int Interpreter::visit(AST_LOAD_TENSOR_STATEMENT *n)
-{
+int Interpreter::visit(AST_LOAD_TENSOR_STATEMENT *n) {
     auto valuesIt = tensorValues.find(n->tensor_name);
     if (valuesIt == tensorValues.end()) {
         runtimeError(n, diag::RuntimeInvalidState, "tensor declaration has not executed");
         return 1;
     }
     const RuntimeValue path_val = evaluate(n->path_expr);
-    if (runtime_failed) return 1;
+    if (runtime_failed)
+        return 1;
     std::string format;
     if (n->format_expr) {
         const RuntimeValue fmt_val = evaluate(n->format_expr);
-        if (runtime_failed) return 1;
+        if (runtime_failed)
+            return 1;
         format = fmt_val.string_value;
     }
     if (valuesIt->second.spec.element_type != shorthand::ai::ElementType::Float32) {
-        runtimeError(n, diag::RuntimeInvalidState, "load_tensor currently requires a float32 tensor");
+        runtimeError(n, diag::RuntimeInvalidState,
+                     "load_tensor currently requires a float32 tensor");
         return 1;
     }
     std::string error;
     if (!shorthand::runtime::loadTensorF32File(path_val.string_value, format,
-            valuesIt->second.f32_data.data(), valuesIt->second.f32_data.size(), error)) {
+                                               valuesIt->second.f32_data.data(),
+                                               valuesIt->second.f32_data.size(), error)) {
         runtimeError(n, diag::RuntimeInvalidState, error);
         return 1;
     }

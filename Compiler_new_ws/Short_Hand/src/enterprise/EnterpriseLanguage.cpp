@@ -348,9 +348,8 @@ bool validateSourceFile(const std::string &path,
 }
 
 void writeSummaryJson(const ValidationSummary &summary, std::ostream &out) {
-    out << "{\"schema\":\"" << kContractVersion << "\""
-        << ",\"namespace\":\"" << shorthand::util::jsonEscape(summary.namespace_name) << "\""
-        << ",\"types\":[";
+    out << "{\"schema\":\"" << kContractVersion << "\"" << ",\"namespace\":\""
+        << shorthand::util::jsonEscape(summary.namespace_name) << "\"" << ",\"types\":[";
     for (std::size_t i = 0; i < summary.canonical_types.size(); ++i) {
         if (i != 0U) out << ',';
         out << '"' << shorthand::util::jsonEscape(summary.canonical_types[i]) << '"';

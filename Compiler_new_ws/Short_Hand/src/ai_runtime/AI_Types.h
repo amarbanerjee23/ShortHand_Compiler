@@ -6,7 +6,18 @@
 
 namespace shorthand::ai {
 
-enum class ElementType { Float32, Float16, BFloat16, Int8, UInt8, Int4, Int32, Int64, Bool, Unknown };
+enum class ElementType {
+    Float32,
+    Float16,
+    BFloat16,
+    Int8,
+    UInt8,
+    Int4,
+    Int32,
+    Int64,
+    Bool,
+    Unknown
+};
 enum class ModelFormat { Onnx, TensorRTEngine, TorchScript, OpenVINOIR, GGUF, Unknown };
 enum class BackendKind { TensorRT, OnnxRuntimeTensorRT, OnnxRuntimeCUDA, OnnxRuntimeCPU, OpenVINO, LibTorch, LlamaCpp, Fallback };
 enum class InferenceStatus { Success, NotExecuted, BackendUnavailable, InvalidInput, RuntimeError };
@@ -57,20 +68,33 @@ struct TensorBuffer {
     std::size_t f32Size() const noexcept { return external_f32_bound ? external_f32_count : f32_data.size(); }
     std::size_t elementCount() const noexcept {
         switch (spec.element_type) {
-            case ElementType::Float32: return f32Size();
-            case ElementType::Int8: return i8_data.size();
-            case ElementType::UInt8: return u8_data.size();
-            case ElementType::Int32: return i32_data.size();
-            case ElementType::Int64: return i64_data.size();
-            case ElementType::Bool: return bool_data.size();
-            default: break;
+        case ElementType::Float32:
+            return f32Size();
+        case ElementType::Int8:
+            return i8_data.size();
+        case ElementType::UInt8:
+            return u8_data.size();
+        case ElementType::Int32:
+            return i32_data.size();
+        case ElementType::Int64:
+            return i64_data.size();
+        case ElementType::Bool:
+            return bool_data.size();
+        default:
+            break;
         }
-        if (hasF32()) return f32Size();
-        if (!i8_data.empty()) return i8_data.size();
-        if (!u8_data.empty()) return u8_data.size();
-        if (!i32_data.empty()) return i32_data.size();
-        if (!i64_data.empty()) return i64_data.size();
-        if (!bool_data.empty()) return bool_data.size();
+        if (hasF32())
+            return f32Size();
+        if (!i8_data.empty())
+            return i8_data.size();
+        if (!u8_data.empty())
+            return u8_data.size();
+        if (!i32_data.empty())
+            return i32_data.size();
+        if (!i64_data.empty())
+            return i64_data.size();
+        if (!bool_data.empty())
+            return bool_data.size();
         return 0;
     }
     bool hasData() const noexcept { return elementCount() > 0; }
@@ -92,13 +116,19 @@ struct ModelSpec {
     std::string quality_op;
     double quality_threshold = 0.0;
     std::vector<TensorSpec> effectiveInputs() const {
-        if (!inputs.empty()) return inputs;
-        if (!input.name.empty() || !input.shape.empty() || input.element_type != ElementType::Unknown) return {input};
+        if (!inputs.empty())
+            return inputs;
+        if (!input.name.empty() || !input.shape.empty() ||
+            input.element_type != ElementType::Unknown)
+            return {input};
         return {};
     }
     std::vector<TensorSpec> effectiveOutputs() const {
-        if (!outputs.empty()) return outputs;
-        if (!output.name.empty() || !output.shape.empty() || output.element_type != ElementType::Unknown) return {output};
+        if (!outputs.empty())
+            return outputs;
+        if (!output.name.empty() || !output.shape.empty() ||
+            output.element_type != ElementType::Unknown)
+            return {output};
         return {};
     }
 };

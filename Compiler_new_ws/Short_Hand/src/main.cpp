@@ -68,7 +68,12 @@ struct CliOptions {
 };
 
 static void print_usage() {
-    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file] [-O0|-O1|-O2|-O3] [-mcpu=<native|cpu>] [-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
+    fprintf(stderr, "Correct usage: short_hand filename "
+                    "[parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|"
+                    "compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-"
+                    "aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-"
+                    "migrate] [--output file] [-O0|-O1|-O2|-O3] [-mcpu=<native|cpu>] "
+                    "[-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
 }
 
 static bool parse_fp_contract_value(const std::string &val, IR_Generator::FpContractMode &out) {
@@ -141,7 +146,8 @@ static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::str
             }
             IR_Generator::FpContractMode mode{};
             if (!parse_fp_contract_value(argv[++i], mode)) {
-                error = std::string("Invalid -ffp-contract value '") + argv[i] + "'. Expected fast, on, or off.";
+                error = std::string("Invalid -ffp-contract value '") + argv[i] +
+                        "'. Expected fast, on, or off.";
                 return false;
             }
             opts.fp_contract = mode;
@@ -162,10 +168,14 @@ static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::str
 }
 
 static bool configure_ir_generator(IR_Generator &gen, const CliOptions &opts) {
-    if (opts.opt_level.has_value()) gen.setOptLevel(*opts.opt_level);
-    if (opts.mcpu.has_value()) gen.setTargetCpu(*opts.mcpu);
-    if (opts.mattr.has_value()) gen.setTargetFeatures(*opts.mattr);
-    if (opts.fp_contract.has_value()) gen.setFpContractMode(*opts.fp_contract);
+    if (opts.opt_level.has_value())
+        gen.setOptLevel(*opts.opt_level);
+    if (opts.mcpu.has_value())
+        gen.setTargetCpu(*opts.mcpu);
+    if (opts.mattr.has_value())
+        gen.setTargetFeatures(*opts.mattr);
+    if (opts.fp_contract.has_value())
+        gen.setFpContractMode(*opts.fp_contract);
     std::string target_err;
     if (!gen.validateTargetOptions(target_err)) {
         fprintf(stderr, "error: %s\n", target_err.c_str());
@@ -452,7 +462,8 @@ int main(int argc, char *argv[])
                 std::ofstream out(cli_opts.output_path, std::ios::binary);
                 out << generated.str();
                 if (!out.good()) { std::cerr << "Could not write MLIR compilation output\n"; return 1; }
-            } else std::cout << generated.str();
+            } else
+                std::cout << generated.str();
             return 0;
         }
     }
@@ -585,13 +596,15 @@ int main(int argc, char *argv[])
             if (cli_opts.has_output) {
                 std::ofstream out(cli_opts.output_path);
                 if (!out) {
-                    fprintf(stderr, "Could not open output file: %s\n", cli_opts.output_path.c_str());
+                    fprintf(stderr, "Could not open output file: %s\n",
+                            cli_opts.output_path.c_str());
                     return finish_with(1);
                 }
                 resolver.writePackageSbom(created_timestamp, out);
                 out << '\n';
                 if (!out.good()) {
-                    fprintf(stderr, "Could not write output file: %s\n", cli_opts.output_path.c_str());
+                    fprintf(stderr, "Could not write output file: %s\n",
+                            cli_opts.output_path.c_str());
                     return finish_with(1);
                 }
             } else {
@@ -633,8 +646,13 @@ int main(int argc, char *argv[])
         if (cli_opts.has_output) {
             std::ofstream out(cli_opts.output_path, std::ios::binary);
             out << generated.str();
-            if (!out.good()) { std::cerr << "Could not write MLIR compilation output: " << cli_opts.output_path << '\n'; return finish_with(1); }
-        } else std::cout << generated.str();
+            if (!out.good()) {
+                std::cerr << "Could not write MLIR compilation output: " << cli_opts.output_path
+                          << '\n';
+                return finish_with(1);
+            }
+        } else
+            std::cout << generated.str();
         return finish_with(0);
     }
 #endif
@@ -674,7 +692,8 @@ int main(int argc, char *argv[])
     else if(mode == "compile" || mode == "compile-veda")
     {
         IR_Generator c;
-        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
+        if (!configure_ir_generator(c, cli_opts))
+            return finish_with(1);
         if (mode == "compile-veda") c.enableVedaInputSpecialization();
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
@@ -688,7 +707,8 @@ int main(int argc, char *argv[])
     else if(mode == "compile-bc")
     {
         IR_Generator c;
-        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
+        if (!configure_ir_generator(c, cli_opts))
+            return finish_with(1);
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);
@@ -701,7 +721,8 @@ int main(int argc, char *argv[])
     {
         IR_Generator c;
         c.setNativeMode(true);
-        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
+        if (!configure_ir_generator(c, cli_opts))
+            return finish_with(1);
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);

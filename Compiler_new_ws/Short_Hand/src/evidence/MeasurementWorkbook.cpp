@@ -269,19 +269,28 @@ void writeJson(const std::string& path, const std::vector<Derived>& rows) {
         if (i) out << ',';
         const auto& d = rows[i];
         const auto& r = d.row;
-        out << "\n    {\"record_id\":\"" << shorthand::util::jsonEscape(r.record_id) << "\",\"component\":\"" << shorthand::util::jsonEscape(r.component)
-            << "\",\"source_kind\":\"" << shorthand::util::jsonEscape(r.source_kind) << "\",\"instrument_id\":\"" << shorthand::util::jsonEscape(r.instrument_id)
-            << "\",\"calibration_id\":\"" << shorthand::util::jsonEscape(r.calibration_id) << "\",\"calibration_date\":\"" << shorthand::util::jsonEscape(r.calibration_date)
-            << "\",\"measured_at\":\"" << shorthand::util::jsonEscape(r.measured_at) << "\",\"raw_energy_j\":" << r.raw_energy_j
-            << ",\"allocation_fraction\":" << r.allocation_fraction << ",\"allocated_it_energy_j\":" << d.allocated_it_j
-            << ",\"pue\":" << r.pue << ",\"facility_energy_kwh\":" << d.facility_kwh
-            << ",\"carbon_factor_gco2e_per_kwh\":" << r.carbon_factor << ",\"factor_source\":\"" << shorthand::util::jsonEscape(r.factor_source)
-            << "\",\"factor_date\":\"" << shorthand::util::jsonEscape(r.factor_date) << "\",\"carbon_kgco2e\":" << d.carbon_kg
-            << ",\"tariff_per_kwh\":" << r.tariff_per_kwh << ",\"tariff_currency\":\"" << shorthand::util::jsonEscape(r.tariff_currency)
-            << "\",\"tariff_source\":\"" << shorthand::util::jsonEscape(r.tariff_source) << "\",\"cost\":" << d.cost
-            << ",\"uncertainty_percent\":" << r.uncertainty_percent << ",\"uncertainty_kwh\":" << d.uncertainty_kwh
+        out << "\n    {\"record_id\":\"" << shorthand::util::jsonEscape(r.record_id)
+            << "\",\"component\":\"" << shorthand::util::jsonEscape(r.component)
+            << "\",\"source_kind\":\"" << shorthand::util::jsonEscape(r.source_kind)
+            << "\",\"instrument_id\":\"" << shorthand::util::jsonEscape(r.instrument_id)
+            << "\",\"calibration_id\":\"" << shorthand::util::jsonEscape(r.calibration_id)
+            << "\",\"calibration_date\":\"" << shorthand::util::jsonEscape(r.calibration_date)
+            << "\",\"measured_at\":\"" << shorthand::util::jsonEscape(r.measured_at)
+            << "\",\"raw_energy_j\":" << r.raw_energy_j
+            << ",\"allocation_fraction\":" << r.allocation_fraction
+            << ",\"allocated_it_energy_j\":" << d.allocated_it_j << ",\"pue\":" << r.pue
+            << ",\"facility_energy_kwh\":" << d.facility_kwh
+            << ",\"carbon_factor_gco2e_per_kwh\":" << r.carbon_factor << ",\"factor_source\":\""
+            << shorthand::util::jsonEscape(r.factor_source) << "\",\"factor_date\":\""
+            << shorthand::util::jsonEscape(r.factor_date) << "\",\"carbon_kgco2e\":" << d.carbon_kg
+            << ",\"tariff_per_kwh\":" << r.tariff_per_kwh << ",\"tariff_currency\":\""
+            << shorthand::util::jsonEscape(r.tariff_currency) << "\",\"tariff_source\":\""
+            << shorthand::util::jsonEscape(r.tariff_source) << "\",\"cost\":" << d.cost
+            << ",\"uncertainty_percent\":" << r.uncertainty_percent
+            << ",\"uncertainty_kwh\":" << d.uncertainty_kwh
             << ",\"uncertainty_carbon_kgco2e\":" << d.uncertainty_carbon_kg
-            << ",\"measurement_quality\":\"" << shorthand::util::jsonEscape(r.measurement_quality) << "\",\"data_quality\":\"" << shorthand::util::jsonEscape(r.data_quality)
+            << ",\"measurement_quality\":\"" << shorthand::util::jsonEscape(r.measurement_quality)
+            << "\",\"data_quality\":\"" << shorthand::util::jsonEscape(r.data_quality)
             << "\",\"evidence_ref\":\"" << shorthand::util::jsonEscape(r.evidence_ref) << "\"}";
     }
     out << "\n  ],\n"

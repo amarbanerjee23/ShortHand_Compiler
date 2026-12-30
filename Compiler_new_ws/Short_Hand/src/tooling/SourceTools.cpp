@@ -121,8 +121,8 @@ void addDiagnostic(std::vector<LintDiagnostic> &out,
 
 std::string formatSource(const std::string &source) {
     if (source.size() > kMaxSourceBytes) {
-        throw std::length_error("source size exceeds maximum " +
-                                std::to_string(kMaxSourceBytes) + " bytes");
+        throw std::length_error("source size exceeds maximum " + std::to_string(kMaxSourceBytes) +
+                                " bytes");
     }
 
     const std::string normalized = normalizeNewlines(source);
@@ -158,7 +158,8 @@ std::string formatSource(const std::string &source) {
 
         const std::size_t indentSpaces = static_cast<std::size_t>(targetDepth) * 4;
         const std::size_t lineBytes = indentSpaces + content.size() + 1;
-        if (lineBytes > kMaxFormattedBytes || totalFormattedBytes > kMaxFormattedBytes - lineBytes) {
+        if (lineBytes > kMaxFormattedBytes ||
+            totalFormattedBytes > kMaxFormattedBytes - lineBytes) {
             throw std::length_error("formatted output size exceeds maximum " +
                                     std::to_string(kMaxFormattedBytes) + " bytes");
         }
@@ -181,8 +182,8 @@ std::string formatSource(const std::string &source) {
 
 std::vector<LintDiagnostic> lintSource(const std::string &source) {
     if (source.size() > kMaxSourceBytes) {
-        throw std::length_error("source size exceeds maximum " +
-                                std::to_string(kMaxSourceBytes) + " bytes");
+        throw std::length_error("source size exceeds maximum " + std::to_string(kMaxSourceBytes) +
+                                " bytes");
     }
 
     std::vector<LintDiagnostic> diagnostics;
@@ -255,8 +256,7 @@ void writeDiagnosticsJson(const std::string &path,
         if (i != 0) out << ',';
         const LintDiagnostic &d = diagnostics[i];
         out << "{\"code\":\"" << shorthand::util::jsonEscape(d.code)
-            << "\",\"severity\":\"warning\",\"line\":" << d.line
-            << ",\"column\":" << d.column
+            << "\",\"severity\":\"warning\",\"line\":" << d.line << ",\"column\":" << d.column
             << ",\"message\":\"" << shorthand::util::jsonEscape(d.message)
             << "\",\"fixable\":" << (d.fixable ? "true" : "false") << '}';
     }

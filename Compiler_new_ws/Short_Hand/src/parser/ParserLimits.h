@@ -185,9 +185,7 @@ inline void emitParserGuardFailure(const char *source_path,
                                    int last_column) {
     if (detail::guard_state.emitted || !hasParserGuardFailure()) return;
     detail::guard_state.emitted = true;
-    const char *path = (source_path == nullptr || *source_path == '\0')
-                           ? "<input>"
-                           : source_path;
+    const char *path = (source_path == nullptr || *source_path == '\0') ? "<input>" : source_path;
     SourceRange range;
     range.begin.line = first_line;
     range.begin.column = first_column;
@@ -199,9 +197,7 @@ inline void emitParserGuardFailure(const char *source_path,
     }
     Diagnostics diagnostics;
     diagnostics.setSourceFile(path);
-    diagnostics.errorAtRange(range,
-                             parserGuardFailureCode(),
-                             parserGuardFailureMessage());
+    diagnostics.errorAtRange(range, parserGuardFailureCode(), parserGuardFailureMessage());
     diagnostics.print();
 }
 

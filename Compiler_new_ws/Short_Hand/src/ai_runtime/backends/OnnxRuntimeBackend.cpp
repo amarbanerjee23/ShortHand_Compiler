@@ -54,14 +54,16 @@ void attachTelemetry(InferenceResult &result, const TelemetryRecord &record) {
 #if SHORTHAND_HAS_ONNXRUNTIME
 std::shared_ptr<Ort::Env> ortEnv() {
     static const std::shared_ptr<Ort::Env> env = [] {
-        auto value = std::make_shared<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "shorthand_onnxruntime_cpu");
+        auto value =
+            std::make_shared<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "shorthand_onnxruntime_cpu");
         value->DisableTelemetryEvents();
         return value;
     }();
     return env;
 }
 
-std::string sessionInputName(Ort::Session &session, size_t index, Ort::AllocatorWithDefaultOptions &allocator) {
+std::string sessionInputName(Ort::Session &session, size_t index,
+                             Ort::AllocatorWithDefaultOptions &allocator) {
 #if ORT_API_VERSION >= 12
     auto allocated = session.GetInputNameAllocated(index, allocator);
     return allocated ? allocated.get() : "";
@@ -73,7 +75,8 @@ std::string sessionInputName(Ort::Session &session, size_t index, Ort::Allocator
 #endif
 }
 
-std::string sessionOutputName(Ort::Session &session, size_t index, Ort::AllocatorWithDefaultOptions &allocator) {
+std::string sessionOutputName(Ort::Session &session, size_t index,
+                              Ort::AllocatorWithDefaultOptions &allocator) {
 #if ORT_API_VERSION >= 12
     auto allocated = session.GetOutputNameAllocated(index, allocator);
     return allocated ? allocated.get() : "";
@@ -87,32 +90,46 @@ std::string sessionOutputName(Ort::Session &session, size_t index, Ort::Allocato
 
 ElementType elementTypeFromOrt(ONNXTensorElementDataType type) {
     switch (type) {
-        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT: return ElementType::Float32;
-        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8: return ElementType::Int8;
-        case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8: return ElementType::UInt8;
-        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32: return ElementType::Int32;
-        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64: return ElementType::Int64;
-        case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL: return ElementType::Bool;
-        default: return ElementType::Unknown;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT:
+        return ElementType::Float32;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8:
+        return ElementType::Int8;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8:
+        return ElementType::UInt8;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32:
+        return ElementType::Int32;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64:
+        return ElementType::Int64;
+    case ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL:
+        return ElementType::Bool;
+    default:
+        return ElementType::Unknown;
     }
 }
 
 ElementType effectiveBufferElementType(const TensorBuffer &buf) {
-    if (buf.spec.element_type != ElementType::Unknown) return buf.spec.element_type;
-    if (buf.hasF32()) return ElementType::Float32;
-    if (!buf.i8_data.empty()) return ElementType::Int8;
-    if (!buf.u8_data.empty()) return ElementType::UInt8;
-    if (!buf.i32_data.empty()) return ElementType::Int32;
-    if (!buf.i64_data.empty()) return ElementType::Int64;
-    if (!buf.bool_data.empty()) return ElementType::Bool;
+    if (buf.spec.element_type != ElementType::Unknown)
+        return buf.spec.element_type;
+    if (buf.hasF32())
+        return ElementType::Float32;
+    if (!buf.i8_data.empty())
+        return ElementType::Int8;
+    if (!buf.u8_data.empty())
+        return ElementType::UInt8;
+    if (!buf.i32_data.empty())
+        return ElementType::Int32;
+    if (!buf.i64_data.empty())
+        return ElementType::Int64;
+    if (!buf.bool_data.empty())
+        return ElementType::Bool;
     return ElementType::Unknown;
 }
 
 bool resolveInputBindingOrder(const std::vector<std::string> &session_names,
-                              const std::vector<TensorBuffer> &inputs,
-                              std::vector<size_t> &order) {
+                              const std::vector<TensorBuffer> &inputs, std::vector<size_t> &order) {
     const size_t n = session_names.size();
-    if (inputs.size() != n) return false;
+    if (inputs.size() != n)
+        return false;
     order.resize(n);
     std::unordered_map<std::string, size_t> by_name;
     for (size_t i = 0; i < n; ++i) {
@@ -135,15 +152,14 @@ bool resolveInputBindingOrder(const std::vector<std::string> &session_names,
         }
     }
     if (!all_named_match) {
-        for (size_t i = 0; i < n; ++i) order[i] = i;
+        for (size_t i = 0; i < n; ++i)
+            order[i] = i;
     }
     return true;
 }
 
-Ort::Value createTypedOrtTensor(const Ort::MemoryInfo &memory_info,
-                                const TensorBuffer &input,
-                                const std::vector<int64_t> &shape,
-                                ElementType expected_type,
+Ort::Value createTypedOrtTensor(const Ort::MemoryInfo &memory_info, const TensorBuffer &input,
+                                const std::vector<int64_t> &shape, ElementType expected_type,
                                 bool check_finite,
                                 std::vector<std::unique_ptr<bool[]>> &bool_scratch) {
     const ElementType actual_type = effectiveBufferElementType(input);
@@ -155,72 +171,73 @@ Ort::Value createTypedOrtTensor(const Ort::MemoryInfo &memory_info,
         throw std::runtime_error("onnxruntime_input_shape_mismatch");
     }
     switch (expected_type) {
-        case ElementType::Float32: {
-            if (input.f32Data() == nullptr || input.f32Size() != expected_count) {
-                throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
-            }
-            if (check_finite) {
-                const float *ptr = input.f32Data();
-                for (size_t i = 0; i < expected_count; ++i) {
-                    if (!std::isfinite(ptr[i])) throw std::runtime_error("nonfinite_float_input");
-                }
-            }
-            return Ort::Value::CreateTensor<float>(
-                memory_info, const_cast<float *>(input.f32Data()), expected_count,
-                shape.data(), shape.size());
+    case ElementType::Float32: {
+        if (input.f32Data() == nullptr || input.f32Size() != expected_count) {
+            throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
         }
-        case ElementType::Int8: {
-            if (input.i8_data.size() != expected_count) {
-                throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
+        if (check_finite) {
+            const float *ptr = input.f32Data();
+            for (size_t i = 0; i < expected_count; ++i) {
+                if (!std::isfinite(ptr[i]))
+                    throw std::runtime_error("nonfinite_float_input");
             }
-            return Ort::Value::CreateTensor<int8_t>(
-                memory_info, const_cast<int8_t *>(input.i8_data.data()), expected_count,
-                shape.data(), shape.size());
         }
-        case ElementType::UInt8: {
-            if (input.u8_data.size() != expected_count) {
-                throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
-            }
-            return Ort::Value::CreateTensor<uint8_t>(
-                memory_info, const_cast<uint8_t *>(input.u8_data.data()), expected_count,
-                shape.data(), shape.size());
+        return Ort::Value::CreateTensor<float>(memory_info, const_cast<float *>(input.f32Data()),
+                                               expected_count, shape.data(), shape.size());
+    }
+    case ElementType::Int8: {
+        if (input.i8_data.size() != expected_count) {
+            throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
         }
-        case ElementType::Int32: {
-            if (input.i32_data.size() != expected_count) {
-                throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
-            }
-            return Ort::Value::CreateTensor<int32_t>(
-                memory_info, const_cast<int32_t *>(input.i32_data.data()), expected_count,
-                shape.data(), shape.size());
+        return Ort::Value::CreateTensor<int8_t>(memory_info,
+                                                const_cast<int8_t *>(input.i8_data.data()),
+                                                expected_count, shape.data(), shape.size());
+    }
+    case ElementType::UInt8: {
+        if (input.u8_data.size() != expected_count) {
+            throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
         }
-        case ElementType::Int64: {
-            if (input.i64_data.size() != expected_count) {
-                throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
-            }
-            return Ort::Value::CreateTensor<int64_t>(
-                memory_info, const_cast<int64_t *>(input.i64_data.data()), expected_count,
-                shape.data(), shape.size());
+        return Ort::Value::CreateTensor<uint8_t>(memory_info,
+                                                 const_cast<uint8_t *>(input.u8_data.data()),
+                                                 expected_count, shape.data(), shape.size());
+    }
+    case ElementType::Int32: {
+        if (input.i32_data.size() != expected_count) {
+            throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
         }
-        case ElementType::Bool: {
-            if (input.bool_data.size() != expected_count) {
-                throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
-            }
-            auto buf = std::make_unique<bool[]>(expected_count);
-            for (size_t i = 0; i < expected_count; ++i) buf[i] = (input.bool_data[i] != 0);
-            bool *raw = buf.get();
-            bool_scratch.push_back(std::move(buf));
-            return Ort::Value::CreateTensor<bool>(
-                memory_info, raw, expected_count, shape.data(), shape.size());
+        return Ort::Value::CreateTensor<int32_t>(memory_info,
+                                                 const_cast<int32_t *>(input.i32_data.data()),
+                                                 expected_count, shape.data(), shape.size());
+    }
+    case ElementType::Int64: {
+        if (input.i64_data.size() != expected_count) {
+            throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
         }
-        default:
-            throw std::runtime_error("onnxruntime_unsupported_input_dtype");
+        return Ort::Value::CreateTensor<int64_t>(memory_info,
+                                                 const_cast<int64_t *>(input.i64_data.data()),
+                                                 expected_count, shape.data(), shape.size());
+    }
+    case ElementType::Bool: {
+        if (input.bool_data.size() != expected_count) {
+            throw std::runtime_error("onnxruntime_input_buffer_size_mismatch");
+        }
+        auto buf = std::make_unique<bool[]>(expected_count);
+        for (size_t i = 0; i < expected_count; ++i)
+            buf[i] = (input.bool_data[i] != 0);
+        bool *raw = buf.get();
+        bool_scratch.push_back(std::move(buf));
+        return Ort::Value::CreateTensor<bool>(memory_info, raw, expected_count, shape.data(),
+                                              shape.size());
+    }
+    default:
+        throw std::runtime_error("onnxruntime_unsupported_input_dtype");
     }
 }
 
-TensorBuffer extractTypedOrtTensor(const Ort::Value &value,
-                                   const std::string &name,
+TensorBuffer extractTypedOrtTensor(const Ort::Value &value, const std::string &name,
                                    bool check_finite) {
-    if (!value.IsTensor()) throw std::runtime_error("onnxruntime_output_not_tensor");
+    if (!value.IsTensor())
+        throw std::runtime_error("onnxruntime_output_not_tensor");
     auto type_info = value.GetTensorTypeAndShapeInfo();
     const ElementType elem_type = elementTypeFromOrt(type_info.GetElementType());
     if (elem_type == ElementType::Unknown) {
@@ -233,44 +250,46 @@ TensorBuffer extractTypedOrtTensor(const Ort::Value &value,
     out.spec.shape = type_info.GetShape();
     out.spec.element_count = count;
     switch (elem_type) {
-        case ElementType::Float32: {
-            const float *data = value.GetTensorData<float>();
-            if (check_finite) {
-                for (size_t i = 0; i < count; ++i) {
-                    if (!std::isfinite(data[i])) throw std::runtime_error("nonfinite_float_output");
-                }
+    case ElementType::Float32: {
+        const float *data = value.GetTensorData<float>();
+        if (check_finite) {
+            for (size_t i = 0; i < count; ++i) {
+                if (!std::isfinite(data[i]))
+                    throw std::runtime_error("nonfinite_float_output");
             }
-            out.f32_data.assign(data, data + count);
-            break;
         }
-        case ElementType::Int8: {
-            const int8_t *data = value.GetTensorData<int8_t>();
-            out.i8_data.assign(data, data + count);
-            break;
-        }
-        case ElementType::UInt8: {
-            const uint8_t *data = value.GetTensorData<uint8_t>();
-            out.u8_data.assign(data, data + count);
-            break;
-        }
-        case ElementType::Int32: {
-            const int32_t *data = value.GetTensorData<int32_t>();
-            out.i32_data.assign(data, data + count);
-            break;
-        }
-        case ElementType::Int64: {
-            const int64_t *data = value.GetTensorData<int64_t>();
-            out.i64_data.assign(data, data + count);
-            break;
-        }
-        case ElementType::Bool: {
-            const bool *data = value.GetTensorData<bool>();
-            out.bool_data.resize(count);
-            for (size_t i = 0; i < count; ++i) out.bool_data[i] = data[i] ? 1 : 0;
-            break;
-        }
-        default:
-            throw std::runtime_error("onnxruntime_output_unsupported_dtype");
+        out.f32_data.assign(data, data + count);
+        break;
+    }
+    case ElementType::Int8: {
+        const int8_t *data = value.GetTensorData<int8_t>();
+        out.i8_data.assign(data, data + count);
+        break;
+    }
+    case ElementType::UInt8: {
+        const uint8_t *data = value.GetTensorData<uint8_t>();
+        out.u8_data.assign(data, data + count);
+        break;
+    }
+    case ElementType::Int32: {
+        const int32_t *data = value.GetTensorData<int32_t>();
+        out.i32_data.assign(data, data + count);
+        break;
+    }
+    case ElementType::Int64: {
+        const int64_t *data = value.GetTensorData<int64_t>();
+        out.i64_data.assign(data, data + count);
+        break;
+    }
+    case ElementType::Bool: {
+        const bool *data = value.GetTensorData<bool>();
+        out.bool_data.resize(count);
+        for (size_t i = 0; i < count; ++i)
+            out.bool_data[i] = data[i] ? 1 : 0;
+        break;
+    }
+    default:
+        throw std::runtime_error("onnxruntime_output_unsupported_dtype");
     }
     return out;
 }
@@ -306,7 +325,8 @@ InferenceResult OnnxRuntimeBackend::infer(const ModelSpec &model, const TensorBu
     return inferMulti(model, {input});
 }
 
-InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std::vector<TensorBuffer> &inputs) {
+InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model,
+                                               const std::vector<TensorBuffer> &inputs) {
     InferenceResult r;
     r.backend = kind();
     r.backend_name = name();
@@ -314,7 +334,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
     TelemetryTimer telemetry_timer(name(), model.name.empty() ? stripQuotes(model.path) : model.name);
 
     size_t total_input_elements = 0;
-    for (const auto &in : inputs) total_input_elements += in.elementCount();
+    for (const auto &in : inputs)
+        total_input_elements += in.elementCount();
 
     if (inputs.empty()) {
         r.status = InferenceStatus::InvalidInput;
@@ -327,13 +348,15 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
         if (!validateInputMatchesShape(in)) {
             r.status = InferenceStatus::InvalidInput;
             r.reason = "input_shape_mismatch";
-            attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
             return r;
         }
         if (!in.hasData()) {
             r.status = InferenceStatus::InvalidInput;
             r.reason = "onnxruntime_cpu_missing_input_data";
-            attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
             return r;
         }
     }
@@ -341,7 +364,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
     if (model.format != ModelFormat::Onnx) {
         r.status = InferenceStatus::InvalidInput;
         r.reason = "onnxruntime_cpu_requires_onnx_model";
-        attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+        attachTelemetry(r,
+                        telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
         return r;
     }
 
@@ -351,7 +375,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
         if (model_path.empty()) {
             r.status = InferenceStatus::InvalidInput;
             r.reason = "missing_model_path";
-            attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
             return r;
         }
 
@@ -369,13 +394,15 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
         if (input_count == 0 || output_count == 0) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnx_model_missing_input_or_output";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
             return r;
         }
         if (inputs.size() != input_count) {
             r.status = InferenceStatus::InvalidInput;
             r.reason = "onnxruntime_input_count_mismatch";
-            attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
             return r;
         }
 
@@ -386,7 +413,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
             if (session_in_names[i].empty()) {
                 r.status = InferenceStatus::RuntimeError;
                 r.reason = "onnxruntime_failed_to_read_io_names";
-                attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+                attachTelemetry(
+                    r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
                 return r;
             }
             input_name_ptrs[i] = session_in_names[i].c_str();
@@ -399,7 +427,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
             if (session_out_names[i].empty()) {
                 r.status = InferenceStatus::RuntimeError;
                 r.reason = "onnxruntime_failed_to_read_io_names";
-                attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+                attachTelemetry(
+                    r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
                 return r;
             }
             output_name_ptrs[i] = session_out_names[i].c_str();
@@ -409,7 +438,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
         if (!resolveInputBindingOrder(session_in_names, inputs, binding_order)) {
             r.status = InferenceStatus::InvalidInput;
             r.reason = "onnxruntime_input_count_mismatch";
-            attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
             return r;
         }
 
@@ -425,7 +455,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
             if (expected_type == ElementType::Unknown) {
                 r.status = InferenceStatus::RuntimeError;
                 r.reason = "onnxruntime_unsupported_input_dtype";
-                attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+                attachTelemetry(
+                    r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
                 return r;
             }
             const auto expected_shape = type_info.GetShape();
@@ -433,34 +464,33 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
                 if (expected_shape.size() != bound.spec.shape.size()) {
                     r.status = InferenceStatus::InvalidInput;
                     r.reason = "onnxruntime_input_shape_mismatch";
-                    attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+                    attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason,
+                                                              total_input_elements, 0));
                     return r;
                 }
                 for (size_t d = 0; d < expected_shape.size(); ++d) {
                     if (expected_shape[d] > 0 && expected_shape[d] != bound.spec.shape[d]) {
                         r.status = InferenceStatus::InvalidInput;
                         r.reason = "onnxruntime_input_shape_mismatch";
-                        attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, total_input_elements, 0));
+                        attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason,
+                                                                  total_input_elements, 0));
                         return r;
                     }
                 }
             }
-            input_tensors.push_back(createTypedOrtTensor(
-                memory_info, bound, bound.spec.shape, expected_type, true, bool_scratch));
+            input_tensors.push_back(createTypedOrtTensor(memory_info, bound, bound.spec.shape,
+                                                         expected_type, true, bool_scratch));
         }
 
-        auto output_tensors = session.Run(
-            Ort::RunOptions{nullptr},
-            input_name_ptrs.data(),
-            input_tensors.data(),
-            input_tensors.size(),
-            output_name_ptrs.data(),
-            output_name_ptrs.size());
+        auto output_tensors =
+            session.Run(Ort::RunOptions{nullptr}, input_name_ptrs.data(), input_tensors.data(),
+                        input_tensors.size(), output_name_ptrs.data(), output_name_ptrs.size());
 
         if (output_tensors.size() != output_count) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_output_count_mismatch";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
             return r;
         }
 
@@ -468,7 +498,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
         if (!declared_outputs.empty() && declared_outputs.size() != output_count) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_output_count_mismatch";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+            attachTelemetry(
+                r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
             return r;
         }
 
@@ -476,13 +507,16 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
         r.outputs.reserve(output_count);
         size_t total_output_elements = 0;
         for (size_t j = 0; j < output_count; ++j) {
-            TensorBuffer out_buf = extractTypedOrtTensor(output_tensors[j], session_out_names[j], true);
+            TensorBuffer out_buf =
+                extractTypedOrtTensor(output_tensors[j], session_out_names[j], true);
             if (j < declared_outputs.size()) {
-                if (validateShape(declared_outputs[j].shape) && out_buf.spec.shape != declared_outputs[j].shape) {
+                if (validateShape(declared_outputs[j].shape) &&
+                    out_buf.spec.shape != declared_outputs[j].shape) {
                     r.status = InferenceStatus::RuntimeError;
                     r.reason = "onnxruntime_output_shape_mismatch";
                     r.outputs.clear();
-                    attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+                    attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason,
+                                                              total_input_elements, 0));
                     return r;
                 }
                 if (declared_outputs[j].element_type != ElementType::Unknown &&
@@ -490,7 +524,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
                     r.status = InferenceStatus::RuntimeError;
                     r.reason = "onnxruntime_output_dtype_mismatch";
                     r.outputs.clear();
-                    attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+                    attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason,
+                                                              total_input_elements, 0));
                     return r;
                 }
             }
@@ -504,24 +539,33 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model, const std
 
         r.status = InferenceStatus::Success;
         r.reason = "executed";
-        attachTelemetry(r, telemetry_timer.finish("success", r.reason, total_input_elements, total_output_elements));
-        r.evidence_json_fragment = "{\"runtime_backend\":\"onnxruntime_cpu\",\"provider\":\"CPUExecutionProvider\",\"inference_status\":\"success\",\"input_shape\":\"" + shapeToString(inputs.front().spec.shape) + "\",\"output_elements\":" + std::to_string(total_output_elements) + ",\"telemetry\":" + r.telemetry_json_fragment + "}";
+        attachTelemetry(r, telemetry_timer.finish("success", r.reason, total_input_elements,
+                                                  total_output_elements));
+        r.evidence_json_fragment =
+            "{\"runtime_backend\":\"onnxruntime_cpu\",\"provider\":\"CPUExecutionProvider\","
+            "\"inference_status\":\"success\",\"input_shape\":\"" +
+            shapeToString(inputs.front().spec.shape) +
+            "\",\"output_elements\":" + std::to_string(total_output_elements) +
+            ",\"telemetry\":" + r.telemetry_json_fragment + "}";
         return r;
     } catch (const Ort::Exception &ex) {
         r.status = InferenceStatus::RuntimeError;
         r.reason = std::string("onnxruntime_exception:") + ex.what();
-        attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+        attachTelemetry(r,
+                        telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
         return r;
     } catch (const std::exception &ex) {
         r.status = InferenceStatus::RuntimeError;
         r.reason = std::string("std_exception:") + ex.what();
-        attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
+        attachTelemetry(r,
+                        telemetry_timer.finish("runtime_error", r.reason, total_input_elements, 0));
         return r;
     }
 #else
     r.status = InferenceStatus::BackendUnavailable;
     r.reason = capabilities().unavailable_reason;
-    attachTelemetry(r, telemetry_timer.finish("backend_unavailable", r.reason, total_input_elements, 0));
+    attachTelemetry(
+        r, telemetry_timer.finish("backend_unavailable", r.reason, total_input_elements, 0));
     return r;
 #endif
 }

@@ -226,19 +226,21 @@ inline const WindowsAcceleratorProbeCache &cachedWindowsAcceleratorProbe() {
                 static const GUID kIidDxgiFactory1 = {
                     0x770aae78, 0xf26f, 0x4dba, {0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}};
                 IDXGIFactory1 *factory = nullptr;
-                if (SUCCEEDED(create_factory(kIidDxgiFactory1, reinterpret_cast<void **>(&factory))) &&
+                if (SUCCEEDED(
+                        create_factory(kIidDxgiFactory1, reinterpret_cast<void **>(&factory))) &&
                     factory != nullptr) {
                     for (UINT idx = 0;; ++idx) {
                         IDXGIAdapter1 *adapter = nullptr;
                         if (factory->EnumAdapters1(idx, &adapter) == DXGI_ERROR_NOT_FOUND) {
                             break;
                         }
-                        if (!adapter) continue;
+                        if (!adapter)
+                            continue;
                         DXGI_ADAPTER_DESC1 desc{};
                         if (SUCCEEDED(adapter->GetDesc1(&desc)) &&
                             (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
-                            const std::size_t vram_mb =
-                                static_cast<std::size_t>(desc.DedicatedVideoMemory / (1024ULL * 1024ULL));
+                            const std::size_t vram_mb = static_cast<std::size_t>(
+                                desc.DedicatedVideoMemory / (1024ULL * 1024ULL));
                             if (!result.gpu_detected) {
                                 result.gpu_detected = true;
                                 result.gpu_accessible = true;
@@ -275,13 +277,8 @@ inline const WindowsAcceleratorProbeCache &cachedWindowsAcceleratorProbe() {
 inline unsigned platformAcceleratorSignalBits() {
 #if defined(__linux__)
     constexpr std::array<const char *, 7> paths = {
-        "/dev/nvidia0",
-        "/dev/nvidiactl",
-        "/dev/kfd",
-        "/dev/dri/renderD128",
-        "/dev/accel0",
-        "/dev/accel/accel0",
-        "/dev/apex_0",
+        "/dev/nvidia0", "/dev/nvidiactl",    "/dev/kfd",    "/dev/dri/renderD128",
+        "/dev/accel0",  "/dev/accel/accel0", "/dev/apex_0",
     };
     unsigned bits = 0;
     for (std::size_t i = 0; i < paths.size(); ++i) {
@@ -293,15 +290,20 @@ inline unsigned platformAcceleratorSignalBits() {
 #elif defined(__APPLE__)
     const auto &probe = detail::cachedMacOSAcceleratorProbe();
     unsigned bits = 0;
-    if (probe.metal_gpu) bits |= (1U << 0);
-    if (probe.apple_silicon) bits |= (1U << 1);
-    if (probe.apple_ane_accessible) bits |= (1U << 2);
+    if (probe.metal_gpu)
+        bits |= (1U << 0);
+    if (probe.apple_silicon)
+        bits |= (1U << 1);
+    if (probe.apple_ane_accessible)
+        bits |= (1U << 2);
     return bits;
 #elif defined(_WIN32)
     const auto &probe = detail::cachedWindowsAcceleratorProbe();
     unsigned bits = 0;
-    if (probe.gpu_detected) bits |= (1U << 0);
-    if (probe.gpu_accessible) bits |= (1U << 1);
+    if (probe.gpu_detected)
+        bits |= (1U << 0);
+    if (probe.gpu_accessible)
+        bits |= (1U << 1);
     return bits;
 #else
     return 0;

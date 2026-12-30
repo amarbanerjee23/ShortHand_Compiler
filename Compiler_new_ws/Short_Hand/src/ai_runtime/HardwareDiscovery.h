@@ -96,9 +96,7 @@ inline bool environmentHasDeviceValue(const char *name) {
     return !value.empty() && value != "-1" && value != "none" && value != "void" && value != "false";
 }
 
-inline std::size_t hostMemoryMb() {
-    return platform::hostTotalMemoryMb();
-}
+inline std::size_t hostMemoryMb() { return platform::hostTotalMemoryMb(); }
 
 inline bool precisionSupported(const BackendCapabilities &capability, const std::string &precision) {
     if (precision.empty() || capability.supported_precisions.empty()) return true;
@@ -106,7 +104,8 @@ inline bool precisionSupported(const BackendCapabilities &capability, const std:
     const ElementType wanted_type = parseElementType(wanted);
     for (const auto &candidate : capability.supported_precisions) {
         if (normalize(candidate) == wanted) return true;
-        if (wanted_type != ElementType::Unknown && parseElementType(candidate) == wanted_type) return true;
+        if (wanted_type != ElementType::Unknown && parseElementType(candidate) == wanted_type)
+            return true;
     }
     return false;
 }
@@ -256,27 +255,35 @@ public:
                                      hardware_detail::environmentHasDeviceValue("CUDA_VISIBLE_DEVICES") ||
                                      hardware_detail::environmentTrue("SHORTHAND_GPU_DETECTED");
         const bool gpu_detected = native.gpu_detected || gpu_environment;
-        const bool gpu_accessible = native.gpu_accessible || hardware_detail::environmentTrue("SHORTHAND_GPU_ACCESSIBLE");
+        const bool gpu_accessible =
+            native.gpu_accessible || hardware_detail::environmentTrue("SHORTHAND_GPU_ACCESSIBLE");
         std::string gpu_provider = native.gpu_provider;
-        if (gpu_provider == "unknown" && hardware_detail::environmentHasDeviceValue("NVIDIA_VISIBLE_DEVICES")) {
+        if (gpu_provider == "unknown" &&
+            hardware_detail::environmentHasDeviceValue("NVIDIA_VISIBLE_DEVICES")) {
             gpu_provider = "nvidia";
         }
         std::string gpu_reason = gpu_accessible ? "accelerator_device_accessible_backend_probe_required" :
                                  (gpu_detected ? "accelerator_signal_detected_but_not_accessible" : "no_gpu_signal_detected");
-        devices.push_back({DeviceClass::GPU, "gpu:0", gpu_provider, gpu_detected, gpu_accessible, native.gpu_memory_mb, gpu_reason});
+        devices.push_back({DeviceClass::GPU, "gpu:0", gpu_provider, gpu_detected, gpu_accessible,
+                           native.gpu_memory_mb, gpu_reason});
 
         const bool tpu_environment = hardware_detail::environmentHasDeviceValue("TPU_NAME") ||
                                      hardware_detail::environmentHasDeviceValue("COLAB_TPU_ADDR") ||
                                      hardware_detail::environmentHasDeviceValue("XRT_TPU_CONFIG") ||
                                      hardware_detail::environmentTrue("SHORTHAND_TPU_DETECTED");
         const bool tpu_detected = native.tpu_detected || tpu_environment;
-        const bool tpu_accessible = native.tpu_accessible || hardware_detail::environmentTrue("SHORTHAND_TPU_ACCESSIBLE");
-        devices.push_back({DeviceClass::TPU, "tpu:0", native.tpu_provider, tpu_detected, tpu_accessible, 0,
-                           tpu_accessible ? "tpu_accessible_backend_probe_required" :
-                           (tpu_detected ? "tpu_signal_detected_but_not_accessible" : "no_tpu_signal_detected")});
+        const bool tpu_accessible =
+            native.tpu_accessible || hardware_detail::environmentTrue("SHORTHAND_TPU_ACCESSIBLE");
+        devices.push_back({DeviceClass::TPU, "tpu:0", native.tpu_provider, tpu_detected,
+                           tpu_accessible, 0,
+                           tpu_accessible ? "tpu_accessible_backend_probe_required"
+                                          : (tpu_detected ? "tpu_signal_detected_but_not_accessible"
+                                                          : "no_tpu_signal_detected")});
 
-        const bool npu_detected = native.npu_detected || hardware_detail::environmentTrue("SHORTHAND_NPU_DETECTED");
-        const bool npu_accessible = native.npu_accessible || hardware_detail::environmentTrue("SHORTHAND_NPU_ACCESSIBLE");
+        const bool npu_detected =
+            native.npu_detected || hardware_detail::environmentTrue("SHORTHAND_NPU_DETECTED");
+        const bool npu_accessible =
+            native.npu_accessible || hardware_detail::environmentTrue("SHORTHAND_NPU_ACCESSIBLE");
         const std::string npu_provider = native.npu_provider;
         devices.push_back({DeviceClass::NPU, "npu:0", npu_provider, npu_detected, npu_accessible, 0,
                            npu_accessible ? "npu_accessible_backend_probe_required" :
@@ -308,12 +315,12 @@ private:
     std::vector<HardwareDeviceCapability> devices_;
 };
 
-using HardwareRoutingPolicyEnvironmentState = std::array<std::string,6>;
+using HardwareRoutingPolicyEnvironmentState = std::array<std::string, 6>;
 
-inline constexpr std::array<const char *,6> hardwareRoutingPolicyEnvironmentNames() {
-    return {"SHORTHAND_DEVICE_PREFERENCE","SHORTHAND_DEVICE_OVERRIDE",
-            "SHORTHAND_DEVICE_DENY","SHORTHAND_ALLOW_CPU_FALLBACK",
-            "SHORTHAND_MIN_DEVICE_MEMORY_MB","SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE"};
+inline constexpr std::array<const char *, 6> hardwareRoutingPolicyEnvironmentNames() {
+    return {"SHORTHAND_DEVICE_PREFERENCE",    "SHORTHAND_DEVICE_OVERRIDE",
+            "SHORTHAND_DEVICE_DENY",          "SHORTHAND_ALLOW_CPU_FALLBACK",
+            "SHORTHAND_MIN_DEVICE_MEMORY_MB", "SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE"};
 }
 
 inline bool hardwareRoutingPolicyEnvironmentMatches(const HardwareRoutingPolicyEnvironmentState &state) {

@@ -8,9 +8,11 @@ namespace {
 enum class Message { Model,Graph,Node,Attribute,Tensor,Sparse,Training,Function };
 class Reader {
 public:
-    explicit Reader(const std::string &path,bool allow_non_fp32_mode):file(path,std::ios::binary),allow_non_fp32(allow_non_fp32_mode) {
-        if (!file) throw std::runtime_error("onnx_artifact_open_failed");
-    }
+  explicit Reader(const std::string &path, bool allow_non_fp32_mode)
+      : file(path, std::ios::binary), allow_non_fp32(allow_non_fp32_mode) {
+      if (!file)
+          throw std::runtime_error("onnx_artifact_open_failed");
+  }
     std::set<std::string> external;
     void message(Message type,std::uint64_t end,unsigned depth) {
         if (depth>64) fail();
@@ -22,11 +24,13 @@ public:
             if (wire==0) {
                 auto value=varint(end);
                 if (type==Message::Tensor && field==14) { if (value>1) fail(); external_location=value==1; }
-                if (type==Message::Tensor && field==2) {
-                    const bool fp32_compatible = (value==1 || value==6 || value==7 || value==9);
-                    const bool non_fp32_compatible = fp32_compatible || value==2 || value==3;
+                if (type == Message::Tensor && field == 2) {
+                    const bool fp32_compatible =
+                        (value == 1 || value == 6 || value == 7 || value == 9);
+                    const bool non_fp32_compatible = fp32_compatible || value == 2 || value == 3;
                     if (allow_non_fp32 ? !non_fp32_compatible : !fp32_compatible)
-                        throw std::runtime_error("qualification_model_contains_non_fp32_tensor_precision");
+                        throw std::runtime_error(
+                            "qualification_model_contains_non_fp32_tensor_precision");
                 }
                 continue;
             }
@@ -45,7 +49,8 @@ public:
             } else if (type==Message::Node && field==4) {
                 const auto op=text(size,limit);
                 if (!allow_non_fp32 &&
-                    (op=="QuantizeLinear" || op=="DequantizeLinear" || op.rfind("QLinear",0)==0 || op=="MatMulInteger" || op=="ConvInteger"))
+                    (op == "QuantizeLinear" || op == "DequantizeLinear" ||
+                     op.rfind("QLinear", 0) == 0 || op == "MatMulInteger" || op == "ConvInteger"))
                     throw std::runtime_error("qualification_model_contains_quantization");
             } else {
                 Message nested; bool visit=true;
@@ -80,18 +85,28 @@ public:
         }
     }
 private:
-    std::ifstream file; std::uint64_t position=0,fields=0; bool allow_non_fp32=false;
-    [[noreturn]] static void fail() { throw std::runtime_error("invalid_or_oversize_onnx_envelope"); }
-    std::uint64_t varint(std::uint64_t end) {
-        std::uint64_t value=0;
-        for (unsigned shift=0;shift<70;shift+=7) {
-            if (position>=end) fail();
-            int next=file.get(); if (next<0) fail(); ++position;
-            auto byte=static_cast<unsigned>(next); if (shift==63 && byte>1) fail();
-            value|=std::uint64_t(byte&127)<<shift; if (!(byte&128)) return value;
-        }
-        fail();
-    }
+  std::ifstream file;
+  std::uint64_t position = 0, fields = 0;
+  bool allow_non_fp32 = false;
+  [[noreturn]] static void fail() { throw std::runtime_error("invalid_or_oversize_onnx_envelope"); }
+  std::uint64_t varint(std::uint64_t end) {
+      std::uint64_t value = 0;
+      for (unsigned shift = 0; shift < 70; shift += 7) {
+          if (position >= end)
+              fail();
+          int next = file.get();
+          if (next < 0)
+              fail();
+          ++position;
+          auto byte = static_cast<unsigned>(next);
+          if (shift == 63 && byte > 1)
+              fail();
+          value |= std::uint64_t(byte & 127) << shift;
+          if (!(byte & 128))
+              return value;
+      }
+      fail();
+  }
     void skip(std::uint64_t size,std::uint64_t end) {
         if (size>end-position || size>std::uint64_t(std::numeric_limits<std::streamoff>::max())) fail();
         file.seekg(static_cast<std::streamoff>(size),std::ios::cur); if (!file) fail(); position+=size;
@@ -103,9 +118,12 @@ private:
     }
 };
 }
-std::set<std::string> inspectOnnxExternalFiles(const std::string &path,std::uint64_t maximum_bytes,bool allow_non_fp32) {
+std::set<std::string> inspectOnnxExternalFiles(const std::string &path, std::uint64_t maximum_bytes,
+                                               bool allow_non_fp32) {
     std::ifstream size(path,std::ios::binary|std::ios::ate); auto n=size.tellg();
     if (n<=0 || static_cast<std::uint64_t>(n)>maximum_bytes) throw std::runtime_error("onnx_model_size_limit");
-    Reader reader(path,allow_non_fp32); reader.message(Message::Model,static_cast<std::uint64_t>(n),0); return reader.external;
+    Reader reader(path, allow_non_fp32);
+    reader.message(Message::Model, static_cast<std::uint64_t>(n), 0);
+    return reader.external;
 }
 }

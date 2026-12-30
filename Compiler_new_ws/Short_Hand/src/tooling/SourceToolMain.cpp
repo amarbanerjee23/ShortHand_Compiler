@@ -16,7 +16,8 @@ void usage() {
 
 ReadStatus readFile(const std::string &path, std::string &content) {
     std::ifstream in(path, std::ios::binary);
-    if (!in) return ReadStatus::OpenOrReadError;
+    if (!in)
+        return ReadStatus::OpenOrReadError;
 
     content.clear();
     char chunk[65536];

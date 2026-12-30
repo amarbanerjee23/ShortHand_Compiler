@@ -89,8 +89,7 @@ public:
     }
 
     void writeJson(std::ostream &out) const {
-        out << "{\"schema\":\"shorthand.module.ast.v1\""
-            << ",\"language_version\":\"beta-0.3\""
+        out << "{\"schema\":\"shorthand.module.ast.v1\"" << ",\"language_version\":\"beta-0.3\""
             << ",\"source_path\":\"" << shorthand::util::jsonEscape(source_path_) << "\""
             << ",\"resolver_status\":\"not_resolved\"";
 
@@ -98,8 +97,9 @@ public:
         if (!has_package_) {
             out << "null";
         } else {
-            out << "{\"name\":\"" << shorthand::util::jsonEscape(package_name_) << "\",\"source_path\":\""
-                << shorthand::util::jsonEscape(source_path_) << "\",\"range\":";
+            out << "{\"name\":\"" << shorthand::util::jsonEscape(package_name_)
+                << "\",\"source_path\":\"" << shorthand::util::jsonEscape(source_path_)
+                << "\",\"range\":";
             writeRange(out, package_range_);
             out << "}";
         }
@@ -108,8 +108,9 @@ public:
         if (!has_module_) {
             out << "null";
         } else {
-            out << "{\"name\":\"" << shorthand::util::jsonEscape(module_name_) << "\",\"source_path\":\""
-                << shorthand::util::jsonEscape(source_path_) << "\",\"range\":";
+            out << "{\"name\":\"" << shorthand::util::jsonEscape(module_name_)
+                << "\",\"source_path\":\"" << shorthand::util::jsonEscape(source_path_)
+                << "\",\"range\":";
             writeRange(out, module_range_);
             out << "}";
         }

@@ -96,8 +96,8 @@ inline std::string canonicalJson(const Json &j,
         for (const auto &v : j.object) {
             if (out.size() > 1)
                 out += ',';
-            out += "\"" + shorthand::json::jsonEscape(v.first) + "\":" +
-                   canonicalJson(v.second, nonFiniteError, invalidKindError);
+            out += "\"" + shorthand::json::jsonEscape(v.first) +
+                   "\":" + canonicalJson(v.second, nonFiniteError, invalidKindError);
         }
         return out + '}';
     }

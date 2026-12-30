@@ -35,7 +35,7 @@ class TargetMachine;
 class MDNode;
 class Instruction;
 class BranchInst;
-}
+} // namespace llvm
 
 #include "../ai_runtime/AI_Types.h"
 #include "../ast/AST.h"
@@ -164,11 +164,13 @@ private:
     llvm::MDNode *getTBAATag(ShortType type, bool is_array);
     void attachTBAAMetadata(llvm::Instruction *inst, ShortType type, bool is_array);
     void attachLoopVectorizeMetadata(llvm::BranchInst *latch_br);
-    llvm::Value *emitFmaOrMulAdd(llvm::Value *lhs, llvm::Value *rhs, llvm::Value *acc, const llvm::Twine &name);
+    llvm::Value *emitFmaOrMulAdd(llvm::Value *lhs, llvm::Value *rhs, llvm::Value *acc,
+                                 const llvm::Twine &name);
 
     void resolveTargetCpuAndFeatures(std::string &cpu_out, std::string &features_out) const;
-    std::unique_ptr<llvm::TargetMachine> createConfiguredTargetMachine(
-        int opt_level, std::string &cpu_out, std::string &features_out) const;
+    std::unique_ptr<llvm::TargetMachine>
+    createConfiguredTargetMachine(int opt_level, std::string &cpu_out,
+                                  std::string &features_out) const;
     unsigned targetF64VectorWidth(llvm::Function *funct) const;
     int effectiveOptLevel(bool is_native) const;
 
@@ -188,70 +190,70 @@ private:
     static const int AND = 13;
     static const int UMINUS = 1;
 public:
-    enum class FpContractMode { Off, On, Fast };
+  enum class FpContractMode { Off, On, Fast };
 
-    IR_Generator();
-    void enableVedaInputSpecialization() { specialize_veda_input = true; }
-    void setNativeMode(bool enabled) { native_mode = enabled; }
-    void setOptLevel(int level) { cli_opt_level = level; }
-    void setTargetCpu(const std::string &cpu) { target_cpu = cpu; }
-    void setTargetFeatures(const std::string &features) { target_features = features; }
-    void setFpContractMode(FpContractMode mode);
-    bool hasExplicitOptLevel() const { return cli_opt_level.has_value(); }
-    int explicitOptLevel() const { return cli_opt_level.value_or(0); }
-    bool validateTargetOptions(std::string &error_out) const;
-    void optimizeModuleForNative();
-    virtual ~IR_Generator();
-    void dump();
-    bool dumpBitcode();
-    bool dumpNativeBinary();
-    bool addLibraryProgram(AST_PROGRAM *program);
-    llvm::Value * get_expression();
-    llvm::Value * get_condition();
-    void setModuleName(std::string mod_name);
-    std::string getModuleName(){ return this->module_name; }
-    llvm::Type * parseType(ShortType type);
+  IR_Generator();
+  void enableVedaInputSpecialization() { specialize_veda_input = true; }
+  void setNativeMode(bool enabled) { native_mode = enabled; }
+  void setOptLevel(int level) { cli_opt_level = level; }
+  void setTargetCpu(const std::string &cpu) { target_cpu = cpu; }
+  void setTargetFeatures(const std::string &features) { target_features = features; }
+  void setFpContractMode(FpContractMode mode);
+  bool hasExplicitOptLevel() const { return cli_opt_level.has_value(); }
+  int explicitOptLevel() const { return cli_opt_level.value_or(0); }
+  bool validateTargetOptions(std::string &error_out) const;
+  void optimizeModuleForNative();
+  virtual ~IR_Generator();
+  void dump();
+  bool dumpBitcode();
+  bool dumpNativeBinary();
+  bool addLibraryProgram(AST_PROGRAM *program);
+  llvm::Value *get_expression();
+  llvm::Value *get_condition();
+  void setModuleName(std::string mod_name);
+  std::string getModuleName() { return this->module_name; }
+  llvm::Type *parseType(ShortType type);
 
-    int visit(AST_PROGRAM * program);
-    int visit(AST_DATA_DECLARATION_BLOCK * decl_block);
-    int visit(AST_FUNCTION_LIST_RULE *functions);
-    int visit(AST_LOGIC_BLOCK * code_block);
-    int visit(AST_FUNCTION_RULE * function);
-    int visit(AST_FUNCTION_CALL_RULE * function_called);
-    int visit(AST_EXPRESSION_STATEMENT_RULE * expression_statement);
-    int visit(AST_ASSIGNMENT_RULE * assignment_statement);
-    int visit(AST_STATEMENTS_BLOCK * block_statement);
-    int visit(AST_IF_STATEMENT * if_statement);
-    int visit(AST_BREAK *);
-    int visit(AST_IF_ELSE_STATEMENT * ifelse_statement);
-    int visit(AST_FOR_LOOP_STATEMENT_RULE * for_statement);
-    int visit(AST_WHILE_LOOP_STATEMENT_RULE * while_statement);
-    int visit(AST_GOTO_STATEMENT_RULE * goto_statement);
-    int visit(AST_READ_RULE * read_statement);
-    int visit(AST_PRINT_RULE * print_statement);
-    int visit(AST_LABEL_RULE * label_statement);
-    int visit(AST_GREENAI_REPORT_RULE * greenai_report);
-    int visit(AST_AI_INFER_RULE * ai_infer);
-    int visit(AST_MODEL_DECLARATION *);
-    int visit(AST_TENSOR_DECLARATION *);
-    int visit(AST_GREENAI_CONTRACT *);
-    int visit(AST_GREENAI_MEASUREMENT *);
-    int visit(AST_C3ECO_DECLARATION *);
-    int visit(AST_INFER_STATEMENT *);
-    int visit(AST_LOAD_TENSOR_STATEMENT *);
-    int visit(AST_CONTINUE *);
-    int visit(AST_RETURN_STATEMENT *);
+  int visit(AST_PROGRAM *program);
+  int visit(AST_DATA_DECLARATION_BLOCK *decl_block);
+  int visit(AST_FUNCTION_LIST_RULE *functions);
+  int visit(AST_LOGIC_BLOCK *code_block);
+  int visit(AST_FUNCTION_RULE *function);
+  int visit(AST_FUNCTION_CALL_RULE *function_called);
+  int visit(AST_EXPRESSION_STATEMENT_RULE *expression_statement);
+  int visit(AST_ASSIGNMENT_RULE *assignment_statement);
+  int visit(AST_STATEMENTS_BLOCK *block_statement);
+  int visit(AST_IF_STATEMENT *if_statement);
+  int visit(AST_BREAK *);
+  int visit(AST_IF_ELSE_STATEMENT *ifelse_statement);
+  int visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
+  int visit(AST_WHILE_LOOP_STATEMENT_RULE *while_statement);
+  int visit(AST_GOTO_STATEMENT_RULE *goto_statement);
+  int visit(AST_READ_RULE *read_statement);
+  int visit(AST_PRINT_RULE *print_statement);
+  int visit(AST_LABEL_RULE *label_statement);
+  int visit(AST_GREENAI_REPORT_RULE *greenai_report);
+  int visit(AST_AI_INFER_RULE *ai_infer);
+  int visit(AST_MODEL_DECLARATION *);
+  int visit(AST_TENSOR_DECLARATION *);
+  int visit(AST_GREENAI_CONTRACT *);
+  int visit(AST_GREENAI_MEASUREMENT *);
+  int visit(AST_C3ECO_DECLARATION *);
+  int visit(AST_INFER_STATEMENT *);
+  int visit(AST_LOAD_TENSOR_STATEMENT *);
+  int visit(AST_CONTINUE *);
+  int visit(AST_RETURN_STATEMENT *);
 
-    int visit(AST_BINARY_EXPRESSION_RULE * binary_operator_expression);
-    int visit(AST_UNARY_EXPRESSION_RULE * unary_operator_expression);
+  int visit(AST_BINARY_EXPRESSION_RULE *binary_operator_expression);
+  int visit(AST_UNARY_EXPRESSION_RULE *unary_operator_expression);
 
-    int visit(AST_SIMPLE_VARIABLE * variable_single_int);
-    int visit(AST_ARRAY_VARIABLE * variable_array_int);
-    int visit(AST_LITERAL * int_literal);
-    int visit(AST_STRING_LITERAL * string_literal);
-    int visit(AST_BOOL_LITERAL *);
-    int visit(AST_FLOAT_LITERAL *);
-    int visit(AST_FUNCTION_CALL_EXPRESSION *);
+  int visit(AST_SIMPLE_VARIABLE *variable_single_int);
+  int visit(AST_ARRAY_VARIABLE *variable_array_int);
+  int visit(AST_LITERAL *int_literal);
+  int visit(AST_STRING_LITERAL *string_literal);
+  int visit(AST_BOOL_LITERAL *);
+  int visit(AST_FLOAT_LITERAL *);
+  int visit(AST_FUNCTION_CALL_EXPRESSION *);
 };
 
 #endif

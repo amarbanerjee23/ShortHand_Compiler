@@ -4,16 +4,30 @@ Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
 
-### Bound brace depth, source size, and formatted output size in SourceTools
+### Consolidated Stitch PRs (#151–#186, excluding #161 and #163)
 
-This change affects `shorthand_tool` (`Compiler_new_ws/Short_Hand/src/tooling/SourceTools.h`, `SourceTools.cpp`, `SourceToolMain.cpp`) and `scripts/check_formatter_linter.sh` only. It enforces explicit ceilings aligned with `ParserLimits.h` (`kMaxSourceBytes = 4 MiB`, `kMaxBraceDepth = 256`, `kMaxFormattedBytes = 16 MiB`), uses chunked bounded reads in `readFile`, and replaces per-line indentation string allocation in `lintSource` with an O(1)-memory prefix check so adversarial inputs cannot trigger quadratic heap allocation (CWE-400).
+This consolidated PR merges 34 completed feature, security, runtime, accessibility, and CI/workflow branches against `master` (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`), superseding PRs #151, #152, #153, #154, #155, #156, #157, #158, #159, #160, #162, #164, #165, #166, #167, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #178, #179, #180, #181, #182, #183, #184, #185, and #186 (explicitly excluding incomplete PR #161 and duplicate PR #163).
 
-Local validation built `shorthand_tool` with zero warnings under GCC (`-std=c++17 -O2 -Wall -Wextra -Wpedantic`), Clang (`-std=c++17 -O2 -Wall -Wextra -Wpedantic`), and GCC ASan+UBSan (`-fsanitize=address,undefined`). Verified existing `formatter_messy.short` -> `formatter_expected.short` formatting, idempotence, `shorthand.lint.v1` JSON diagnostics, exact `256`/`257` depth boundary, fast exit-code-`2` rejection without partial output for excessive brace nesting (`10000` `{` + `500` lines), oversized inputs (`> 4 MiB`), and formatted output amplification (`> 16 MiB` at depth `256`), plus edge cases (`> 256` `{` in strings/comments and excess `}`). This tooling security change adds no latency, energy, or power measurements and changes no compiler runtime behavior, performance claim, or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+Key consolidated areas validated locally:
+- **Compiler, parser, and language runtime**: Regenerated Flex/Bison grammar with zero shift/reduce or reduce/reduce conflicts; built all 101 CMake/Ninja targets in Release mode (`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`).
+- **Runtime ABI 1.1.0, C FFI safety, and lock-domain concurrency**: Combined typed CPU tensor I/O (`float32`/`int8`/`uint8`/`int32`/`int64`/`bool`), heap-backed large tensors (`load_tensor`), split lock domains, `FileFingerprint`-based `PreparedInferenceCache`, and `SHORTHAND_RUNTIME_NOEXCEPT` + `try/catch (...)` C FFI boundary guards.
+- **CTest suite**: 26/27 tests pass locally (including `ai_cpu_energy_qualification`, `runtime_production_packaging`, `prometheus_scrape_adapter`, `otlp_exporter_adapter`, `language_comprehensive`, `target_isa_and_metadata`, `language_differential_fuzzer`, and `large_tensors_and_bulk_loader`). The only non-passing local test is `mlir_dialect`, which requires optional `libmlir-18-dev`/`mlir-18-tools` (not installed in the sandbox; verified in GitHub Actions MLIR CI jobs).
+- **CI hygiene, formatting, linting, and accessibility**: Passed `scripts/check_action_pinning.sh` (90 pinned refs), `scripts/check_ci_status_hygiene.sh` (18 tests), `scripts/check_ubuntu_prerequisite_parity.sh` (17 packages across all 5 sources) + negative test, `scripts/check_signed_release_contract.sh`, `scripts/check_cpp_format.sh`, `tests/ci/test_check_cpp_format.sh`, `ruff check`, `scripts/generate_sota_comparison_graphs.py --check-a11y` (12 SVGs), `tests/tooling/test_fig6_svg_accessibility.py` (5/5), and `scripts/test_pr_benchmark_report.py` (6/6).
+
+No new physical watt-meter or RAPL joule measurements are introduced by this consolidation PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Physical energy measurements remain unavailable in uninstrumented sandbox environments and unchanged from the `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb` baseline.
 
 ```bash
-make -C Compiler_new_ws/Short_Hand/src/tooling clean all
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+ctest --test-dir build --output-on-failure -E mlir_dialect
+bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_ubuntu_prerequisite_parity.sh
+bash scripts/check_signed_release_contract.sh
+python3 scripts/generate_sota_comparison_graphs.py --check-a11y
+python3 -m unittest tests/tooling/test_fig6_svg_accessibility.py
 python3 scripts/test_pr_benchmark_report.py
-python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head HEAD
 ```
 
 ## Prior evidence from PR #150

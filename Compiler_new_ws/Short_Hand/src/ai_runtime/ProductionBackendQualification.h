@@ -22,7 +22,8 @@ inline bool productionBackendPlatformQualified(std::string_view os, std::string_
 }
 
 inline bool productionBackendPlatformQualified() {
-    return productionBackendPlatformQualified(platform::hostPlatformOs(), platform::hostPlatformArch());
+    return productionBackendPlatformQualified(platform::hostPlatformOs(),
+                                              platform::hostPlatformArch());
 }
 
 inline bool productionBackendDeviceQualified(BackendKind backend, DeviceClass device) {
@@ -90,27 +91,38 @@ inline HardwareRoute enforceProductionBackendQualification(HardwareRoute route) 
     return route;
 }
 
-inline std::string productionBackendHardwareSupportMatrixJson(std::string_view os, std::string_view arch) {
+inline std::string productionBackendHardwareSupportMatrixJson(std::string_view os,
+                                                              std::string_view arch) {
     const std::string platform_tuple = std::string(os) + "-" + std::string(arch);
     const std::string scope = platform_tuple + "-cpu-v1";
     const char *cpu_status = productionBackendPlatformQualified(os, arch)
                                  ? "production_supported_live_qualification_required"
                                  : "not_production_supported_unqualified_platform";
     return std::string("{\"schema\":\"") + kProductionBackendQualificationSchema +
-           "\",\"production_scope\":\"" + hardware_detail::jsonEscape(scope) + "\",\"rows\":["
+           "\",\"production_scope\":\"" + hardware_detail::jsonEscape(scope) +
+           "\",\"rows\":["
            "{\"backend\":\"onnxruntime_cpu\",\"device_class\":\"cpu\",\"platform\":\"" +
-           hardware_detail::jsonEscape(platform_tuple) + "\",\"status\":\"" + cpu_status + "\"},"
-           "{\"backend\":\"onnxruntime_cuda\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
-           "{\"backend\":\"onnxruntime_tensorrt\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
-           "{\"backend\":\"tensorrt\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
-           "{\"backend\":\"openvino\",\"device_class\":\"npu\",\"status\":\"not_production_supported_live_fixture_required\"},"
-           "{\"backend\":\"libtorch\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
-           "{\"backend\":\"llamacpp\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
-           "{\"backend\":\"none\",\"device_class\":\"tpu\",\"status\":\"not_production_supported_no_backend\"}]}";
+           hardware_detail::jsonEscape(platform_tuple) + "\",\"status\":\"" + cpu_status +
+           "\"},"
+           "{\"backend\":\"onnxruntime_cuda\",\"device_class\":\"gpu\",\"status\":\"not_production_"
+           "supported_live_fixture_required\"},"
+           "{\"backend\":\"onnxruntime_tensorrt\",\"device_class\":\"gpu\",\"status\":\"not_"
+           "production_supported_live_fixture_required\"},"
+           "{\"backend\":\"tensorrt\",\"device_class\":\"gpu\",\"status\":\"not_production_"
+           "supported_live_fixture_required\"},"
+           "{\"backend\":\"openvino\",\"device_class\":\"npu\",\"status\":\"not_production_"
+           "supported_live_fixture_required\"},"
+           "{\"backend\":\"libtorch\",\"device_class\":\"gpu\",\"status\":\"not_production_"
+           "supported_live_fixture_required\"},"
+           "{\"backend\":\"llamacpp\",\"device_class\":\"gpu\",\"status\":\"not_production_"
+           "supported_live_fixture_required\"},"
+           "{\"backend\":\"none\",\"device_class\":\"tpu\",\"status\":\"not_production_supported_"
+           "no_backend\"}]}";
 }
 
 inline std::string productionBackendHardwareSupportMatrixJson() {
-    return productionBackendHardwareSupportMatrixJson(platform::hostPlatformOs(), platform::hostPlatformArch());
+    return productionBackendHardwareSupportMatrixJson(platform::hostPlatformOs(),
+                                                      platform::hostPlatformArch());
 }
 
 } // namespace shorthand::ai

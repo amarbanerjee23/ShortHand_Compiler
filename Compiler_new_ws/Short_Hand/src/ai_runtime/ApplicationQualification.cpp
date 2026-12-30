@@ -22,7 +22,12 @@ namespace {
 using namespace shorthand::c3eco;
 using J=Json;
 using Clock=std::chrono::steady_clock;
-template<class T> J numbers(const std::vector<T> &v) { J j=makeJsonArray(); for (auto n:v) j.array.push_back(makeJsonNumber(n, "nonfinite_application_report")); return j; }
+template <class T> J numbers(const std::vector<T> &v) {
+    J j = makeJsonArray();
+    for (auto n : v)
+        j.array.push_back(makeJsonNumber(n, "nonfinite_application_report"));
+    return j;
+}
 unsigned integer(const J &j,const char *key,unsigned low,unsigned high) {
     double n=jsonNumber(j,key); require(n>=low && n<=high && std::floor(n)==n,"invalid_application_integer:"+std::string(key)); return static_cast<unsigned>(n);
 }
@@ -37,14 +42,18 @@ void textField(const std::string &s) {
     require(!s.empty() && s.size()<=1024,"invalid_application_provenance");
     for (unsigned char c:s) require(c>=32 && c!=127,"unsafe_application_provenance");
 }
-std::uint64_t memoryBytes() {
-    return platform::processPeakMemoryBytes();
-}
+std::uint64_t memoryBytes() { return platform::processPeakMemoryBytes(); }
 double milliseconds(Clock::time_point start) { return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); }
 J statistics(std::vector<double> v) {
     require(!v.empty(),"missing_application_timings"); auto d=summarize(v); std::sort(v.begin(),v.end());
-    return makeJsonObject({{"mean",makeJsonNumber(d.mean, "nonfinite_application_report")},{"median",makeJsonNumber(d.median, "nonfinite_application_report")},{"sample_standard_deviation",makeJsonNumber(d.standard_deviation, "nonfinite_application_report")},
-        {"p95",makeJsonNumber(v[static_cast<std::size_t>(std::ceil(.95*v.size()))-1], "nonfinite_application_report")},{"raw",numbers(v)}});
+    return makeJsonObject(
+        {{"mean", makeJsonNumber(d.mean, "nonfinite_application_report")},
+         {"median", makeJsonNumber(d.median, "nonfinite_application_report")},
+         {"sample_standard_deviation",
+          makeJsonNumber(d.standard_deviation, "nonfinite_application_report")},
+         {"p95", makeJsonNumber(v[static_cast<std::size_t>(std::ceil(.95 * v.size())) - 1],
+                                "nonfinite_application_report")},
+         {"raw", numbers(v)}});
 }
 }
 ApplicationConfiguration readApplicationConfiguration(const std::string &path) {
@@ -112,286 +121,301 @@ ClassificationApplication::ClassificationApplication(ApplicationConfiguration c)
     HardwareRoutingPolicy policy; policy.preference={DeviceClass::CPU}; policy.override_device=DeviceClass::CPU;
     AIRuntime runtime(std::make_shared<SystemHardwareProbe>(),policy); std::string error;
     InferenceConfiguration p;
-    p.threads=configuration_.threads;
-    p.graph_optimization=configuration_.graph_optimization;
-    p.telemetry_mode=configuration_.telemetry_mode;
+    p.threads = configuration_.threads;
+    p.graph_optimization = configuration_.graph_optimization;
+    p.telemetry_mode = configuration_.telemetry_mode;
     session_=runtime.prepare(configuration_.qualification.model,p,error); require(bool(session_),"application_prepare_failed:"+error);
-    const double lo=(limits.input_min-limits.offset)*limits.scale;
-    const double hi=(limits.input_max-limits.offset)*limits.scale;
-    normalization_guaranteed_finite_=
-        std::isfinite(lo) && std::isfinite(hi) &&
-        std::isfinite(static_cast<float>(lo)) && std::isfinite(static_cast<float>(hi));
-    input_min_f32_=static_cast<float>(limits.input_min);
-    input_max_f32_=static_cast<float>(limits.input_max);
-    scale_f32_=static_cast<float>(limits.scale);
-    int scale_exp=0;
-    exact_f32_scale_only_=
-        normalization_guaranteed_finite_ &&
-        limits.offset==0.0 &&
-        static_cast<double>(input_min_f32_)==limits.input_min &&
-        static_cast<double>(input_max_f32_)==limits.input_max &&
-        static_cast<double>(scale_f32_)==limits.scale &&
-        std::frexp(std::abs(limits.scale),&scale_exp)==0.5;
+    const double lo = (limits.input_min - limits.offset) * limits.scale;
+    const double hi = (limits.input_max - limits.offset) * limits.scale;
+    normalization_guaranteed_finite_ = std::isfinite(lo) && std::isfinite(hi) &&
+                                       std::isfinite(static_cast<float>(lo)) &&
+                                       std::isfinite(static_cast<float>(hi));
+    input_min_f32_ = static_cast<float>(limits.input_min);
+    input_max_f32_ = static_cast<float>(limits.input_max);
+    scale_f32_ = static_cast<float>(limits.scale);
+    int scale_exp = 0;
+    exact_f32_scale_only_ = normalization_guaranteed_finite_ && limits.offset == 0.0 &&
+                            static_cast<double>(input_min_f32_) == limits.input_min &&
+                            static_cast<double>(input_max_f32_) == limits.input_max &&
+                            static_cast<double>(scale_f32_) == limits.scale &&
+                            std::frexp(std::abs(limits.scale), &scale_exp) == 0.5;
 }
 std::string ClassificationApplication::runtimeVersion() const { return session_->runtimeVersion(); }
 namespace {
-template<unsigned K>
-void selectTopKFixed(const float *scores,std::size_t count,unsigned classes,
-                     unsigned *predictions_out,unsigned *top_k_out) {
-    for (std::size_t row=0;row<count;++row) {
-        const float *row_scores=scores+row*classes;
+template <unsigned K>
+void selectTopKFixed(const float *scores, std::size_t count, unsigned classes,
+                     unsigned *predictions_out, unsigned *top_k_out) {
+    for (std::size_t row = 0; row < count; ++row) {
+        const float *row_scores = scores + row * classes;
         float best_scores[K];
         unsigned best_indices[K];
-        for (unsigned j=0;j<K;++j) {
-            const float s=row_scores[j];
-            unsigned pos=j;
-            while (pos>0 && s>best_scores[pos-1]) {
-                best_scores[pos]=best_scores[pos-1];
-                best_indices[pos]=best_indices[pos-1];
+        for (unsigned j = 0; j < K; ++j) {
+            const float s = row_scores[j];
+            unsigned pos = j;
+            while (pos > 0 && s > best_scores[pos - 1]) {
+                best_scores[pos] = best_scores[pos - 1];
+                best_indices[pos] = best_indices[pos - 1];
                 --pos;
             }
-            best_scores[pos]=s;
-            best_indices[pos]=j;
+            best_scores[pos] = s;
+            best_indices[pos] = j;
         }
-        float threshold=best_scores[K-1];
-        for (unsigned j=K;j<classes;++j) {
-            const float s=row_scores[j];
-            if (s>threshold) {
-                unsigned pos=K-1;
-                while (pos>0 && s>best_scores[pos-1]) {
-                    best_scores[pos]=best_scores[pos-1];
-                    best_indices[pos]=best_indices[pos-1];
+        float threshold = best_scores[K - 1];
+        for (unsigned j = K; j < classes; ++j) {
+            const float s = row_scores[j];
+            if (s > threshold) {
+                unsigned pos = K - 1;
+                while (pos > 0 && s > best_scores[pos - 1]) {
+                    best_scores[pos] = best_scores[pos - 1];
+                    best_indices[pos] = best_indices[pos - 1];
                     --pos;
                 }
-                best_scores[pos]=s;
-                best_indices[pos]=j;
-                threshold=best_scores[K-1];
+                best_scores[pos] = s;
+                best_indices[pos] = j;
+                threshold = best_scores[K - 1];
             }
         }
-        predictions_out[row]=best_indices[0];
-        unsigned *row_top=top_k_out+row*K;
-        for (unsigned m=0;m<K;++m) row_top[m]=best_indices[m];
+        predictions_out[row] = best_indices[0];
+        unsigned *row_top = top_k_out + row * K;
+        for (unsigned m = 0; m < K; ++m)
+            row_top[m] = best_indices[m];
     }
 }
 
-void selectTopK(const float *scores,std::size_t count,unsigned classes,unsigned k,
-                unsigned *predictions_out,unsigned *top_k_out) {
-    if (k==1) {
-        for (std::size_t row=0;row<count;++row) {
-            const float *row_scores=scores+row*classes;
-            float best_score=row_scores[0];
-            unsigned best_idx=0;
-            for (unsigned j=1;j<classes;++j) {
-                const float s=row_scores[j];
-                const bool gt=s>best_score;
-                best_score=gt?s:best_score;
-                best_idx=gt?j:best_idx;
+void selectTopK(const float *scores, std::size_t count, unsigned classes, unsigned k,
+                unsigned *predictions_out, unsigned *top_k_out) {
+    if (k == 1) {
+        for (std::size_t row = 0; row < count; ++row) {
+            const float *row_scores = scores + row * classes;
+            float best_score = row_scores[0];
+            unsigned best_idx = 0;
+            for (unsigned j = 1; j < classes; ++j) {
+                const float s = row_scores[j];
+                const bool gt = s > best_score;
+                best_score = gt ? s : best_score;
+                best_idx = gt ? j : best_idx;
             }
-            predictions_out[row]=best_idx;
-            top_k_out[row]=best_idx;
+            predictions_out[row] = best_idx;
+            top_k_out[row] = best_idx;
         }
         return;
     }
-    if (k==2) {
-        for (std::size_t row=0;row<count;++row) {
-            const float *row_scores=scores+row*classes;
-            float s0=row_scores[0], s1=row_scores[1];
-            unsigned i0=0, i1=1;
-            if (s1>s0) { std::swap(s0,s1); std::swap(i0,i1); }
-            for (unsigned j=2;j<classes;++j) {
-                const float s=row_scores[j];
-                const bool gt1=s>s1;
-                const bool gt0=s>s0;
-                s1=gt0?s0:(gt1?s:s1);
-                i1=gt0?i0:(gt1?j:i1);
-                s0=gt0?s:s0;
-                i0=gt0?j:i0;
+    if (k == 2) {
+        for (std::size_t row = 0; row < count; ++row) {
+            const float *row_scores = scores + row * classes;
+            float s0 = row_scores[0], s1 = row_scores[1];
+            unsigned i0 = 0, i1 = 1;
+            if (s1 > s0) {
+                std::swap(s0, s1);
+                std::swap(i0, i1);
             }
-            predictions_out[row]=i0;
-            unsigned *row_top=top_k_out+row*2;
-            row_top[0]=i0; row_top[1]=i1;
+            for (unsigned j = 2; j < classes; ++j) {
+                const float s = row_scores[j];
+                const bool gt1 = s > s1;
+                const bool gt0 = s > s0;
+                s1 = gt0 ? s0 : (gt1 ? s : s1);
+                i1 = gt0 ? i0 : (gt1 ? j : i1);
+                s0 = gt0 ? s : s0;
+                i0 = gt0 ? j : i0;
+            }
+            predictions_out[row] = i0;
+            unsigned *row_top = top_k_out + row * 2;
+            row_top[0] = i0;
+            row_top[1] = i1;
         }
         return;
     }
-    if (k==3) {
-        for (std::size_t row=0;row<count;++row) {
-            const float *row_scores=scores+row*classes;
-            float s0=row_scores[0], s1=row_scores[1], s2=row_scores[2];
-            unsigned i0=0, i1=1, i2=2;
-            if (s1>s0) { std::swap(s0,s1); std::swap(i0,i1); }
-            if (s2>s1) {
-                std::swap(s1,s2); std::swap(i1,i2);
-                if (s1>s0) { std::swap(s0,s1); std::swap(i0,i1); }
+    if (k == 3) {
+        for (std::size_t row = 0; row < count; ++row) {
+            const float *row_scores = scores + row * classes;
+            float s0 = row_scores[0], s1 = row_scores[1], s2 = row_scores[2];
+            unsigned i0 = 0, i1 = 1, i2 = 2;
+            if (s1 > s0) {
+                std::swap(s0, s1);
+                std::swap(i0, i1);
             }
-            for (unsigned j=3;j<classes;++j) {
-                const float s=row_scores[j];
-                const bool gt2=s>s2;
-                const bool gt1=s>s1;
-                const bool gt0=s>s0;
-                s2=gt1?s1:(gt2?s:s2);
-                i2=gt1?i1:(gt2?j:i2);
-                s1=gt0?s0:(gt1?s:s1);
-                i1=gt0?i0:(gt1?j:i1);
-                s0=gt0?s:s0;
-                i0=gt0?j:i0;
+            if (s2 > s1) {
+                std::swap(s1, s2);
+                std::swap(i1, i2);
+                if (s1 > s0) {
+                    std::swap(s0, s1);
+                    std::swap(i0, i1);
+                }
             }
-            predictions_out[row]=i0;
-            unsigned *row_top=top_k_out+row*3;
-            row_top[0]=i0; row_top[1]=i1; row_top[2]=i2;
+            for (unsigned j = 3; j < classes; ++j) {
+                const float s = row_scores[j];
+                const bool gt2 = s > s2;
+                const bool gt1 = s > s1;
+                const bool gt0 = s > s0;
+                s2 = gt1 ? s1 : (gt2 ? s : s2);
+                i2 = gt1 ? i1 : (gt2 ? j : i2);
+                s1 = gt0 ? s0 : (gt1 ? s : s1);
+                i1 = gt0 ? i0 : (gt1 ? j : i1);
+                s0 = gt0 ? s : s0;
+                i0 = gt0 ? j : i0;
+            }
+            predictions_out[row] = i0;
+            unsigned *row_top = top_k_out + row * 3;
+            row_top[0] = i0;
+            row_top[1] = i1;
+            row_top[2] = i2;
         }
         return;
     }
-    if (k==4) { selectTopKFixed<4>(scores,count,classes,predictions_out,top_k_out); return; }
-    if (k<=8) {
+    if (k == 4) {
+        selectTopKFixed<4>(scores, count, classes, predictions_out, top_k_out);
+        return;
+    }
+    if (k <= 8) {
         float best_scores[8];
         unsigned best_indices[8];
-        for (std::size_t row=0;row<count;++row) {
-            const float *row_scores=scores+row*classes;
-            for (unsigned j=0;j<k;++j) {
-                const float s=row_scores[j];
-                unsigned pos=j;
-                while (pos>0 && s>best_scores[pos-1]) {
-                    best_scores[pos]=best_scores[pos-1];
-                    best_indices[pos]=best_indices[pos-1];
+        for (std::size_t row = 0; row < count; ++row) {
+            const float *row_scores = scores + row * classes;
+            for (unsigned j = 0; j < k; ++j) {
+                const float s = row_scores[j];
+                unsigned pos = j;
+                while (pos > 0 && s > best_scores[pos - 1]) {
+                    best_scores[pos] = best_scores[pos - 1];
+                    best_indices[pos] = best_indices[pos - 1];
                     --pos;
                 }
-                best_scores[pos]=s;
-                best_indices[pos]=j;
+                best_scores[pos] = s;
+                best_indices[pos] = j;
             }
-            float threshold=best_scores[k-1];
-            for (unsigned j=k;j<classes;++j) {
-                const float s=row_scores[j];
-                if (s>threshold) {
-                    unsigned pos=k-1;
-                    while (pos>0 && s>best_scores[pos-1]) {
-                        best_scores[pos]=best_scores[pos-1];
-                        best_indices[pos]=best_indices[pos-1];
+            float threshold = best_scores[k - 1];
+            for (unsigned j = k; j < classes; ++j) {
+                const float s = row_scores[j];
+                if (s > threshold) {
+                    unsigned pos = k - 1;
+                    while (pos > 0 && s > best_scores[pos - 1]) {
+                        best_scores[pos] = best_scores[pos - 1];
+                        best_indices[pos] = best_indices[pos - 1];
                         --pos;
                     }
-                    best_scores[pos]=s;
-                    best_indices[pos]=j;
-                    threshold=best_scores[k-1];
+                    best_scores[pos] = s;
+                    best_indices[pos] = j;
+                    threshold = best_scores[k - 1];
                 }
             }
-            predictions_out[row]=best_indices[0];
-            unsigned *row_top=top_k_out+row*k;
-            for (unsigned m=0;m<k;++m) row_top[m]=best_indices[m];
+            predictions_out[row] = best_indices[0];
+            unsigned *row_top = top_k_out + row * k;
+            for (unsigned m = 0; m < k; ++m)
+                row_top[m] = best_indices[m];
         }
         return;
     }
-    std::array<unsigned,256> order{};
-    const auto order_end=order.begin()+classes;
-    for (std::size_t row=0;row<count;++row) {
-        const float *row_scores=scores+row*classes;
-        std::iota(order.begin(),order_end,0);
-        std::partial_sort(order.begin(),order.begin()+k,order_end,[row_scores](unsigned a,unsigned b_label){
-            const float x=row_scores[a];
-            const float y=row_scores[b_label];
-            return x==y?a<b_label:x>y;
-        });
-        predictions_out[row]=order.front();
-        std::copy_n(order.begin(),k,top_k_out+row*k);
+    std::array<unsigned, 256> order{};
+    const auto order_end = order.begin() + classes;
+    for (std::size_t row = 0; row < count; ++row) {
+        const float *row_scores = scores + row * classes;
+        std::iota(order.begin(), order_end, 0);
+        std::partial_sort(order.begin(), order.begin() + k, order_end,
+                          [row_scores](unsigned a, unsigned b_label) {
+                              const float x = row_scores[a];
+                              const float y = row_scores[b_label];
+                              return x == y ? a < b_label : x > y;
+                          });
+        predictions_out[row] = order.front();
+        std::copy_n(order.begin(), k, top_k_out + row * k);
     }
 }
 
-template<bool Profiled>
-void classifyBatchAppend(const float *raw,std::size_t raw_size,TensorBuffer &input,
+template <bool Profiled>
+void classifyBatchAppend(const float *raw, std::size_t raw_size, TensorBuffer &input,
                          std::vector<float> &output_scratch,
                          std::unique_ptr<PreparedInferenceBinding> &binding,
-                         SampledTelemetry &telemetry,
-                         const PreparedInference *&bound_session,
+                         SampledTelemetry &telemetry, const PreparedInference *&bound_session,
                          std::size_t &configured_input_elements,
-                         std::size_t &configured_output_elements,
-                         bool &telemetry_configured,
-                         bool normalization_guaranteed_finite,
-                         bool exact_f32_scale_only,
-                         float input_min_f32,float input_max_f32,float scale_f32,
-                         const ApplicationConfiguration &c,
-                         PreparedInference &session,const ApplicationValidatedInput &validated_input,
-                         std::vector<float> &scores,std::vector<unsigned> &predictions,
-                         std::vector<unsigned> &top_k,ClassificationProfile *profile) {
+                         std::size_t &configured_output_elements, bool &telemetry_configured,
+                         bool normalization_guaranteed_finite, bool exact_f32_scale_only,
+                         float input_min_f32, float input_max_f32, float scale_f32,
+                         const ApplicationConfiguration &c, PreparedInference &session,
+                         const ApplicationValidatedInput &validated_input,
+                         std::vector<float> &scores, std::vector<unsigned> &predictions,
+                         std::vector<unsigned> &top_k, ClassificationProfile *profile) {
     Clock::time_point start{},prepared{},validated{},postprocess{};
     if constexpr (Profiled) start=Clock::now();
     const auto b=c.qualification.protocol.batch_size;
-    const auto expected_input_elements=std::size_t(b)*c.features;
-    const auto padded_score_count=std::size_t(b)*c.classes;
-    if (!(raw && raw_size && raw_size%c.features==0 && raw_size<=expected_input_elements))
+    const auto expected_input_elements = std::size_t(b) * c.features;
+    const auto padded_score_count = std::size_t(b) * c.classes;
+    if (!(raw && raw_size && raw_size % c.features == 0 && raw_size <= expected_input_elements))
         throw std::runtime_error("invalid_application_batch");
     const auto count=raw_size/c.features;
 
-    if (bound_session!=&session ||
-        configured_input_elements!=expected_input_elements ||
-        configured_output_elements!=padded_score_count ||
-        input.f32_data.size()!=expected_input_elements ||
-        output_scratch.size()!=padded_score_count) {
+    if (bound_session != &session || configured_input_elements != expected_input_elements ||
+        configured_output_elements != padded_score_count ||
+        input.f32_data.size() != expected_input_elements ||
+        output_scratch.size() != padded_score_count) {
         input.clearExternalF32();
-        input.spec=session.inputSpec();
-        input.f32_data.assign(expected_input_elements,0.0f);
-        output_scratch.assign(padded_score_count,0.0f);
-        binding=session.createBinding();
-        bound_session=&session;
-        configured_input_elements=expected_input_elements;
-        configured_output_elements=padded_score_count;
+        input.spec = session.inputSpec();
+        input.f32_data.assign(expected_input_elements, 0.0f);
+        output_scratch.assign(padded_score_count, 0.0f);
+        binding = session.createBinding();
+        bound_session = &session;
+        configured_input_elements = expected_input_elements;
+        configured_output_elements = padded_score_count;
         if (!telemetry_configured) {
-            telemetry=SampledTelemetry{};
-            telemetry.mode=c.telemetry_mode;
-            telemetry_configured=true;
+            telemetry = SampledTelemetry{};
+            telemetry.mode = c.telemetry_mode;
+            telemetry_configured = true;
         }
     }
 
-    float *input_data=input.f32_data.data();
-    const double input_min=c.input_min, input_max=c.input_max;
-    const double offset=c.offset, scale=c.scale;
+    float *input_data = input.f32_data.data();
+    const double input_min = c.input_min, input_max = c.input_max;
+    const double offset = c.offset, scale = c.scale;
     if (exact_f32_scale_only) {
-        unsigned bad=0;
-        for (std::size_t i=0;i<raw_size;++i) {
-            const float value=raw[i];
-            bad|=static_cast<unsigned>(!(value>=input_min_f32 && value<=input_max_f32));
-            input_data[i]=value*scale_f32;
+        unsigned bad = 0;
+        for (std::size_t i = 0; i < raw_size; ++i) {
+            const float value = raw[i];
+            bad |= static_cast<unsigned>(!(value >= input_min_f32 && value <= input_max_f32));
+            input_data[i] = value * scale_f32;
         }
-        if (bad) throw std::runtime_error("application_input_outside_range");
+        if (bad)
+            throw std::runtime_error("application_input_outside_range");
     } else if (normalization_guaranteed_finite) {
-        unsigned bad=0;
-        for (std::size_t i=0;i<raw_size;++i) {
-            const float value=raw[i];
-            bad|=static_cast<unsigned>(!(value>=input_min && value<=input_max));
-            input_data[i]=static_cast<float>((double(value)-offset)*scale);
+        unsigned bad = 0;
+        for (std::size_t i = 0; i < raw_size; ++i) {
+            const float value = raw[i];
+            bad |= static_cast<unsigned>(!(value >= input_min && value <= input_max));
+            input_data[i] = static_cast<float>((double(value) - offset) * scale);
         }
-        if (bad) throw std::runtime_error("application_input_outside_range");
+        if (bad)
+            throw std::runtime_error("application_input_outside_range");
     } else {
-        for (std::size_t i=0;i<raw_size;++i) {
-            const float value=raw[i];
-            if (!(value>=input_min && value<=input_max))
+        for (std::size_t i = 0; i < raw_size; ++i) {
+            const float value = raw[i];
+            if (!(value >= input_min && value <= input_max))
                 throw std::runtime_error("application_input_outside_range");
-            const float normalized=static_cast<float>((double(value)-offset)*scale);
+            const float normalized = static_cast<float>((double(value) - offset) * scale);
             if (!std::isfinite(normalized))
                 throw std::runtime_error("application_preprocessing_overflow");
-            input_data[i]=normalized;
+            input_data[i] = normalized;
         }
     }
     // A partial batch must never see a previous request's normalized tail.
-    if (raw_size<expected_input_elements)
-        std::fill(input_data+raw_size,input_data+expected_input_elements,0.0f);
+    if (raw_size < expected_input_elements)
+        std::fill(input_data + raw_size, input_data + expected_input_elements, 0.0f);
 
     const auto score_base=scores.size(), prediction_base=predictions.size(), top_base=top_k.size();
-    if (!(score_base==prediction_base*std::size_t(c.classes) &&
-          top_base==prediction_base*std::size_t(c.top_k)))
+    if (!(score_base == prediction_base * std::size_t(c.classes) &&
+          top_base == prediction_base * std::size_t(c.top_k)))
         throw std::runtime_error("misaligned_application_output_buffers");
-    const auto real_score_count=count*std::size_t(c.classes);
+    const auto real_score_count = count * std::size_t(c.classes);
     const auto real_top_count=count*std::size_t(c.top_k);
-    if (!(score_base<=262144 && real_score_count<=262144-score_base))
+    if (!(score_base <= 262144 && real_score_count <= 262144 - score_base))
         throw std::runtime_error("application_score_output_limit");
-    if (!(prediction_base<=100000 && count<=100000-prediction_base))
+    if (!(prediction_base <= 100000 && count <= 100000 - prediction_base))
         throw std::runtime_error("application_prediction_output_limit");
-    if (!(top_base<=262144 && real_top_count<=262144-top_base))
+    if (!(top_base <= 262144 && real_top_count <= 262144 - top_base))
         throw std::runtime_error("application_topk_output_limit");
     constexpr std::size_t workspace_limit=16U*1024U*1024U;
-    if (!(score_base<=workspace_limit && padded_score_count<=workspace_limit-score_base))
+    if (!(score_base <= workspace_limit && padded_score_count <= workspace_limit - score_base))
         throw std::runtime_error("application_output_workspace_limit");
 
     // Grow all capacities before changing any size. ORT writes into the
     // workspace-owned scratch buffer, avoiding zero-filling scores beforehand.
-    scores.reserve(score_base+real_score_count);
+    scores.reserve(score_base + real_score_count);
     predictions.reserve(prediction_base+count);
     top_k.reserve(top_base+real_top_count);
     struct Rollback {
@@ -411,41 +435,43 @@ void classifyBatchAppend(const float *raw,std::size_t raw_size,TensorBuffer &inp
     if constexpr (Profiled) prepared=Clock::now();
     PreparedInferenceProfile backend;
     std::string error_detail;
-    float *scratch=output_scratch.data();
-    const auto status=[&] {
+    float *scratch = output_scratch.data();
+    const auto status = [&] {
         if constexpr (Profiled)
-            return session.runApplicationValidatedBoundProfiled(
-                input,validated_input,scratch,padded_score_count,
-                binding.get(),backend,&error_detail,&telemetry);
+            return session.runApplicationValidatedBoundProfiled(input, validated_input, scratch,
+                                                                padded_score_count, binding.get(),
+                                                                backend, &error_detail, &telemetry);
         else
-            return session.runApplicationValidatedBound(
-                input,validated_input,scratch,padded_score_count,
-                binding.get(),&error_detail,&telemetry);
+            return session.runApplicationValidatedBound(input, validated_input, scratch,
+                                                        padded_score_count, binding.get(),
+                                                        &error_detail, &telemetry);
     }();
     if constexpr (Profiled) validated=Clock::now();
-    if (status.status!=InferenceStatus::Success) {
-        const std::string detail=!error_detail.empty()
-            ? error_detail
-            : (status.reason_code?std::string(status.reason_code):std::string("runtime_error"));
-        throw std::runtime_error("application_inference_failed:"+detail);
+    if (status.status != InferenceStatus::Success) {
+        const std::string detail = !error_detail.empty()
+                                       ? error_detail
+                                       : (status.reason_code ? std::string(status.reason_code)
+                                                             : std::string("runtime_error"));
+        throw std::runtime_error("application_inference_failed:" + detail);
     }
-    if (status.output_elements!=padded_score_count)
+    if (status.output_elements != padded_score_count)
         throw std::runtime_error("application_output_count_mismatch");
-    unsigned nonfinite=0;
-    for (std::size_t i=0;i<padded_score_count;++i) {
-        const float v=scratch[i];
-        nonfinite|=static_cast<unsigned>(!(v-v==0.0f));
+    unsigned nonfinite = 0;
+    for (std::size_t i = 0; i < padded_score_count; ++i) {
+        const float v = scratch[i];
+        nonfinite |= static_cast<unsigned>(!(v - v == 0.0f));
     }
-    if (nonfinite) throw std::runtime_error("nonfinite_application_output");
+    if (nonfinite)
+        throw std::runtime_error("nonfinite_application_output");
 
     // Padded output was validated above but is not a functional unit and must
     // not escape into the report/application result.
-    scores.insert(scores.end(),scratch,scratch+real_score_count);
+    scores.insert(scores.end(), scratch, scratch + real_score_count);
     if constexpr (Profiled) postprocess=Clock::now();
     predictions.resize(prediction_base+count);
     top_k.resize(top_base+real_top_count);
-    selectTopK(scratch,count,c.classes,c.top_k,
-               predictions.data()+prediction_base,top_k.data()+top_base);
+    selectTopK(scratch, count, c.classes, c.top_k, predictions.data() + prediction_base,
+               top_k.data() + top_base);
     if constexpr (Profiled) {
         const auto end=Clock::now();
         auto ns=[](Clock::time_point a,Clock::time_point b_time) {
@@ -488,12 +514,13 @@ void ClassificationApplication::classifyAppend(const float *raw,std::size_t size
                                                std::vector<float> &scores,std::vector<unsigned> &predictions,
                                                std::vector<unsigned> &top_k) const {
     const ApplicationValidatedInput validated_input;
-    classifyBatchAppend<false>(raw,size,workspace.input_,workspace.output_scratch_,workspace.binding_,
-                               workspace.telemetry_,workspace.bound_session_,
-                               workspace.configured_input_elements_,workspace.configured_output_elements_,
-                               workspace.telemetry_configured_,normalization_guaranteed_finite_,
-                               exact_f32_scale_only_,input_min_f32_,input_max_f32_,scale_f32_,
-                               configuration_,*session_,validated_input,scores,predictions,top_k,nullptr);
+    classifyBatchAppend<false>(
+        raw, size, workspace.input_, workspace.output_scratch_, workspace.binding_,
+        workspace.telemetry_, workspace.bound_session_, workspace.configured_input_elements_,
+        workspace.configured_output_elements_, workspace.telemetry_configured_,
+        normalization_guaranteed_finite_, exact_f32_scale_only_, input_min_f32_, input_max_f32_,
+        scale_f32_, configuration_, *session_, validated_input, scores, predictions, top_k,
+        nullptr);
 }
 ClassificationBatch ClassificationApplication::classifyProfiled(const std::vector<float> &raw,ClassificationProfile &profile) const {
     ClassificationWorkspace workspace;
@@ -508,13 +535,13 @@ ClassificationBatch ClassificationApplication::classifyProfiled(const std::vecto
     out.predictions.reserve(count);
     out.top_k.reserve(count*configuration_.top_k);
     const ApplicationValidatedInput validated_input;
-    classifyBatchAppend<true>(raw.data(),raw.size(),workspace.input_,workspace.output_scratch_,workspace.binding_,
-                              workspace.telemetry_,workspace.bound_session_,
-                              workspace.configured_input_elements_,workspace.configured_output_elements_,
-                              workspace.telemetry_configured_,normalization_guaranteed_finite_,
-                              exact_f32_scale_only_,input_min_f32_,input_max_f32_,scale_f32_,
-                              configuration_,*session_,validated_input,
-                              out.scores,out.predictions,out.top_k,&profile);
+    classifyBatchAppend<true>(
+        raw.data(), raw.size(), workspace.input_, workspace.output_scratch_, workspace.binding_,
+        workspace.telemetry_, workspace.bound_session_, workspace.configured_input_elements_,
+        workspace.configured_output_elements_, workspace.telemetry_configured_,
+        normalization_guaranteed_finite_, exact_f32_scale_only_, input_min_f32_, input_max_f32_,
+        scale_f32_, configuration_, *session_, validated_input, out.scores, out.predictions,
+        out.top_k, &profile);
     return out;
 }
 serving::HandlerResult ClassificationApplication::handle(const serving::Request &r,const serving::CancellationToken &token) const {
@@ -525,19 +552,39 @@ serving::HandlerResult ClassificationApplication::handle(const serving::Request 
         std::vector<float> values; values.reserve(a.array.size());
         for (const auto &v:a.array) { require(v.kind==J::Kind::Number && std::isfinite(v.number) && v.number>=configuration_.input_min && v.number<=configuration_.input_max,"invalid_application_request_value"); values.push_back(static_cast<float>(v.number)); }
         const auto out=classify(values); require(!token.stopRequested(),"application_cancelled");
-        return serving::HandlerResult::succeeded(qualificationJson(makeJsonObject({{"scores",numbers(out.scores)},{"predictions",numbers(out.predictions)},{"top_k",numbers(out.top_k)}})));
+        return serving::HandlerResult::succeeded(
+            qualificationJson(makeJsonObject({{"scores", numbers(out.scores)},
+                                              {"predictions", numbers(out.predictions)},
+                                              {"top_k", numbers(out.top_k)}})));
     } catch (const std::exception &e) { return serving::HandlerResult::failed(e.what()); }
 }
 J describeApplication(const ApplicationConfiguration &c) {
     const auto &q=c.qualification;
-    return makeJsonObject({{"schema",makeJsonString("shorthand.ai.application.report.v1")},{"configuration_sha256",makeJsonString(c.configuration_sha256)},
-        {"qualification_sha256",makeJsonString(q.configuration_sha256)},{"model_sha256",makeJsonString(q.model_sha256)},{"dataset_sha256",makeJsonString(c.dataset_sha256)},
-        {"dataset_id",makeJsonString(c.dataset_id)},{"dataset_source",makeJsonString(c.dataset_source)},{"dataset_license",makeJsonString(c.dataset_license)},{"dataset_split",makeJsonString(c.dataset_split)},
-        {"hardware_fingerprint",makeJsonString(hardwareFingerprint())},{"compiler_revision",makeJsonString(SHORTHAND_QUALIFICATION_REVISION)},
-        {"precision",makeJsonString("float32")},{"backend",makeJsonString("onnxruntime_cpu")},{"threads",makeJsonNumber(c.threads, "nonfinite_application_report")},{"batch_size",makeJsonNumber(q.protocol.batch_size, "nonfinite_application_report")},
-        {"functional_unit",makeJsonString("completed_classification")},{"minimum_accuracy",makeJsonNumber(c.minimum_accuracy, "nonfinite_application_report")},
-        {"boundary",makeJsonString("resident raw FP32 rows through range validation, normalization, inference, finite checks and top-k; disk loading, session preparation, warmup and report I/O separate")},
-        {"production_claim",makeJsonBoolean(false)},{"comparative_energy_claim",makeJsonBoolean(false)},{"official_certification_granted",makeJsonBoolean(false)}});
+    return makeJsonObject(
+        {{"schema", makeJsonString("shorthand.ai.application.report.v1")},
+         {"configuration_sha256", makeJsonString(c.configuration_sha256)},
+         {"qualification_sha256", makeJsonString(q.configuration_sha256)},
+         {"model_sha256", makeJsonString(q.model_sha256)},
+         {"dataset_sha256", makeJsonString(c.dataset_sha256)},
+         {"dataset_id", makeJsonString(c.dataset_id)},
+         {"dataset_source", makeJsonString(c.dataset_source)},
+         {"dataset_license", makeJsonString(c.dataset_license)},
+         {"dataset_split", makeJsonString(c.dataset_split)},
+         {"hardware_fingerprint", makeJsonString(hardwareFingerprint())},
+         {"compiler_revision", makeJsonString(SHORTHAND_QUALIFICATION_REVISION)},
+         {"precision", makeJsonString("float32")},
+         {"backend", makeJsonString("onnxruntime_cpu")},
+         {"threads", makeJsonNumber(c.threads, "nonfinite_application_report")},
+         {"batch_size", makeJsonNumber(q.protocol.batch_size, "nonfinite_application_report")},
+         {"functional_unit", makeJsonString("completed_classification")},
+         {"minimum_accuracy", makeJsonNumber(c.minimum_accuracy, "nonfinite_application_report")},
+         {"boundary",
+          makeJsonString("resident raw FP32 rows through range validation, normalization, "
+                         "inference, finite checks and top-k; disk loading, session preparation, "
+                         "warmup and report I/O separate")},
+         {"production_claim", makeJsonBoolean(false)},
+         {"comparative_energy_claim", makeJsonBoolean(false)},
+         {"official_certification_granted", makeJsonBoolean(false)}});
 }
 
 J profileApplication(const ApplicationConfiguration &c) {
@@ -561,7 +608,7 @@ J profileApplication(const ApplicationConfiguration &c) {
     const double accuracy=double(correct)/data.labels.size();
     require(accuracy>=c.minimum_accuracy,"profile_accuracy_below_threshold");
     ClassificationWorkspace workspace;
-    J trials=makeJsonArray();
+    J trials = makeJsonArray();
     for (unsigned trial=0;trial<p.trials;++trial) {
         ClassificationProfile sum; std::uint64_t batches=0;
         const auto observer_start=Clock::now();
@@ -594,27 +641,64 @@ J profileApplication(const ApplicationConfiguration &c) {
         require(sum.completed==data.labels.size()*std::uint64_t(p.repetitions),"incomplete_profile_dataset");
         require(sum.total_ns==sum.preprocessing_ns+sum.prepared_call_ns+sum.output_validation_ns+
                 sum.postprocessing_ns,"profile_timing_partition_mismatch");
-        trials.array.push_back(makeJsonObject({{"completed",makeJsonNumber(sum.completed, "nonfinite_application_report")},{"batches",makeJsonNumber(batches, "nonfinite_application_report")},
-            {"preprocessing_ns",makeJsonNumber(sum.preprocessing_ns, "nonfinite_application_report")},{"prepared_call_ns",makeJsonNumber(sum.prepared_call_ns, "nonfinite_application_report")},
-            {"output_validation_ns",makeJsonNumber(sum.output_validation_ns, "nonfinite_application_report")},{"postprocessing_ns",makeJsonNumber(sum.postprocessing_ns, "nonfinite_application_report")},
-            {"backend",makeJsonObject({{"setup_ns",makeJsonNumber(sum.backend.setup_ns, "nonfinite_application_report")},
-                {"input_validation_ns",makeJsonNumber(sum.backend.input_validation_ns, "nonfinite_application_report")},
-                {"tensor_setup_ns",makeJsonNumber(sum.backend.tensor_setup_ns, "nonfinite_application_report")},{"session_run_ns",makeJsonNumber(sum.backend.session_run_ns, "nonfinite_application_report")},
-                {"output_copy_ns",makeJsonNumber(sum.backend.output_copy_ns, "nonfinite_application_report")},{"telemetry_ns",makeJsonNumber(sum.backend.telemetry_ns, "nonfinite_application_report")},
-                {"total_ns",makeJsonNumber(sum.backend.total_ns, "nonfinite_application_report")}})},
-            {"prepared_call_unattributed_ns",makeJsonNumber(sum.prepared_call_ns-sum.backend.total_ns, "nonfinite_application_report")},
-            {"total_ns",makeJsonNumber(sum.total_ns, "nonfinite_application_report")},{"observer_elapsed_ms",makeJsonNumber(observer_ms, "nonfinite_application_report")}}));
+        trials.array.push_back(makeJsonObject(
+            {{"completed", makeJsonNumber(sum.completed, "nonfinite_application_report")},
+             {"batches", makeJsonNumber(batches, "nonfinite_application_report")},
+             {"preprocessing_ns",
+              makeJsonNumber(sum.preprocessing_ns, "nonfinite_application_report")},
+             {"prepared_call_ns",
+              makeJsonNumber(sum.prepared_call_ns, "nonfinite_application_report")},
+             {"output_validation_ns",
+              makeJsonNumber(sum.output_validation_ns, "nonfinite_application_report")},
+             {"postprocessing_ns",
+              makeJsonNumber(sum.postprocessing_ns, "nonfinite_application_report")},
+             {"backend",
+              makeJsonObject(
+                  {{"setup_ns",
+                    makeJsonNumber(sum.backend.setup_ns, "nonfinite_application_report")},
+                   {"input_validation_ns", makeJsonNumber(sum.backend.input_validation_ns,
+                                                          "nonfinite_application_report")},
+                   {"tensor_setup_ns",
+                    makeJsonNumber(sum.backend.tensor_setup_ns, "nonfinite_application_report")},
+                   {"session_run_ns",
+                    makeJsonNumber(sum.backend.session_run_ns, "nonfinite_application_report")},
+                   {"output_copy_ns",
+                    makeJsonNumber(sum.backend.output_copy_ns, "nonfinite_application_report")},
+                   {"telemetry_ns",
+                    makeJsonNumber(sum.backend.telemetry_ns, "nonfinite_application_report")},
+                   {"total_ns",
+                    makeJsonNumber(sum.backend.total_ns, "nonfinite_application_report")}})},
+             {"prepared_call_unattributed_ns",
+              makeJsonNumber(sum.prepared_call_ns - sum.backend.total_ns,
+                             "nonfinite_application_report")},
+             {"total_ns", makeJsonNumber(sum.total_ns, "nonfinite_application_report")},
+             {"observer_elapsed_ms",
+              makeJsonNumber(observer_ms, "nonfinite_application_report")}}));
     }
     J report=describeApplication(c);
-    report.object["schema"]=makeJsonString("shorthand.ai.application.profile.v2");
-    report.object["boundary"]=makeJsonString("instrumented classify calls only; dataset slicing, reference comparisons and accumulation excluded; clock overhead included");
-    report.object["prepared_call_boundary"]=makeJsonString("includes backend input validation, ONNX invocation, output copy and telemetry; not pure model-kernel time");
-    report.object["backend_boundary"]=makeJsonString("opt-in nested wall clocks; session_run is the entire ORT Run API including its allocation/scheduling; tensor_setup wraps resident input without copying; output_copy stage includes output binding/materialization and metadata validation; the preallocated application path performs no output copy; telemetry includes finish and serialization; residual includes dispatch, return/destruction and observer overhead");
-    report.object["success"]=makeJsonBoolean(true); report.object["diagnostic_only"]=makeJsonBoolean(true);
-    report.object["measured_energy_available"]=makeJsonBoolean(false); report.object["latency_claim_eligible"]=makeJsonBoolean(false);
-    report.object["rows"]=makeJsonNumber(data.labels.size(), "nonfinite_application_report"); report.object["repetitions"]=makeJsonNumber(p.repetitions, "nonfinite_application_report");
-    report.object["warmups"]=makeJsonNumber(p.warmups, "nonfinite_application_report"); report.object["accuracy"]=makeJsonNumber(accuracy, "nonfinite_application_report");
-    report.object["backend_version"]=makeJsonString(app.runtimeVersion()); report.object["trials"]=trials;
+    report.object["schema"] = makeJsonString("shorthand.ai.application.profile.v2");
+    report.object["boundary"] =
+        makeJsonString("instrumented classify calls only; dataset slicing, reference comparisons "
+                       "and accumulation excluded; clock overhead included");
+    report.object["prepared_call_boundary"] =
+        makeJsonString("includes backend input validation, ONNX invocation, output copy and "
+                       "telemetry; not pure model-kernel time");
+    report.object["backend_boundary"] = makeJsonString(
+        "opt-in nested wall clocks; session_run is the entire ORT Run API including its "
+        "allocation/scheduling; tensor_setup wraps resident input without copying; output_copy "
+        "stage includes output binding/materialization and metadata validation; the preallocated "
+        "application path performs no output copy; telemetry includes finish and serialization; "
+        "residual includes dispatch, return/destruction and observer overhead");
+    report.object["success"] = makeJsonBoolean(true);
+    report.object["diagnostic_only"] = makeJsonBoolean(true);
+    report.object["measured_energy_available"] = makeJsonBoolean(false);
+    report.object["latency_claim_eligible"] = makeJsonBoolean(false);
+    report.object["rows"] = makeJsonNumber(data.labels.size(), "nonfinite_application_report");
+    report.object["repetitions"] = makeJsonNumber(p.repetitions, "nonfinite_application_report");
+    report.object["warmups"] = makeJsonNumber(p.warmups, "nonfinite_application_report");
+    report.object["accuracy"] = makeJsonNumber(accuracy, "nonfinite_application_report");
+    report.object["backend_version"] = makeJsonString(app.runtimeVersion());
+    report.object["trials"] = trials;
     return report;
 }
 
@@ -630,28 +714,35 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
         limits.max_deadline=std::chrono::milliseconds(c.request_timeout_ms);
         service=std::make_unique<serving::ServingRuntime>(limits,[&](const auto &r,const auto &token){return app.handle(r,token);});
     }
-    auto w=meter->begin(); auto wt=Clock::now();
+    auto w = meter->begin();
+    auto wt = Clock::now();
     {
-        const auto warmup_rows=std::min<std::size_t>(p.batch_size,data.labels.size());
-        std::vector<float> warmup_scores; std::vector<unsigned> warmup_labels, warmup_ranked;
-        warmup_scores.reserve(warmup_rows*std::size_t(c.classes));
+        const auto warmup_rows = std::min<std::size_t>(p.batch_size, data.labels.size());
+        std::vector<float> warmup_scores;
+        std::vector<unsigned> warmup_labels, warmup_ranked;
+        warmup_scores.reserve(warmup_rows * std::size_t(c.classes));
         warmup_labels.reserve(warmup_rows);
-        warmup_ranked.reserve(warmup_rows*std::size_t(c.top_k));
-        for (unsigned n=0;n<p.warmups;++n) {
-            warmup_scores.clear(); warmup_labels.clear(); warmup_ranked.clear();
-            app.classifyAppend(data.values.data(),warmup_rows*c.features,workspace,
-                               warmup_scores,warmup_labels,warmup_ranked);
+        warmup_ranked.reserve(warmup_rows * std::size_t(c.top_k));
+        for (unsigned n = 0; n < p.warmups; ++n) {
+            warmup_scores.clear();
+            warmup_labels.clear();
+            warmup_ranked.clear();
+            app.classifyAppend(data.values.data(), warmup_rows * c.features, workspace,
+                               warmup_scores, warmup_labels, warmup_ranked);
         }
     }
     const auto warmup_ms=milliseconds(wt); const auto warmup_energy=meter->end(w,p.warmups);
-    J report=describeApplication(c), trials=makeJsonArray(); std::vector<double> timings; std::vector<float> reference;
+    J report = describeApplication(c), trials = makeJsonArray();
+    std::vector<double> timings;
+    std::vector<float> reference;
     std::vector<unsigned> predictions, topk; bool all_valid=true; std::string failure; unsigned long long sequence=0;
     const bool sample_batch_latency=serve || p.maximum_latency_ms>0;
     const auto batches_per_repeat=(data.labels.size()+p.batch_size-1)/p.batch_size;
-    std::vector<float> scores; std::vector<unsigned> labels, ranked;
-    scores.reserve(data.labels.size()*std::size_t(c.classes));
+    std::vector<float> scores;
+    std::vector<unsigned> labels, ranked;
+    scores.reserve(data.labels.size() * std::size_t(c.classes));
     labels.reserve(data.labels.size());
-    ranked.reserve(data.labels.size()*std::size_t(c.top_k));
+    ranked.reserve(data.labels.size() * std::size_t(c.top_k));
     for (unsigned trial=0;trial<p.trials;++trial) {
         const auto start=meter->begin(); const double unix_start=energy::unixSeconds(); const auto clock=Clock::now();
         std::vector<double> batch_latency;
@@ -660,7 +751,9 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
         std::vector<unsigned> trial_predictions; trial_predictions.reserve(data.labels.size());
         try {
             for (unsigned repeat=0;repeat<p.repetitions;++repeat) {
-                scores.clear(); labels.clear(); ranked.clear();
+                scores.clear();
+                labels.clear();
+                ranked.clear();
                 for (std::size_t offset=0;offset<data.labels.size();) {
                     const auto width=serve?c.workers:1U; std::vector<std::pair<std::string,Clock::time_point>> pending;
                     for (unsigned n=0;n<width && offset<data.labels.size();++n) {
@@ -670,14 +763,17 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
                         const auto batch_clock=sample_batch_latency?Clock::now():Clock::time_point{};
                         if (serve) {
                             const std::vector<float> raw(raw_values,raw_values+row_count*c.features);
-                            const std::string id="batch-"+std::to_string(sequence++); const auto payload=qualificationJson(makeJsonObject({{"values",numbers(raw)}}));
+                            const std::string id = "batch-" + std::to_string(sequence++);
+                            const auto payload =
+                                qualificationJson(makeJsonObject({{"values", numbers(raw)}}));
                             auto admission=service->submit({id,"qualification",payload,std::chrono::milliseconds(c.request_timeout_ms)});
                             require(admission.accepted(),"application_admission_failed:"+admission.reason); pending.emplace_back(id,batch_clock);
                         } else {
                             const auto before=labels.size();
                             app.classifyAppend(raw_values,row_count*c.features,workspace,scores,labels,ranked);
                             const auto added=labels.size()-before;
-                            if (added==0) throw std::runtime_error("empty_application_batch");
+                            if (added == 0)
+                                throw std::runtime_error("empty_application_batch");
                             if (sample_batch_latency) batch_latency.push_back(milliseconds(batch_clock)/added);
                             completed+=added;
                         }
@@ -695,13 +791,18 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
                 require(labels.size()==data.labels.size(),"incomplete_application_dataset");
                 if (reference.empty()) { reference=scores; predictions=labels; topk=ranked; }
                 require(scores.size()==reference.size() && labels==predictions && ranked==topk,"application_prediction_regression");
-                const bool exact_scores_match=
-                    p.absolute_tolerance>=0.0 && p.relative_tolerance>=0.0 &&
-                    (scores.empty() || std::memcmp(scores.data(),reference.data(),scores.size()*sizeof(float))==0);
+                const bool exact_scores_match =
+                    p.absolute_tolerance >= 0.0 && p.relative_tolerance >= 0.0 &&
+                    (scores.empty() || std::memcmp(scores.data(), reference.data(),
+                                                   scores.size() * sizeof(float)) == 0);
                 if (!exact_scores_match) {
-                    for (std::size_t i=0;i<scores.size();++i) require(std::abs(double(scores[i])-reference[i])<=p.absolute_tolerance+p.relative_tolerance*std::abs(double(reference[i])),"application_numerical_regression");
+                    for (std::size_t i = 0; i < scores.size(); ++i)
+                        require(std::abs(double(scores[i]) - reference[i]) <=
+                                    p.absolute_tolerance +
+                                        p.relative_tolerance * std::abs(double(reference[i])),
+                                "application_numerical_regression");
                 }
-                trial_predictions.assign(labels.begin(),labels.end());
+                trial_predictions.assign(labels.begin(), labels.end());
             }
         } catch (const std::exception &e) { ok=false; reason=e.what(); }
         const double elapsed=milliseconds(clock), unix_end=energy::unixSeconds(); const auto measurement=meter->end(start,completed);
@@ -715,9 +816,16 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
             if (sorted[static_cast<std::size_t>(std::ceil(.95*sorted.size()))-1]>p.maximum_latency_ms) { ok=false; reason="application_p95_latency_limit"; }
         }
         all_valid=all_valid && ok; if (!ok) failure=reason; timings.push_back(elapsed);
-        trials.array.push_back(makeJsonObject({{"success",makeJsonBoolean(ok)},{"reason",makeJsonString(reason)},{"completed",makeJsonNumber(completed, "nonfinite_application_report")},{"accuracy",makeJsonNumber(accuracy, "nonfinite_application_report")},
-            {"elapsed_ms",makeJsonNumber(elapsed, "nonfinite_application_report")},{"start_unix_seconds",makeJsonNumber(unix_start, "nonfinite_application_report")},{"end_unix_seconds",makeJsonNumber(unix_end, "nonfinite_application_report")},
-            {"latency_ms_per_fu",batch_latency.empty()?J{}:statistics(batch_latency)},{"energy",measurementJson(measurement)}}));
+        trials.array.push_back(makeJsonObject(
+            {{"success", makeJsonBoolean(ok)},
+             {"reason", makeJsonString(reason)},
+             {"completed", makeJsonNumber(completed, "nonfinite_application_report")},
+             {"accuracy", makeJsonNumber(accuracy, "nonfinite_application_report")},
+             {"elapsed_ms", makeJsonNumber(elapsed, "nonfinite_application_report")},
+             {"start_unix_seconds", makeJsonNumber(unix_start, "nonfinite_application_report")},
+             {"end_unix_seconds", makeJsonNumber(unix_end, "nonfinite_application_report")},
+             {"latency_ms_per_fu", batch_latency.empty() ? J{} : statistics(batch_latency)},
+             {"energy", measurementJson(measurement)}}));
         if (!ok) break;
     }
     if (service) { require(service->shutdown(std::chrono::milliseconds(c.request_timeout_ms+1000)),"application_shutdown_failed"); report.object["serving_metrics"]=parseJson(service->healthJson()); }
@@ -726,16 +834,28 @@ J evaluateApplication(const ApplicationConfiguration &c,bool serve) {
         ++confusion[data.labels[i]*c.classes+predictions[i]]; correct+=predictions[i]==data.labels[i];
         top_correct+=std::find(topk.begin()+i*c.top_k,topk.begin()+(i+1)*c.top_k,data.labels[i])!=topk.begin()+(i+1)*c.top_k;
     }
-    report.object["success"]=makeJsonBoolean(all_valid); report.object["reason"]=makeJsonString(all_valid?"qualified_execution":failure);
-    report.object["runner"]=makeJsonString(serve?"shorthand_bounded_serving":"shorthand_native_application"); report.object["backend_version"]=makeJsonString(app.runtimeVersion());
-    report.object["rows"]=makeJsonNumber(data.labels.size(), "nonfinite_application_report"); report.object["accuracy"]=makeJsonNumber(double(correct)/data.labels.size(), "nonfinite_application_report"); report.object["top_k_accuracy"]=makeJsonNumber(double(top_correct)/data.labels.size(), "nonfinite_application_report");
+    report.object["success"] = makeJsonBoolean(all_valid);
+    report.object["reason"] = makeJsonString(all_valid ? "qualified_execution" : failure);
+    report.object["runner"] =
+        makeJsonString(serve ? "shorthand_bounded_serving" : "shorthand_native_application");
+    report.object["backend_version"] = makeJsonString(app.runtimeVersion());
+    report.object["rows"] = makeJsonNumber(data.labels.size(), "nonfinite_application_report");
+    report.object["accuracy"] =
+        makeJsonNumber(double(correct) / data.labels.size(), "nonfinite_application_report");
+    report.object["top_k_accuracy"] =
+        makeJsonNumber(double(top_correct) / data.labels.size(), "nonfinite_application_report");
     report.object["confusion_matrix_row_major"]=numbers(confusion); report.object["scores"]=numbers(reference); report.object["predictions"]=numbers(predictions);
     report.object["top_k"]=numbers(topk);
-    report.object["preparation_ms"]=makeJsonNumber(preparation_ms, "nonfinite_application_report"); report.object["preparation_energy"]=measurementJson(prep_energy);
-    report.object["warmup_ms"]=makeJsonNumber(warmup_ms, "nonfinite_application_report"); report.object["warmup_energy"]=measurementJson(warmup_energy);
+    report.object["preparation_ms"] =
+        makeJsonNumber(preparation_ms, "nonfinite_application_report");
+    report.object["preparation_energy"] = measurementJson(prep_energy);
+    report.object["warmup_ms"] = makeJsonNumber(warmup_ms, "nonfinite_application_report");
+    report.object["warmup_energy"] = measurementJson(warmup_energy);
     report.object["trial_elapsed_ms"]=statistics(timings); report.object["trials"]=trials;
-    report.object["peak_process_memory_bytes"]=memoryBytes()?makeJsonNumber(memoryBytes(), "nonfinite_application_report"):J{};
-    report.object["padding_policy"]=makeJsonString("zero-normalized tail slots; excluded from functional units and quality metrics");
+    report.object["peak_process_memory_bytes"] =
+        memoryBytes() ? makeJsonNumber(memoryBytes(), "nonfinite_application_report") : J{};
+    report.object["padding_policy"] = makeJsonString(
+        "zero-normalized tail slots; excluded from functional units and quality metrics");
     return report;
 }
 
@@ -763,24 +883,43 @@ void serveApplicationStream(const ApplicationConfiguration &c,std::istream &inpu
                 requireExactKeys(j,{"id","tenant","values","timeout_ms"},"application request envelope");
                 const auto id=jsonString(j,"id"),tenant=jsonString(j,"tenant");
                 const auto timeout=integer(j,"timeout_ms",1,c.request_timeout_ms);
-                validated.push_back({id,tenant,qualificationJson(makeJsonObject({{"values",jsonMember(j,"values")}})),std::chrono::milliseconds(timeout)});
+                validated.push_back(
+                    {id, tenant,
+                     qualificationJson(makeJsonObject({{"values", jsonMember(j, "values")}})),
+                     std::chrono::milliseconds(timeout)});
             }
-            J results=makeJsonArray(); std::vector<bool> accepted;
+            J results = makeJsonArray();
+            std::vector<bool> accepted;
             for (const auto &r:validated) {
                 const auto admission=service.submit(r); accepted.push_back(admission.accepted());
-                results.array.push_back(makeJsonObject({{"id",makeJsonString(r.request_id)},{"admission",makeJsonString(serving::admissionStatusName(admission.status))},
-                    {"detail",makeJsonString(admission.reason)},{"success",makeJsonBoolean(false)}}));
+                results.array.push_back(makeJsonObject(
+                    {{"id", makeJsonString(r.request_id)},
+                     {"admission", makeJsonString(serving::admissionStatusName(admission.status))},
+                     {"detail", makeJsonString(admission.reason)},
+                     {"success", makeJsonBoolean(false)}}));
             }
             for (std::size_t n=0;n<validated.size();++n) if (accepted[n]) {
                 const auto &r=validated[n]; const auto found=service.wait(r.tenant_id,r.request_id,std::chrono::milliseconds(c.request_timeout_ms+1000));
                 require(found.status==serving::LookupStatus::Ready,"application_stream_result_timeout");
-                auto &result=results.array[n]; result.object["terminal"]=makeJsonString(serving::terminalStatusName(found.result.status));
-                result.object["detail"]=makeJsonString(found.result.detail); result.object["success"]=makeJsonBoolean(found.result.status==serving::TerminalStatus::Succeeded);
+                auto &result = results.array[n];
+                result.object["terminal"] =
+                    makeJsonString(serving::terminalStatusName(found.result.status));
+                result.object["detail"] = makeJsonString(found.result.detail);
+                result.object["success"] =
+                    makeJsonBoolean(found.result.status == serving::TerminalStatus::Succeeded);
                 if (found.result.status==serving::TerminalStatus::Succeeded) result.object["classification"]=parseJson(found.result.output);
             }
-            response=makeJsonObject({{"schema",makeJsonString("shorthand.ai.application.responses.v1")},{"results",results},
-                {"health",parseJson(service.healthJson())},{"production_claim",makeJsonBoolean(false)},{"comparative_energy_claim",makeJsonBoolean(false)}});
-        } catch (const std::exception &e) { response=makeJsonObject({{"schema",makeJsonString("shorthand.ai.application.responses.v1")},{"error",makeJsonString(e.what())}}); }
+            response =
+                makeJsonObject({{"schema", makeJsonString("shorthand.ai.application.responses.v1")},
+                                {"results", results},
+                                {"health", parseJson(service.healthJson())},
+                                {"production_claim", makeJsonBoolean(false)},
+                                {"comparative_energy_claim", makeJsonBoolean(false)}});
+        } catch (const std::exception &e) {
+            response =
+                makeJsonObject({{"schema", makeJsonString("shorthand.ai.application.responses.v1")},
+                                {"error", makeJsonString(e.what())}});
+        }
         output<<qualificationJson(response)<<'\n'; output.flush(); require(bool(output),"application_stream_write_error");
     }
     service.beginDrain(); require(service.shutdown(std::chrono::milliseconds(c.request_timeout_ms+1000)),"application_stream_shutdown_failed");

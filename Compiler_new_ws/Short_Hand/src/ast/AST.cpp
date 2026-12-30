@@ -176,9 +176,10 @@ AST_AI_INFER_RULE::AST_AI_INFER_RULE(string model_path, string shape_csv, string
 }
 int AST_AI_INFER_RULE::accept(Visitor & v) { return v.visit(this); }
 
-AST_LOAD_TENSOR_STATEMENT::AST_LOAD_TENSOR_STATEMENT(std::string name, AST_EXPRESSION_RULE *path, AST_EXPRESSION_RULE *format)
+AST_LOAD_TENSOR_STATEMENT::AST_LOAD_TENSOR_STATEMENT(std::string name, AST_EXPRESSION_RULE *path,
+                                                     AST_EXPRESSION_RULE *format)
     : tensor_name(std::move(name)), path_expr(path), format_expr(format) {}
-int AST_LOAD_TENSOR_STATEMENT::accept(Visitor & v) { return v.visit(this); }
+int AST_LOAD_TENSOR_STATEMENT::accept(Visitor &v) { return v.visit(this); }
 
 AST_BINARY_EXPRESSION_RULE::AST_BINARY_EXPRESSION_RULE(AST_EXPRESSION_RULE * left, AST_EXPRESSION_RULE * right, string op)
 {
@@ -269,13 +270,19 @@ const char *c3EcoValueKindName(C3EcoValueKind kind) {
 }
 AST_C3ECO_DECLARATION::AST_C3ECO_DECLARATION(const C3EcoDeclarationData &data){ this->data = data; }
 int AST_C3ECO_DECLARATION::accept(Visitor & v){ return v.visit(this); }
-AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,string i,string o){ model_name=m; input_name=i; output_name=o; input_names={i}; output_names={o}; }
-AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m, vector<string> inputs, vector<string> outputs){
-    model_name=std::move(m);
-    input_names=std::move(inputs);
-    output_names=std::move(outputs);
-    input_name=input_names.empty()?string():input_names.front();
-    output_name=output_names.empty()?string():output_names.front();
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m, string i, string o) {
+    model_name = m;
+    input_name = i;
+    output_name = o;
+    input_names = {i};
+    output_names = {o};
+}
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m, vector<string> inputs, vector<string> outputs) {
+    model_name = std::move(m);
+    input_names = std::move(inputs);
+    output_names = std::move(outputs);
+    input_name = input_names.empty() ? string() : input_names.front();
+    output_name = output_names.empty() ? string() : output_names.front();
 }
 int AST_INFER_STATEMENT::accept(Visitor & v){ return v.visit(this); }
 AST_BOOL_LITERAL::AST_BOOL_LITERAL(bool value){ this->value = value; }

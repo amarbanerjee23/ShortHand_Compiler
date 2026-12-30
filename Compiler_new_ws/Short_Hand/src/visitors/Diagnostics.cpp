@@ -34,12 +34,15 @@ void printCode(const std::string &code) {
 void Diagnostics::setSourceFile(const std::string &path) {
     source_file_ = path;
     source_lines_.clear();
-    if (path.empty()) return;
+    if (path.empty())
+        return;
     std::ifstream in(path.c_str());
-    if (!in.is_open()) return;
+    if (!in.is_open())
+        return;
     std::string line;
     while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
         source_lines_.push_back(line);
     }
 }

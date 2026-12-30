@@ -17,9 +17,8 @@ int32_t sh_aot_v1_prepare(const float *input, uint64_t input_count,
 // from input and every input magnitude stays within safe_input_bound (so the
 // caller may write directly to output and skip sh_aot_v1_commit), or 0 to use
 // the staged workspace path.
-int32_t sh_aot_v1_prepare_direct(const float *input, uint64_t input_count,
-                                 float *output, uint64_t output_count,
-                                 float *workspace, uint64_t workspace_count,
+int32_t sh_aot_v1_prepare_direct(const float *input, uint64_t input_count, float *output,
+                                 uint64_t output_count, float *workspace, uint64_t workspace_count,
                                  uint64_t expected_input, uint64_t expected_output,
                                  float safe_input_bound, int32_t *direct_out);
 int32_t sh_aot_v1_commit(float *output, uint64_t output_count,

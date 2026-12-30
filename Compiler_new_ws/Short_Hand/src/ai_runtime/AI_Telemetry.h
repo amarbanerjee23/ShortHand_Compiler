@@ -39,7 +39,8 @@ struct SampledTelemetry {
     std::size_t total_output_elements = 0;
 
     bool shouldTimeNext() const noexcept {
-        if (mode == TelemetryMode::Full) return true;
+        if (mode == TelemetryMode::Full)
+            return true;
         if (mode == TelemetryMode::Sampled) {
             const std::uint64_t stride = sample_every ? sample_every : 1;
             return (invocations % stride) == 0;
@@ -47,11 +48,13 @@ struct SampledTelemetry {
         return false;
     }
 
-    void record(bool ok, std::size_t in_elems, std::size_t out_elems,
-                long long latency_ns, bool timed) noexcept {
+    void record(bool ok, std::size_t in_elems, std::size_t out_elems, long long latency_ns,
+                bool timed) noexcept {
         ++invocations;
-        if (ok) ++successes;
-        else ++failures;
+        if (ok)
+            ++successes;
+        else
+            ++failures;
         last_input_elements = in_elems;
         last_output_elements = out_elems;
         total_input_elements += in_elems;
@@ -76,10 +79,8 @@ private:
 };
 
 TelemetryRecord toTelemetryRecord(const SampledTelemetry &sampled,
-                                  const CompactExecutionStatus &status,
-                                  const std::string &backend,
-                                  const std::string &model,
-                                  const std::string &error_detail = {});
+                                  const CompactExecutionStatus &status, const std::string &backend,
+                                  const std::string &model, const std::string &error_detail = {});
 std::string telemetryToJson(const TelemetryRecord &record);
 std::string telemetryToOtlpLikeSpanJson(const TelemetryRecord &record);
 

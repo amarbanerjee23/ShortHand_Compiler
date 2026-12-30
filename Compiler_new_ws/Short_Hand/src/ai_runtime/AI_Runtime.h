@@ -19,47 +19,48 @@ namespace shorthand::ai {
 // or retaining duplicate model buffers in memory.
 class PreparedInferenceCache {
 public:
-    struct FileFingerprint {
-        std::uint64_t dev=0;
-        std::uint64_t ino=0;
-        std::uint64_t size=0;
-        std::int64_t mtime_ns=0;
-        std::int64_t ctime_ns=0;
-        bool valid=false;
-        bool operator==(const FileFingerprint &other) const {
-            return valid && other.valid && dev==other.dev && ino==other.ino &&
-                   size==other.size && mtime_ns==other.mtime_ns && ctime_ns==other.ctime_ns;
-        }
-    };
-    void clear() {
-        std::shared_ptr<PreparedInference> stale;
-        {
-            std::lock_guard<std::mutex> guard(mutex_);
-            stale = std::move(session_);
-            fingerprint_ = FileFingerprint{};
-            model_ = ModelSpec{};
-        }
-        stale.reset();
-    }
-    void reset() {
-        std::shared_ptr<PreparedInference> stale;
-        {
-            std::lock_guard<std::mutex> guard(mutex_);
-            stale = std::move(session_);
-            fingerprint_ = FileFingerprint{};
-            model_ = ModelSpec{};
-            preparations_ = 0;
-        }
-        stale.reset();
-    }
-    std::uint64_t preparations() const {
-        std::lock_guard<std::mutex> guard(mutex_);
-        return preparations_;
-    }
-    PreparedInference *preparedSession() const {
-        std::lock_guard<std::mutex> guard(mutex_);
-        return session_.get();
-    }
+  struct FileFingerprint {
+      std::uint64_t dev = 0;
+      std::uint64_t ino = 0;
+      std::uint64_t size = 0;
+      std::int64_t mtime_ns = 0;
+      std::int64_t ctime_ns = 0;
+      bool valid = false;
+      bool operator==(const FileFingerprint &other) const {
+          return valid && other.valid && dev == other.dev && ino == other.ino &&
+                 size == other.size && mtime_ns == other.mtime_ns && ctime_ns == other.ctime_ns;
+      }
+  };
+  void clear() {
+      std::shared_ptr<PreparedInference> stale;
+      {
+          std::lock_guard<std::mutex> guard(mutex_);
+          stale = std::move(session_);
+          fingerprint_ = FileFingerprint{};
+          model_ = ModelSpec{};
+      }
+      stale.reset();
+  }
+  void reset() {
+      std::shared_ptr<PreparedInference> stale;
+      {
+          std::lock_guard<std::mutex> guard(mutex_);
+          stale = std::move(session_);
+          fingerprint_ = FileFingerprint{};
+          model_ = ModelSpec{};
+          preparations_ = 0;
+      }
+      stale.reset();
+  }
+  std::uint64_t preparations() const {
+      std::lock_guard<std::mutex> guard(mutex_);
+      return preparations_;
+  }
+  PreparedInference *preparedSession() const {
+      std::lock_guard<std::mutex> guard(mutex_);
+      return session_.get();
+  }
+
 private:
     friend class AIRuntime;
     mutable std::mutex mutex_;
@@ -78,7 +79,8 @@ public:
     // inventory/route generation. Unsupported models use the existing uncached
     // backend, with its original failure semantics.
     InferenceResult inferCached(const ModelSpec &,const TensorBuffer &,PreparedInferenceCache &);
-    InferenceResult inferMultiCached(const ModelSpec &,const std::vector<TensorBuffer> &,PreparedInferenceCache &);
+    InferenceResult inferMultiCached(const ModelSpec &, const std::vector<TensorBuffer> &,
+                                     PreparedInferenceCache &);
     // Same public validation and model-content checks as inferCached, but can
     // bind backend output into caller-supplied scratch. Transactional callers
     // must use private/runtime-owned scratch and commit only after success.

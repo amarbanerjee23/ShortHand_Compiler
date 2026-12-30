@@ -20,63 +20,75 @@ bool sameTensor(const TensorSpec &a,const TensorSpec &b) {
     return a.name==b.name && a.element_type==b.element_type && a.shape==b.shape &&
            a.dynamic==b.dynamic && a.element_count==b.element_count;
 }
-bool sameTensors(const std::vector<TensorSpec> &a,const std::vector<TensorSpec> &b) {
-    if (a.size()!=b.size()) return false;
-    for (std::size_t i=0;i<a.size();++i) if (!sameTensor(a[i],b[i])) return false;
+bool sameTensors(const std::vector<TensorSpec> &a, const std::vector<TensorSpec> &b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (!sameTensor(a[i], b[i]))
+            return false;
     return true;
 }
 bool sameModel(const ModelSpec &a,const ModelSpec &b) {
-    return a.name==b.name && a.path==b.path && a.format==b.format && a.task==b.task &&
-           a.precision==b.precision && sameTensor(a.input,b.input) && sameTensor(a.output,b.output) &&
-           sameTensors(a.inputs,b.inputs) && sameTensors(a.outputs,b.outputs) &&
-           a.backend_preference==b.backend_preference && a.compact==b.compact &&
-           a.allow_fallback==b.allow_fallback && a.quality_metric==b.quality_metric &&
-           a.quality_op==b.quality_op && a.quality_threshold==b.quality_threshold;
+    return a.name == b.name && a.path == b.path && a.format == b.format && a.task == b.task &&
+           a.precision == b.precision && sameTensor(a.input, b.input) &&
+           sameTensor(a.output, b.output) && sameTensors(a.inputs, b.inputs) &&
+           sameTensors(a.outputs, b.outputs) && a.backend_preference == b.backend_preference &&
+           a.compact == b.compact && a.allow_fallback == b.allow_fallback &&
+           a.quality_metric == b.quality_metric && a.quality_op == b.quality_op &&
+           a.quality_threshold == b.quality_threshold;
 }
-constexpr std::uint64_t kMaxCacheableModelBytes=16ULL*1024ULL*1024ULL;
+constexpr std::uint64_t kMaxCacheableModelBytes = 16ULL * 1024ULL * 1024ULL;
 
-bool statCacheableModel(const ModelSpec &model,PreparedInferenceCache::FileFingerprint &out) {
-    out={};
-    if (model.format!=ModelFormat::Onnx || model.precision!="float32" || model.path.empty()) return false;
+bool statCacheableModel(const ModelSpec &model, PreparedInferenceCache::FileFingerprint &out) {
+    out = {};
+    if (model.format != ModelFormat::Onnx || model.precision != "float32" || model.path.empty())
+        return false;
 #ifdef _WIN32
-    struct _stat64 st{};
-    if (::_stat64(model.path.c_str(),&st)!=0 || (st.st_mode & _S_IFREG)==0) return false;
-    if (st.st_size<=0 || static_cast<std::uint64_t>(st.st_size)>kMaxCacheableModelBytes) return false;
-    out.dev=static_cast<std::uint64_t>(st.st_dev);
-    out.ino=static_cast<std::uint64_t>(st.st_ino);
-    out.size=static_cast<std::uint64_t>(st.st_size);
-    out.mtime_ns=static_cast<std::int64_t>(st.st_mtime)*1000000000LL;
-    out.ctime_ns=static_cast<std::int64_t>(st.st_ctime)*1000000000LL;
+    struct _stat64 st {};
+    if (::_stat64(model.path.c_str(), &st) != 0 || (st.st_mode & _S_IFREG) == 0)
+        return false;
+    if (st.st_size <= 0 || static_cast<std::uint64_t>(st.st_size) > kMaxCacheableModelBytes)
+        return false;
+    out.dev = static_cast<std::uint64_t>(st.st_dev);
+    out.ino = static_cast<std::uint64_t>(st.st_ino);
+    out.size = static_cast<std::uint64_t>(st.st_size);
+    out.mtime_ns = static_cast<std::int64_t>(st.st_mtime) * 1000000000LL;
+    out.ctime_ns = static_cast<std::int64_t>(st.st_ctime) * 1000000000LL;
 #else
-    struct stat st{};
-    if (::stat(model.path.c_str(),&st)!=0 || !S_ISREG(st.st_mode)) return false;
-    if (st.st_size<=0 || static_cast<std::uint64_t>(st.st_size)>kMaxCacheableModelBytes) return false;
-    out.dev=static_cast<std::uint64_t>(st.st_dev);
-    out.ino=static_cast<std::uint64_t>(st.st_ino);
-    out.size=static_cast<std::uint64_t>(st.st_size);
+    struct stat st {};
+    if (::stat(model.path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+    if (st.st_size <= 0 || static_cast<std::uint64_t>(st.st_size) > kMaxCacheableModelBytes)
+        return false;
+    out.dev = static_cast<std::uint64_t>(st.st_dev);
+    out.ino = static_cast<std::uint64_t>(st.st_ino);
+    out.size = static_cast<std::uint64_t>(st.st_size);
 #if defined(__APPLE__)
-    out.mtime_ns=static_cast<std::int64_t>(st.st_mtimespec.tv_sec)*1000000000LL+
-                 static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
-    out.ctime_ns=static_cast<std::int64_t>(st.st_ctimespec.tv_sec)*1000000000LL+
-                 static_cast<std::int64_t>(st.st_ctimespec.tv_nsec);
+    out.mtime_ns = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1000000000LL +
+                   static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+    out.ctime_ns = static_cast<std::int64_t>(st.st_ctimespec.tv_sec) * 1000000000LL +
+                   static_cast<std::int64_t>(st.st_ctimespec.tv_nsec);
 #else
-    out.mtime_ns=static_cast<std::int64_t>(st.st_mtim.tv_sec)*1000000000LL+
-                 static_cast<std::int64_t>(st.st_mtim.tv_nsec);
-    out.ctime_ns=static_cast<std::int64_t>(st.st_ctim.tv_sec)*1000000000LL+
-                 static_cast<std::int64_t>(st.st_ctim.tv_nsec);
+    out.mtime_ns = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000000000LL +
+                   static_cast<std::int64_t>(st.st_mtim.tv_nsec);
+    out.ctime_ns = static_cast<std::int64_t>(st.st_ctim.tv_sec) * 1000000000LL +
+                   static_cast<std::int64_t>(st.st_ctim.tv_nsec);
 #endif
 #endif
-    out.valid=true;
+    out.valid = true;
     return true;
 }
 
 bool readCacheableSnapshot(const ModelSpec &model,std::vector<unsigned char> &bytes) {
-    if (model.format!=ModelFormat::Onnx) return false;
-    if (!model.precision.empty() && !isSupportedCpuElementType(parseElementType(model.precision))) return false;
+    if (model.format != ModelFormat::Onnx)
+        return false;
+    if (!model.precision.empty() && !isSupportedCpuElementType(parseElementType(model.precision)))
+        return false;
     std::ifstream file(model.path,std::ios::binary|std::ios::ate);
     if (!file) return false;
     const auto size=file.tellg();
-    if (size<=0 || static_cast<std::uint64_t>(size)>kMaxCacheableModelBytes) return false;
+    if (size <= 0 || static_cast<std::uint64_t>(size) > kMaxCacheableModelBytes)
+        return false;
     const auto count=static_cast<std::size_t>(size);
     bytes.resize(count);
     file.seekg(0);
@@ -174,7 +186,8 @@ InferenceResult AIRuntime::infer(const ModelSpec &model, const TensorBuffer &inp
     return inferImpl(model,input,nullptr,nullptr,0);
 }
 
-InferenceResult AIRuntime::inferMulti(const ModelSpec &model, const std::vector<TensorBuffer> &inputs) {
+InferenceResult AIRuntime::inferMulti(const ModelSpec &model,
+                                      const std::vector<TensorBuffer> &inputs) {
     if (inputs.size() == 1 && inputs.front().spec.element_type == ElementType::Float32 &&
         model.inputs.size() <= 1 && model.outputs.size() <= 1) {
         return inferImpl(model, inputs.front(), nullptr, nullptr, 0);
@@ -229,7 +242,8 @@ InferenceResult AIRuntime::inferMulti(const ModelSpec &model, const std::vector<
         route);
 }
 
-InferenceResult AIRuntime::inferMultiCached(const ModelSpec &model, const std::vector<TensorBuffer> &inputs,
+InferenceResult AIRuntime::inferMultiCached(const ModelSpec &model,
+                                            const std::vector<TensorBuffer> &inputs,
                                             PreparedInferenceCache &cache) {
     if (inputs.size() == 1 && inputs.front().spec.element_type == ElementType::Float32 &&
         model.inputs.size() <= 1 && model.outputs.size() <= 1) {
@@ -283,7 +297,8 @@ InferenceResult AIRuntime::inferMultiCached(const ModelSpec &model, const std::v
                         std::shared_ptr<PreparedInference> prepared;
                         if (readCacheableSnapshot(routed_model, configuration.model_bytes)) {
                             std::string error;
-                            prepared.reset(backend->prepare(routed_model, configuration, error).release());
+                            prepared.reset(
+                                backend->prepare(routed_model, configuration, error).release());
                         }
                         std::shared_ptr<PreparedInference> stale;
                         {
@@ -313,8 +328,10 @@ InferenceResult AIRuntime::inferMultiCached(const ModelSpec &model, const std::v
                     }
                     if (session) {
                         auto result = session->runMulti(inputs);
-                        result.evidence_json_fragment = std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":") +
-                            (hit ? "true" : "false") + ",\"preparations\":" + std::to_string(preparations) +
+                        result.evidence_json_fragment =
+                            std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":") +
+                            (hit ? "true" : "false") +
+                            ",\"preparations\":" + std::to_string(preparations) +
                             ",\"route_cache_hit\":" + (resolved.cache_hit ? "true" : "false") +
                             ",\"hardware_probes\":" + std::to_string(resolved.hardware_probes) +
                             ",\"preallocated_output\":false}";
@@ -447,72 +464,76 @@ InferenceResult AIRuntime::inferImpl(const ModelSpec &model,const TensorBuffer &
             if (cache && route.backend==BackendKind::OnnxRuntimeCPU) {
                 SHORTHAND_PHASE_NEXT(snapshot);
                 PreparedInferenceCache::FileFingerprint fingerprint;
-                if (statCacheableModel(routed_model,fingerprint)) {
+                if (statCacheableModel(routed_model, fingerprint)) {
                     std::shared_ptr<PreparedInference> session;
-                    bool hit=false;
-                    std::uint64_t preparations=0;
+                    bool hit = false;
+                    std::uint64_t preparations = 0;
                     {
                         std::lock_guard<std::mutex> guard(cache->mutex_);
-                        if (cache->session_ && sameModel(cache->model_,routed_model) &&
-                            cache->fingerprint_==fingerprint) {
-                            session=cache->session_;
-                            preparations=cache->preparations_;
-                            hit=true;
+                        if (cache->session_ && sameModel(cache->model_, routed_model) &&
+                            cache->fingerprint_ == fingerprint) {
+                            session = cache->session_;
+                            preparations = cache->preparations_;
+                            hit = true;
                         }
                     }
                     if (!hit) {
                         InferenceConfiguration configuration;
                         std::shared_ptr<PreparedInference> prepared;
-                        if (readCacheableSnapshot(routed_model,configuration.model_bytes)) {
+                        if (readCacheableSnapshot(routed_model, configuration.model_bytes)) {
                             SHORTHAND_PHASE_SCOPE(session_prepare);
                             std::string error;
-                            prepared.reset(backend->prepare(routed_model,configuration,error).release());
+                            prepared.reset(
+                                backend->prepare(routed_model, configuration, error).release());
                         }
                         std::shared_ptr<PreparedInference> stale;
                         {
                             std::lock_guard<std::mutex> guard(cache->mutex_);
                             if (prepared) {
-                                if (cache->session_ && sameModel(cache->model_,routed_model) &&
-                                    cache->fingerprint_==fingerprint) {
-                                    session=cache->session_;
-                                    preparations=cache->preparations_;
-                                    hit=true;
-                                    stale=std::move(prepared);
+                                if (cache->session_ && sameModel(cache->model_, routed_model) &&
+                                    cache->fingerprint_ == fingerprint) {
+                                    session = cache->session_;
+                                    preparations = cache->preparations_;
+                                    hit = true;
+                                    stale = std::move(prepared);
                                 } else {
-                                    stale=std::move(cache->session_);
-                                    cache->session_=prepared;
-                                    cache->model_=routed_model;
-                                    cache->fingerprint_=fingerprint;
-                                    preparations=++cache->preparations_;
-                                    session=std::move(prepared);
+                                    stale = std::move(cache->session_);
+                                    cache->session_ = prepared;
+                                    cache->model_ = routed_model;
+                                    cache->fingerprint_ = fingerprint;
+                                    preparations = ++cache->preparations_;
+                                    session = std::move(prepared);
                                 }
                             } else {
-                                stale=std::move(cache->session_);
-                                cache->fingerprint_=PreparedInferenceCache::FileFingerprint{};
-                                cache->model_=ModelSpec{};
+                                stale = std::move(cache->session_);
+                                cache->fingerprint_ = PreparedInferenceCache::FileFingerprint{};
+                                cache->model_ = ModelSpec{};
                             }
                         }
                         stale.reset();
                     }
                     if (session) {
                         SHORTHAND_PHASE_NEXT(backend_other);
-                        auto result=output
-                            ? session->runInto(input,output,output_elements)
-                            : session->run(input); // Public finite/shape checks remain mandatory.
+                        auto result =
+                            output ? session->runInto(input, output, output_elements)
+                                   : session->run(
+                                         input); // Public finite/shape checks remain mandatory.
                         SHORTHAND_PHASE_NEXT(runtime_telemetry);
-                        result.evidence_json_fragment=std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":")+
-                            (hit?"true":"false")+",\"preparations\":"+std::to_string(preparations)+
-                            ",\"route_cache_hit\":"+(resolved.cache_hit?"true":"false")+
-                            ",\"hardware_probes\":"+std::to_string(resolved.hardware_probes)+
-                            ",\"preallocated_output\":"+(output?"true":"false")+"}";
-                        if (result.status!=InferenceStatus::Success) {
+                        result.evidence_json_fragment =
+                            std::string("{\"schema\":\"shorthand.prepared_cache.v1\",\"hit\":") +
+                            (hit ? "true" : "false") +
+                            ",\"preparations\":" + std::to_string(preparations) +
+                            ",\"route_cache_hit\":" + (resolved.cache_hit ? "true" : "false") +
+                            ",\"hardware_probes\":" + std::to_string(resolved.hardware_probes) +
+                            ",\"preallocated_output\":" + (output ? "true" : "false") + "}";
+                        if (result.status != InferenceStatus::Success) {
                             std::shared_ptr<PreparedInference> stale;
                             {
                                 std::lock_guard<std::mutex> guard(cache->mutex_);
-                                if (cache->session_==session) {
-                                    stale=std::move(cache->session_);
-                                    cache->fingerprint_=PreparedInferenceCache::FileFingerprint{};
-                                    cache->model_=ModelSpec{};
+                                if (cache->session_ == session) {
+                                    stale = std::move(cache->session_);
+                                    cache->fingerprint_ = PreparedInferenceCache::FileFingerprint{};
+                                    cache->model_ = ModelSpec{};
                                 }
                             }
                             stale.reset();
@@ -522,7 +543,8 @@ InferenceResult AIRuntime::inferImpl(const ModelSpec &model,const TensorBuffer &
                     // Memory loading rejects external-data models. They retain
                     // path-based inference, so changes to external weights are
                     // never hidden behind a stale prepared session.
-                } else cache->clear();
+                } else
+                    cache->clear();
             } else if (cache) cache->clear();
             SHORTHAND_PHASE_NEXT(backend_other);
             auto result = writeRequestedOutput(backend->infer(routed_model, input),output,output_elements);

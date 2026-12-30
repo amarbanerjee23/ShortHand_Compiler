@@ -68,7 +68,8 @@ bool parseArguments(int argc, char **argv, Config &config) {
         if (argument == "--listen") {
             config.listen_address = value_text;
         } else if (argument == "--port") {
-            if (!shorthand::operations::parseUnsigned(value_text, 65535, value)) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 65535, value))
+                return false;
             config.port = static_cast<std::uint16_t>(value);
         } else if (argument == "--max-requests") {
             if (!shorthand::operations::parseUnsigned(
