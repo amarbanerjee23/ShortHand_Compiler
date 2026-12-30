@@ -97,13 +97,42 @@ if [[ -n "${RUNTIME_LIB}" && -s "${RUNTIME_LIB}" ]]; then
 
   NATIVE_LINKER_ENV="${SHORTHAND_NATIVE_LINKER:-}"
   if [[ "${IS_WINDOWS}" -eq 0 ]]; then
-    ORIG_LINKER="${NATIVE_LINKER_ENV:-clang++}"
+    SANITIZER_FLAGS=""
+    if command -v nm >/dev/null 2>&1; then
+      UNDEF_SYMS="$(nm -u "${RUNTIME_LIB}" 2>/dev/null || true)"
+      SAN_LIST=()
+      if printf '%s\n' "${UNDEF_SYMS}" | grep -Fq '__asan_'; then
+        SAN_LIST+=("address")
+      fi
+      if printf '%s\n' "${UNDEF_SYMS}" | grep -Fq '__ubsan_'; then
+        SAN_LIST+=("undefined")
+      fi
+      if [[ "${#SAN_LIST[@]}" -gt 0 ]]; then
+        SANITIZER_FLAGS="-fsanitize=$(IFS=,; echo "${SAN_LIST[*]}")"
+      fi
+    fi
+
+    if [[ -n "${NATIVE_LINKER_ENV}" ]]; then
+      ORIG_LINKER="${NATIVE_LINKER_ENV}"
+    elif [[ -n "${SANITIZER_FLAGS}" ]]; then
+      ORIG_LINKER="${CXX:-g++}"
+    else
+      ORIG_LINKER="clang++"
+    fi
+
     LINKER_DIR="linker dir %PATH%"
     mkdir -p "${LINKER_DIR}"
-    cat > "${LINKER_DIR}/wrap linker.sh" <<EOF
+    if [[ -n "${SANITIZER_FLAGS}" ]]; then
+      cat > "${LINKER_DIR}/wrap linker.sh" <<EOF
+#!/usr/bin/env bash
+exec "${ORIG_LINKER}" "${SANITIZER_FLAGS}" "\$@"
+EOF
+    else
+      cat > "${LINKER_DIR}/wrap linker.sh" <<EOF
 #!/usr/bin/env bash
 exec "${ORIG_LINKER}" "\$@"
 EOF
+    fi
     chmod +x "${LINKER_DIR}/wrap linker.sh"
     NATIVE_LINKER_ENV="${WORK_DIR}/${LINKER_DIR}/wrap linker.sh"
   fi
