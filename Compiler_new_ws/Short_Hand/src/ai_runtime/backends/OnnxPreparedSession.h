@@ -6,6 +6,7 @@
 #include <cmath>
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 namespace shorthand::ai {
@@ -14,7 +15,8 @@ namespace {
 class OnnxPreparedSession final : public PreparedInference {
 public:
     OnnxPreparedSession(const ModelSpec &m,const InferenceConfiguration &c)
-        : maximum_(c.maximum_tensor_elements),
+        : env_(ortEnv()),
+          maximum_(c.maximum_tensor_elements),
           memory_(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault)) {
         if (m.format!=ModelFormat::Onnx || m.precision!="float32") throw std::runtime_error("prepared_execution_requires_onnx_float32");
         if (!c.threads || c.threads>std::max(1U,std::thread::hardware_concurrency()) || c.threads>256 ||
@@ -25,8 +27,8 @@ public:
         o.AddConfigEntry("session.intra_op.allow_spinning","0"); o.AddConfigEntry("session.inter_op.allow_spinning","0");
         if (c.model_bytes.empty()) {
             const auto path = std::filesystem::u8path(m.path);
-            session_=std::make_unique<Ort::Session>(ortEnv(),path.c_str(),o);
-        } else session_=std::make_unique<Ort::Session>(ortEnv(),c.model_bytes.data(),c.model_bytes.size(),o);
+            session_=std::make_unique<Ort::Session>(*env_,path.c_str(),o);
+        } else session_=std::make_unique<Ort::Session>(*env_,c.model_bytes.data(),c.model_bytes.size(),o);
         if (session_->GetInputCount()!=1 || session_->GetOutputCount()!=1) throw std::runtime_error("prepared_execution_requires_single_input_and_output");
         Ort::AllocatorWithDefaultOptions allocator;
         in_name_=firstInputName(*session_,allocator); out_name_=firstOutputName(*session_,allocator);
@@ -217,6 +219,8 @@ private:
         }
         s.element_count=count; return s;
     }
+    // Declare env_ first so reverse member destruction releases session_ and memory_ before Ort::Env.
+    std::shared_ptr<Ort::Env> env_;
     std::unique_ptr<Ort::Session> session_; std::size_t maximum_; Ort::MemoryInfo memory_;
     TensorSpec in_,out_; std::string in_name_,out_name_;
 };

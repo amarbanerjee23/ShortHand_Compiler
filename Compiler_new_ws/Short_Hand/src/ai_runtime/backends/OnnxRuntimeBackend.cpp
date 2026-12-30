@@ -3,7 +3,7 @@
 
 #include <exception>
 #include <filesystem>
-#include <cstdlib>
+#include <memory>
 #include <stdexcept>
 #include <sstream>
 #include <string>
@@ -47,21 +47,10 @@ void attachTelemetry(InferenceResult &result, const TelemetryRecord &record) {
 }
 
 #if SHORTHAND_HAS_ONNXRUNTIME
-// Set the SDK's full process opt-out before main/worker threads and before any
-// OrtEnv exists. ORT 1.30 otherwise creates a vendor uploader on POSIX hosts.
-// This disables only vendor telemetry, not ShortHand's local evidence records.
-const bool vendorTelemetryDisabled = [] {
-#ifdef _WIN32
-    return _putenv_s("ORT_DISABLE_TELEMETRY", "1") == 0;
-#else
-    return setenv("ORT_DISABLE_TELEMETRY", "1", 1) == 0;
-#endif
-}();
-Ort::Env &ortEnv() {
-    if (!vendorTelemetryDisabled) throw std::runtime_error("onnx_vendor_telemetry_opt_out_failed");
-    static Ort::Env env = [] {
-        Ort::Env value(ORT_LOGGING_LEVEL_WARNING, "shorthand_onnxruntime_cpu");
-        value.DisableTelemetryEvents();
+std::shared_ptr<Ort::Env> ortEnv() {
+    static const std::shared_ptr<Ort::Env> env = [] {
+        auto value = std::make_shared<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "shorthand_onnxruntime_cpu");
+        value->DisableTelemetryEvents();
         return value;
     }();
     return env;
@@ -161,7 +150,8 @@ InferenceResult OnnxRuntimeBackend::infer(const ModelSpec &model, const TensorBu
         session_options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_BASIC);
 
         const auto native_path = std::filesystem::u8path(model_path);
-        Ort::Session session(ortEnv(), native_path.c_str(), session_options);
+        const auto env = ortEnv();
+        Ort::Session session(*env, native_path.c_str(), session_options);
         Ort::AllocatorWithDefaultOptions allocator;
 
         if (session.GetInputCount() == 0 || session.GetOutputCount() == 0) {
