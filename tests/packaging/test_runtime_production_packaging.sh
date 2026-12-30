@@ -131,12 +131,12 @@ fi
 grep -Fq 'usage: shorthand_c3eco_audit' "${WORK_DIR}/audit-usage.out"
 
 RUNTIME_SHARED="$(find "${INSTALL_DIR}" -type f \( \
-  -name 'libshorthand_runtime.so.1.0.0' -o \
-  -name 'libshorthand_runtime.1.0.0.dylib' -o \
+  -name 'libshorthand_runtime.so.1.1.0' -o \
+  -name 'libshorthand_runtime.1.1.0.dylib' -o \
   -name 'shorthand_runtime.dll' \) -print -quit)"
 BRIDGE_SHARED="$(find "${INSTALL_DIR}" -type f \( \
-  -name 'libshorthand_ai_bridge.so.1.0.0' -o \
-  -name 'libshorthand_ai_bridge.1.0.0.dylib' -o \
+  -name 'libshorthand_ai_bridge.so.1.1.0' -o \
+  -name 'libshorthand_ai_bridge.1.1.0.dylib' -o \
   -name 'shorthand_ai_bridge.dll' \) -print -quit)"
 CORE_SHARED="$(find "${INSTALL_DIR}" -type f \( \
   -name 'libshorthand_core.so.1.0.0' -o \
@@ -209,7 +209,7 @@ cat > "${CONSUMER_DIR}/runtime_consumer.cpp" <<'CPP'
 #include <cstring>
 
 int main() {
-    if (std::strcmp(short_runtime_abi_version(), "1.0.0") != 0) return 10;
+    if (std::strcmp(short_runtime_abi_version(), "1.1.0") != 0) return 10;
     if (!short_runtime_is_abi_compatible(1, 0)) return 11;
     if (short_runtime_reset() != SHORTHAND_RUNTIME_OK) return 12;
     if (short_runtime_model_count() != 0) return 13;
@@ -357,8 +357,8 @@ if command -v pkg-config >/dev/null 2>&1; then
   LIB_DIR="$(dirname "${PKGCONFIG_DIR}")"
   export PKG_CONFIG_PATH="${PKGCONFIG_DIR}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
 
-  [[ "$(pkg-config --modversion shorthand-runtime)" == "1.0.0" ]]
-  [[ "$(pkg-config --modversion shorthand-ai-bridge)" == "1.0.0" ]]
+  [[ "$(pkg-config --modversion shorthand-runtime)" == "1.1.0" ]]
+  [[ "$(pkg-config --modversion shorthand-ai-bridge)" == "1.1.0" ]]
   [[ "$(pkg-config --modversion shorthand-core)" == "1.0.0" ]]
 
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/runtime_consumer.cpp" \
