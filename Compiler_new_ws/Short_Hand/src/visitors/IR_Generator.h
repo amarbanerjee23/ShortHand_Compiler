@@ -136,7 +136,7 @@ private:
     bool native_mode = false;
     bool fp_contract_explicit = false;
     enum class FpContractModeInternal { Off, On, Fast };
-    FpContractModeInternal fp_contract_mode = FpContractModeInternal::On;
+    FpContractModeInternal fp_contract_mode = FpContractModeInternal::Off;
     FpContractModeInternal effectiveFpContractMode() const;
 
     llvm::MDNode *tbaa_root = nullptr;
@@ -153,6 +153,7 @@ private:
     llvm::MDNode *getTBAATag(ShortType type, bool is_array);
     void attachTBAAMetadata(llvm::Instruction *inst, ShortType type, bool is_array);
     void attachLoopVectorizeMetadata(llvm::BranchInst *latch_br);
+    bool modifiesFloatScalar(const std::vector<std::string> &modified);
     llvm::Value *emitFmaOrMulAdd(llvm::Value *lhs, llvm::Value *rhs, llvm::Value *acc, const llvm::Twine &name);
 
     void resolveTargetCpuAndFeatures(std::string &cpu_out, std::string &features_out) const;

@@ -253,7 +253,7 @@ void IR_Generator::setFpContractMode(FpContractMode mode) {
 
 IR_Generator::FpContractModeInternal IR_Generator::effectiveFpContractMode() const {
     if (fp_contract_explicit) return fp_contract_mode;
-    return (effectiveOptLevel(native_mode) >= 2) ? FpContractModeInternal::On : FpContractModeInternal::Off;
+    return FpContractModeInternal::Off;
 }
 
 void IR_Generator::initTBAAMetadata() {
@@ -308,6 +308,19 @@ void IR_Generator::attachLoopVectorizeMetadata(BranchInst *latch_br) {
     MDNode *loop_id = MDNode::getDistinct(ShortGlobalContext, {nullptr, enable_md});
     loop_id->replaceOperandWith(0, loop_id);
     latch_br->setMetadata(LLVMContext::MD_loop, loop_id);
+}
+
+bool IR_Generator::modifiesFloatScalar(const std::vector<std::string> &modified) {
+    for (const auto &name : modified) {
+        if (Value *lp = symbol_table_obj.return_locals(name)) {
+            if (auto *ai = dyn_cast<AllocaInst>(lp)) {
+                if (ai->getAllocatedType()->isFloatingPointTy()) return true;
+            }
+        } else if (GlobalVariable *gv = module->getNamedGlobal(name)) {
+            if (gv->getValueType()->isFloatingPointTy()) return true;
+        }
+    }
+    return false;
 }
 
 Value *IR_Generator::emitFmaOrMulAdd(Value *lhs, Value *rhs, Value *acc, const Twine &name) {
@@ -3039,8 +3052,7 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
             }
             Value *i_next = Builder.CreateAdd(i_phi, ConstantInt::get(i32Ty(), 1, true), "simd_next_i");
             i_phi->addIncoming(i_next, body_BB);
-            BranchInst *simd_latch = Builder.CreateBr(cond_BB);
-            attachLoopVectorizeMetadata(simd_latch);
+            Builder.CreateBr(cond_BB);
 
             // Stage 3: Extract vector lanes and execute epilogue across tile c = c_start .. c_end - 1.
             Builder.SetInsertPoint(after_BB);
@@ -3549,8 +3561,7 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
     }
     Value *k_next = Builder.CreateAdd(k_phi, Builder.getInt32(1), "s4_k_next");
     k_phi->addIncoming(k_next, inner_body_BB);
-    BranchInst *s4_inner_latch = Builder.CreateBr(inner_cond_BB);
-    attachLoopVectorizeMetadata(s4_inner_latch);
+    Builder.CreateBr(inner_cond_BB);
 
     Builder.SetInsertPoint(inner_after_BB);
     std::vector<Value *> fin_vecs(num_vecs, nullptr);
@@ -3604,8 +3615,7 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
     }
     Value *col_next = Builder.CreateAdd(col_phi, Builder.getInt32(4), "s4_col_next");
     col_phi->addIncoming(col_next, Builder.GetInsertBlock());
-    BranchInst *s4_outer_latch = Builder.CreateBr(outer_cond_BB);
-    attachLoopVectorizeMetadata(s4_outer_latch);
+    Builder.CreateBr(outer_cond_BB);
 
     Builder.SetInsertPoint(outer_after_BB);
     Builder.CreateStore(ConstantInt::get(i32Ty(), M1, true), outer_var_ptr);
@@ -4311,7 +4321,9 @@ bool IR_Generator::tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *fo
         ? Builder.CreateICmpSLT(fast_next, to_val, "for_v_fast_cont")
         : Builder.CreateICmpSGT(fast_next, to_val, "for_v_fast_cont");
     BranchInst *fast_latch = Builder.CreateCondBr(fast_cont, fast_body_BB, after_BB);
-    attachLoopVectorizeMetadata(fast_latch);
+    if (effectiveFpContractMode() == FpContractModeInternal::Fast || !modifiesFloatScalar(modified)) {
+        attachLoopVectorizeMetadata(fast_latch);
+    }
 
     // Fallback checked path preserving exact iteration-by-iteration runtime diagnostics.
     Builder.SetInsertPoint(slow_cond_BB);
@@ -4457,7 +4469,10 @@ int IR_Generator::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
     Value *next = Builder.CreateAdd(typedLoad(variable, i32Ty()), saved_step, "for_next");
     Builder.CreateStore(next, variable);
     BranchInst *for_latch = Builder.CreateBr(cond_BB);
-    attachLoopVectorizeMetadata(for_latch);
+    if (effectiveFpContractMode() == FpContractModeInternal::Fast ||
+        (!has_unknown && !modifiesFloatScalar(modified))) {
+        attachLoopVectorizeMetadata(for_latch);
+    }
 
     Builder.SetInsertPoint(after_BB);
     if (has_unknown) {

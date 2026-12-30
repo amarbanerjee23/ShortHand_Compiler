@@ -75,7 +75,7 @@ for src in "${SUITE_DIR}"/positive/*.short; do
     continue
   fi
 
-  if ! (cd "${case_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native -ffp-contract=off >nat.out 2>nat.err && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >native.out 2>native.err); then
+  if ! (cd "${case_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native >nat.out 2>nat.err && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >native.out 2>native.err); then
     record_fail "${name}" "native failed"
     continue
   fi
@@ -94,7 +94,7 @@ for src in "${SUITE_DIR}"/positive/*.short; do
   # Also verify -O0 and -O3 native codegen parity on every positive test
   opt_ok=1
   for opt in 0 3; do
-    if ! (cd "${case_dir}" && SHORTHAND_OPT_LEVEL="${opt}" SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native -ffp-contract=off >"nat_o${opt}.out" 2>"nat_o${opt}.err" && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >"native_o${opt}.out" 2>"native_o${opt}.err"); then
+    if ! (cd "${case_dir}" && SHORTHAND_OPT_LEVEL="${opt}" SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native >"nat_o${opt}.out" 2>"nat_o${opt}.err" && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >"native_o${opt}.out" 2>"native_o${opt}.err"); then
       record_fail "${name}" "native -O${opt} failed"
       opt_ok=0
       break
