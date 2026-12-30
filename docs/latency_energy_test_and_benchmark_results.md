@@ -1,8 +1,36 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### ServingRuntime indexed lists, deadline heap, and targeted wakeups
+
+Eliminated quadratic lock contention in [`ServingRuntime.cpp`](../Compiler_new_ws/Short_Hand/src/serving/ServingRuntime.cpp) under queued backlogs and out-of-order result retrieval while preserving the public API, ABI, `shorthand.serving.runtime.v1` contract, admission ordering, metrics semantics, and FIFO result eviction order:
+
+- Replaced `std::deque` with `std::list` for `queue` and `completed_order` with direct iterators and membership flags on `RequestState` for $O(1)$ unlinking in `cancel()` and `wait()`.
+- Added a deadline min-heap (`deadline_heap`) so `expireQueuedLocked()` checks the earliest deadline in $O(1)$ when nothing is overdue, expires overdue entries in $O(\log N)$, prunes stale top entries, and compacts when stale entries exceed `2 * queue.size()`.
+- Replaced the shared `state_changed` broadcast condition variable with a per-request `done_cv` (notified only when `active_waiters > 0`) and a dedicated `drain_cv` for `shutdown()`.
+- Tracked `active_waiters` and `result_shared` on `RequestState` so `wait()` moves unshared results in $O(1)$ and copies shared results after releasing `mutex`; embedded `CancellationTokenState` inside `RequestState` and tracked `idle_workers` to avoid redundant worker wakeups.
+- Added regression and scale tests in [`test_serving_runtime.cpp`](../tests/runtime/test_serving_runtime.cpp) (`mixedDeadlinesCancellationEvictionAndConcurrentWait` and `backlogScaleNoQuadraticGrowth`, verified to fail against the pre-change linear-scan implementation with 36.8× growth from 500 to 4,000 requests).
+
+Observed local verification and latency benchmarks (2 workers, 4,000 requests, 256-byte echo payload, reverse-order waits, 3 consecutive runs):
+
+- **Unblocked 4,000-request batch:** Pre-change local baseline `114.941 ms`, `113.201 ms`, `127.415 ms` (median `114.941 ms`); post-change `88.540 ms`, `87.706 ms`, `85.222 ms` (median `87.706 ms`, **23.7% faster**; reverse-order `wait` phase dropped from `36.9 ms` to `2.4 ms`).
+- **4,000-request queued backlog + drain + reverse-order wait:** Pre-change baseline `206.555 ms`, `203.461 ms`, `193.776 ms` (median `203.461 ms`); post-change `14.202 ms`, `14.061 ms`, `14.130 ms` (median `14.130 ms`, **14.4× faster** / 93.1% reduction).
+- **Correctness and sanitizers:** `scripts/check_concurrent_serving_runtime.sh` passed with zero warnings under `-std=c++17 -O2 -g -pthread -Wall -Wextra -Wpedantic`; both `test_serving_runtime` and `serving_runtime_stress` passed under ThreadSanitizer (`-fsanitize=thread`) and AddressSanitizer + UBSan (`-fsanitize=address,undefined`).
+
+No physical watt-meter or RAPL joule measurements are added in this PR (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`).
+
+```bash
+bash scripts/check_concurrent_serving_runtime.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
