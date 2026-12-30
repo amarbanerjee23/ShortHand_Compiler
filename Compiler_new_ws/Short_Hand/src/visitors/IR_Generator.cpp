@@ -4,8 +4,11 @@
 #include "../util/util.h"
 #include "../ai_runtime/AI_Types.h"
 
+#include <llvm/Analysis/TargetTransformInfo.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/MDBuilder.h>
+#include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/TargetSelect.h>
@@ -222,6 +225,7 @@ IR_Generator::IR_Generator() {
     CalleeF = module->getOrInsertFunction("printf", printfType);
     CalleeR = module->getOrInsertFunction("scanf", scanfType);
     load_variable = 0;
+    load_is_array = false;
     is_condition = 0;
     is_expression = 0;
     ret = nullptr;
@@ -229,6 +233,93 @@ IR_Generator::IR_Generator() {
     ret_type = ShortType::Int;
     load_type = ShortType::Int;
     active_function_return_type = ShortType::Void;
+    initTBAAMetadata();
+}
+
+void IR_Generator::setFpContractMode(FpContractMode mode) {
+    fp_contract_explicit = true;
+    switch (mode) {
+        case FpContractMode::Off:
+            fp_contract_mode = FpContractModeInternal::Off;
+            break;
+        case FpContractMode::On:
+            fp_contract_mode = FpContractModeInternal::On;
+            break;
+        case FpContractMode::Fast:
+            fp_contract_mode = FpContractModeInternal::Fast;
+            break;
+    }
+}
+
+IR_Generator::FpContractModeInternal IR_Generator::effectiveFpContractMode() const {
+    if (fp_contract_explicit) return fp_contract_mode;
+    return (effectiveOptLevel(native_mode) >= 2) ? FpContractModeInternal::On : FpContractModeInternal::Off;
+}
+
+void IR_Generator::initTBAAMetadata() {
+    MDBuilder mdb(ShortGlobalContext);
+    tbaa_root = mdb.createTBAARoot("ShortHand TBAA");
+    tbaa_char = mdb.createTBAAScalarTypeNode("omnipotent char", tbaa_root);
+    tbaa_scalar_int = mdb.createTBAAScalarTypeNode("shorthand.scalar.int", tbaa_char);
+    tbaa_scalar_float = mdb.createTBAAScalarTypeNode("shorthand.scalar.float", tbaa_char);
+    tbaa_scalar_bool = mdb.createTBAAScalarTypeNode("shorthand.scalar.bool", tbaa_char);
+    tbaa_scalar_string = mdb.createTBAAScalarTypeNode("shorthand.scalar.string", tbaa_char);
+    tbaa_array_int = mdb.createTBAAScalarTypeNode("shorthand.array.int", tbaa_char);
+    tbaa_array_float = mdb.createTBAAScalarTypeNode("shorthand.array.float", tbaa_char);
+    tbaa_array_bool = mdb.createTBAAScalarTypeNode("shorthand.array.bool", tbaa_char);
+    tbaa_array_string = mdb.createTBAAScalarTypeNode("shorthand.array.string", tbaa_char);
+}
+
+MDNode *IR_Generator::getTBAATag(ShortType type, bool is_array) {
+    if (!tbaa_root) initTBAAMetadata();
+    MDNode *type_node = tbaa_char;
+    if (is_array) {
+        switch (type) {
+            case ShortType::Int: type_node = tbaa_array_int; break;
+            case ShortType::Float: type_node = tbaa_array_float; break;
+            case ShortType::Boolean: type_node = tbaa_array_bool; break;
+            case ShortType::String: type_node = tbaa_array_string; break;
+            default: type_node = tbaa_char; break;
+        }
+    } else {
+        switch (type) {
+            case ShortType::Int: type_node = tbaa_scalar_int; break;
+            case ShortType::Float: type_node = tbaa_scalar_float; break;
+            case ShortType::Boolean: type_node = tbaa_scalar_bool; break;
+            case ShortType::String: type_node = tbaa_scalar_string; break;
+            default: type_node = tbaa_char; break;
+        }
+    }
+    MDBuilder mdb(ShortGlobalContext);
+    return mdb.createTBAAStructTagNode(type_node, type_node, 0);
+}
+
+void IR_Generator::attachTBAAMetadata(Instruction *inst, ShortType type, bool is_array) {
+    if (!inst) return;
+    inst->setMetadata(LLVMContext::MD_tbaa, getTBAATag(type, is_array));
+}
+
+void IR_Generator::attachLoopVectorizeMetadata(BranchInst *latch_br) {
+    if (!latch_br) return;
+    MDNode *enable_md = MDNode::get(
+        ShortGlobalContext,
+        {MDString::get(ShortGlobalContext, "llvm.loop.vectorize.enable"),
+         ConstantAsMetadata::get(ConstantInt::getTrue(ShortGlobalContext))});
+    MDNode *loop_id = MDNode::getDistinct(ShortGlobalContext, {nullptr, enable_md});
+    loop_id->replaceOperandWith(0, loop_id);
+    latch_br->setMetadata(LLVMContext::MD_loop, loop_id);
+}
+
+Value *IR_Generator::emitFmaOrMulAdd(Value *lhs, Value *rhs, Value *acc, const Twine &name) {
+    if (effectiveFpContractMode() == FpContractModeInternal::Off) {
+        Value *prod = Builder.CreateFMul(lhs, rhs, name + "_mul");
+        return Builder.CreateFAdd(acc, prod, name + "_add");
+    }
+    CallInst *fma = Builder.CreateIntrinsic(Intrinsic::fmuladd, {lhs->getType()}, {lhs, rhs, acc}, nullptr, name);
+    FastMathFlags fmf;
+    fmf.setAllowContract(true);
+    fma->setFastMathFlags(fmf);
+    return fma;
 }
 
 IR_Generator::~IR_Generator() {
@@ -275,66 +366,257 @@ bool IR_Generator::dumpBitcode() {
     return true;
 }
 
-void IR_Generator::optimizeModuleForNative() {
-    if (!module) return;
-    OptimizationLevel level = OptimizationLevel::O2;
-#if LLVM_VERSION_MAJOR >= 18
-    CodeGenOptLevel cg_level = CodeGenOptLevel::Default;
-#else
-    CodeGenOpt::Level cg_level = CodeGenOpt::Default;
-#endif
-    if (const char *env = std::getenv("SHORTHAND_OPT_LEVEL")) {
-        std::string v(env);
-        if (v == "0") return;
-        if (v == "1") {
-            level = OptimizationLevel::O1;
-#if LLVM_VERSION_MAJOR >= 18
-            cg_level = CodeGenOptLevel::Less;
-#else
-            cg_level = CodeGenOpt::Less;
-#endif
-        } else if (v == "3") {
-            level = OptimizationLevel::O3;
-#if LLVM_VERSION_MAJOR >= 18
-            cg_level = CodeGenOptLevel::Aggressive;
-#else
-            cg_level = CodeGenOpt::Aggressive;
-#endif
-        }
-    }
-
+static void ensureNativeTargetInitialized() {
     static const bool target_init = []() {
         InitializeNativeTarget();
         return true;
     }();
     (void)target_init;
+}
 
-    std::unique_ptr<TargetMachine> tm;
-    const std::string triple_str = sys::getDefaultTargetTriple();
-    if (!triple_str.empty()) {
-        std::string target_err;
-#if LLVM_VERSION_MAJOR >= 21
-        Triple target_triple(triple_str);
-        const Target *target = TargetRegistry::lookupTarget(target_triple, target_err);
-        if (target) {
-            tm.reset(target->createTargetMachine(
-                target_triple, "generic", "", TargetOptions(),
-                std::nullopt, std::nullopt, cg_level));
-            module->setTargetTriple(target_triple);
+static bool isValidCpuTokenChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '+';
+}
+
+static bool isValidFeatureTokenChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+}
+
+int IR_Generator::effectiveOptLevel(bool is_native) const {
+    if (cli_opt_level.has_value()) {
+        return *cli_opt_level;
+    }
+    if (is_native) {
+        if (const char *env = std::getenv("SHORTHAND_OPT_LEVEL")) {
+            std::string v(env);
+            if (v == "0") return 0;
+            if (v == "1") return 1;
+            if (v == "2") return 2;
+            if (v == "3") return 3;
+        }
+        return 3;
+    }
+    return 0;
+}
+
+void IR_Generator::resolveTargetCpuAndFeatures(std::string &cpu_out, std::string &features_out) const {
+    const bool use_host = target_cpu.empty() || target_cpu == "native";
+    if (use_host) {
+        StringRef host_cpu = sys::getHostCPUName();
+        cpu_out = host_cpu.empty() ? std::string("generic") : host_cpu.str();
+
+        std::vector<std::string> host_feats;
+#if LLVM_VERSION_MAJOR >= 19
+        StringMap<bool> feat_map = sys::getHostCPUFeatures();
+        for (const auto &entry : feat_map) {
+            host_feats.push_back((entry.second ? "+" : "-") + entry.first().str());
         }
 #else
-        const Target *target = TargetRegistry::lookupTarget(triple_str, target_err);
-        if (target) {
-            tm.reset(target->createTargetMachine(
-                triple_str, "generic", "", TargetOptions(),
-                std::nullopt, std::nullopt, cg_level));
-            module->setTargetTriple(triple_str);
+        StringMap<bool> feat_map;
+        if (sys::getHostCPUFeatures(feat_map)) {
+            for (const auto &entry : feat_map) {
+                host_feats.push_back((entry.second ? "+" : "-") + entry.first().str());
+            }
         }
 #endif
-        if (tm) {
-            module->setDataLayout(tm->createDataLayout());
+        std::sort(host_feats.begin(), host_feats.end());
+        features_out = joinStrings(host_feats, ",");
+        if (!target_features.empty()) {
+            if (!features_out.empty()) features_out += ",";
+            features_out += target_features;
+        }
+    } else {
+        cpu_out = target_cpu;
+        features_out = target_features;
+    }
+}
+
+bool IR_Generator::validateTargetOptions(std::string &error_out) const {
+    if (!target_cpu.empty()) {
+        for (char c : target_cpu) {
+            if (!isValidCpuTokenChar(c)) {
+                error_out = "Invalid -mcpu value '" + target_cpu + "': contains unsupported character.";
+                return false;
+            }
         }
     }
+
+    std::vector<std::string> parsed_feature_names;
+    if (!target_features.empty()) {
+        std::stringstream ss(target_features);
+        std::string token;
+        while (std::getline(ss, token, ',')) {
+            if (token.size() < 2 || (token[0] != '+' && token[0] != '-')) {
+                error_out = "Invalid -mattr feature '" + token + "': each feature must start with '+' or '-'.";
+                return false;
+            }
+            for (std::size_t i = 1; i < token.size(); ++i) {
+                if (!isValidFeatureTokenChar(token[i])) {
+                    error_out = "Invalid -mattr feature '" + token + "': contains unsupported character.";
+                    return false;
+                }
+            }
+            parsed_feature_names.push_back(token.substr(1));
+        }
+        if (target_features.back() == ',') {
+            error_out = "Invalid -mattr value '" + target_features + "': trailing comma.";
+            return false;
+        }
+    }
+
+    if (target_cpu.empty() && target_features.empty()) {
+        return true;
+    }
+
+    ensureNativeTargetInitialized();
+    const std::string triple_str = sys::getDefaultTargetTriple();
+    if (triple_str.empty()) return true;
+
+    std::string target_err;
+    std::unique_ptr<TargetMachine> probe_tm;
+#if LLVM_VERSION_MAJOR >= 21
+    Triple target_triple(triple_str);
+    const Target *target = TargetRegistry::lookupTarget(target_triple, target_err);
+    if (target) {
+        probe_tm.reset(target->createTargetMachine(
+            target_triple, "generic", "", TargetOptions(), std::nullopt));
+    }
+#else
+    const Target *target = TargetRegistry::lookupTarget(triple_str, target_err);
+    if (target) {
+        probe_tm.reset(target->createTargetMachine(
+            triple_str, "generic", "", TargetOptions(), std::nullopt));
+    }
+#endif
+    if (!probe_tm) return true;
+    const MCSubtargetInfo *sti = probe_tm->getMCSubtargetInfo();
+    if (!sti) return true;
+
+    if (!target_cpu.empty() && target_cpu != "native" && target_cpu != "generic") {
+        if (!sti->isCPUStringValid(target_cpu)) {
+            error_out = "Invalid -mcpu value '" + target_cpu + "' for target triple '" + triple_str + "'.";
+            return false;
+        }
+    }
+
+    if (!parsed_feature_names.empty()) {
+        const auto all_features = sti->getAllProcessorFeatures();
+        if (!all_features.empty()) {
+            for (const std::string &feat : parsed_feature_names) {
+                bool found = false;
+                for (const auto &kv : all_features) {
+                    if (StringRef(kv.Key) == feat) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    error_out = "Invalid -mattr feature '" + feat + "' for target triple '" + triple_str + "'.";
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+std::unique_ptr<TargetMachine> IR_Generator::createConfiguredTargetMachine(
+    int opt_level, std::string &cpu_out, std::string &features_out) const {
+    ensureNativeTargetInitialized();
+    resolveTargetCpuAndFeatures(cpu_out, features_out);
+
+#if LLVM_VERSION_MAJOR >= 18
+    CodeGenOptLevel cg_level = CodeGenOptLevel::Default;
+    if (opt_level <= 0) cg_level = CodeGenOptLevel::None;
+    else if (opt_level == 1) cg_level = CodeGenOptLevel::Less;
+    else if (opt_level >= 3) cg_level = CodeGenOptLevel::Aggressive;
+#else
+    CodeGenOpt::Level cg_level = CodeGenOpt::Default;
+    if (opt_level <= 0) cg_level = CodeGenOpt::None;
+    else if (opt_level == 1) cg_level = CodeGenOpt::Less;
+    else if (opt_level >= 3) cg_level = CodeGenOpt::Aggressive;
+#endif
+
+    TargetOptions target_opts;
+    const FpContractModeInternal eff_fp = effectiveFpContractMode();
+    if (eff_fp == FpContractModeInternal::Fast) {
+        target_opts.AllowFPOpFusion = FPOpFusion::Fast;
+    } else if (eff_fp == FpContractModeInternal::On) {
+        target_opts.AllowFPOpFusion = FPOpFusion::Standard;
+    } else {
+        target_opts.AllowFPOpFusion = FPOpFusion::Strict;
+    }
+
+    const std::string triple_str = sys::getDefaultTargetTriple();
+    if (triple_str.empty()) return nullptr;
+
+    std::string target_err;
+    std::unique_ptr<TargetMachine> tm;
+#if LLVM_VERSION_MAJOR >= 21
+    Triple target_triple(triple_str);
+    const Target *target = TargetRegistry::lookupTarget(target_triple, target_err);
+    if (target) {
+        tm.reset(target->createTargetMachine(
+            target_triple, cpu_out, features_out, target_opts,
+            std::nullopt, std::nullopt, cg_level));
+    }
+#else
+    const Target *target = TargetRegistry::lookupTarget(triple_str, target_err);
+    if (target) {
+        tm.reset(target->createTargetMachine(
+            triple_str, cpu_out, features_out, target_opts,
+            std::nullopt, std::nullopt, cg_level));
+    }
+#endif
+    return tm;
+}
+
+unsigned IR_Generator::targetF64VectorWidth(Function *funct) const {
+    if (!funct) return 2;
+    std::string cpu_out;
+    std::string features_out;
+    std::unique_ptr<TargetMachine> tm = createConfiguredTargetMachine(effectiveOptLevel(true), cpu_out, features_out);
+    if (!tm) return 2;
+    TargetTransformInfo tti = tm->getTargetTransformInfo(*funct);
+    const TypeSize reg_bits = tti.getRegisterBitWidth(TargetTransformInfo::RGK_FixedWidthVector);
+    const unsigned fixed_bits = reg_bits.isScalable() ? 128u : static_cast<unsigned>(reg_bits.getFixedValue());
+    if (fixed_bits >= 512) return 8;
+    if (fixed_bits >= 256) return 4;
+    return 2;
+}
+
+void IR_Generator::optimizeModuleForNative() {
+    if (!module) return;
+    const int opt_level = effectiveOptLevel(true);
+
+    std::string resolved_cpu;
+    std::string resolved_features;
+    std::unique_ptr<TargetMachine> tm = createConfiguredTargetMachine(opt_level, resolved_cpu, resolved_features);
+
+    const std::string triple_str = sys::getDefaultTargetTriple();
+    if (!triple_str.empty()) {
+#if LLVM_VERSION_MAJOR >= 21
+        module->setTargetTriple(Triple(triple_str));
+#else
+        module->setTargetTriple(triple_str);
+#endif
+    }
+    if (tm) {
+        module->setDataLayout(tm->createDataLayout());
+    }
+    for (Function &fn : *module) {
+        if (fn.isDeclaration()) continue;
+        if (!resolved_cpu.empty()) fn.addFnAttr("target-cpu", resolved_cpu);
+        if (!resolved_features.empty()) fn.addFnAttr("target-features", resolved_features);
+    }
+
+    if (opt_level <= 0) return;
+
+    OptimizationLevel level = OptimizationLevel::O3;
+    if (opt_level == 1) level = OptimizationLevel::O1;
+    else if (opt_level == 2) level = OptimizationLevel::O2;
 
     LoopAnalysisManager LAM;
     FunctionAnalysisManager FAM;
@@ -383,14 +665,32 @@ bool IR_Generator::dumpNativeBinary() {
 #else
     const std::string binary_file = base;
 #endif
-    std::string llc_opt_flag = "-O2";
-    if (const char *env = std::getenv("SHORTHAND_OPT_LEVEL")) {
-        std::string v(env);
-        if (v == "0") llc_opt_flag = "-O0";
-        else if (v == "1") llc_opt_flag = "-O1";
-        else if (v == "3") llc_opt_flag = "-O3";
+    const int opt_level = effectiveOptLevel(true);
+    std::string llc_opt_flag = "-O3";
+    if (opt_level <= 0) llc_opt_flag = "-O0";
+    else if (opt_level == 1) llc_opt_flag = "-O1";
+    else if (opt_level == 2) llc_opt_flag = "-O2";
+
+    std::string resolved_cpu;
+    std::string resolved_features;
+    resolveTargetCpuAndFeatures(resolved_cpu, resolved_features);
+
+    std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc") + " " + llc_opt_flag;
+    if (!resolved_cpu.empty()) {
+        cmd_obj += " -mcpu=" + shellQuote(resolved_cpu);
     }
-    std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc") + " " + llc_opt_flag + " -o " + shellQuote(object_file);
+    if (!resolved_features.empty()) {
+        cmd_obj += " -mattr=" + shellQuote(resolved_features);
+    }
+    const FpContractModeInternal eff_fp = effectiveFpContractMode();
+    if (eff_fp == FpContractModeInternal::Fast) {
+        cmd_obj += " -fp-contract=fast";
+    } else if (eff_fp == FpContractModeInternal::On) {
+        cmd_obj += " -fp-contract=on";
+    } else {
+        cmd_obj += " -fp-contract=off";
+    }
+    cmd_obj += " -o " + shellQuote(object_file);
     const bool needs_cpp_runtime = moduleNeedsExternalCppRuntime(module);
     const char *env_linker = std::getenv("SHORTHAND_NATIVE_LINKER");
     const bool use_c_driver = !needs_cpp_runtime && (!env_linker || !*env_linker);
@@ -520,9 +820,16 @@ Value *IR_Generator::get_expression() {
         if(load_tensor) {
             v=Builder.CreateFPExt(typedLoad(v,Type::getFloatTy(ShortGlobalContext)),f64Ty());
             load_tensor=false;
-        } else v = typedLoad(v, parseType(load_type));
+        } else {
+            Value *ld = typedLoad(v, parseType(load_type));
+            if (auto *li = dyn_cast<LoadInst>(ld)) {
+                attachTBAAMetadata(li, load_type, load_is_array);
+            }
+            v = ld;
+        }
         ret_type = load_type;
         load_variable = 0;
+        load_is_array = false;
     }
     is_condition = 0;
     is_expression = 1;
@@ -532,9 +839,14 @@ Value *IR_Generator::get_expression() {
 Value *IR_Generator::get_condition() {
     Value *v = ret;
     if (load_variable) {
-        v = typedLoad(v, parseType(load_type));
+        Value *ld = typedLoad(v, parseType(load_type));
+        if (auto *li = dyn_cast<LoadInst>(ld)) {
+            attachTBAAMetadata(li, load_type, load_is_array);
+        }
+        v = ld;
         ret_type = load_type;
         load_variable = 0;
+        load_is_array = false;
     }
     v = asBool(v);
     is_condition = 1;
@@ -611,6 +923,156 @@ IR_Generator::StaticIntInterval IR_Generator::evaluateStaticIntIntervalWith(
     return {};
 }
 
+bool IR_Generator::isPureHelperFunction(const std::string &name) const {
+    return pure_helper_functions.count(name) > 0;
+}
+
+void IR_Generator::analyzePureHelperFunctions(AST_FUNCTION_LIST_RULE *functions) {
+    if (!functions) return;
+
+    struct FnPurityInfo {
+        std::string name;
+        bool locally_pure = true;
+        std::set<std::string> callees;
+    };
+
+    std::vector<FnPurityInfo> infos;
+    for (AST_FUNCTION_RULE *fn : functions->functions) {
+        if (!fn || !fn->function_name || !fn->block_statement) continue;
+        FnPurityInfo info;
+        info.name = fn->function_name;
+
+        std::set<std::string> local_vars;
+        if (fn->parameters) {
+            for (const auto &p : fn->parameters->typed_scalars) local_vars.insert(p.name);
+            for (const auto &a : fn->parameters->typed_arrays) local_vars.insert(a.name);
+        }
+
+        std::function<void(AST_EXPRESSION_RULE *)> scanExpr = [&](AST_EXPRESSION_RULE *e) {
+            if (!e) return;
+            if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(e)) {
+                scanExpr(un->expression);
+            } else if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(e)) {
+                scanExpr(bin->left);
+                scanExpr(bin->right);
+            } else if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(e)) {
+                if (av->tensor_element) info.locally_pure = false;
+                scanExpr(av->index);
+            } else if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(e)) {
+                info.callees.insert(call->function_name);
+                for (auto *arg : call->arguments) scanExpr(arg);
+            }
+        };
+
+        std::function<void(AST_STATEMENT_RULE *, std::set<std::string>)> scanStmt =
+            [&](AST_STATEMENT_RULE *s, std::set<std::string> scope_locals) {
+            if (!s || !info.locally_pure) return;
+            if (auto *decl = dynamic_cast<AST_DATA_DECLARATION_BLOCK *>(s)) {
+                for (const auto &v : decl->typed_scalars) scope_locals.insert(v.name);
+                for (const auto &a : decl->typed_arrays) scope_locals.insert(a.name);
+                return;
+            }
+            if (auto *blk = dynamic_cast<AST_STATEMENTS_BLOCK *>(s)) {
+                std::set<std::string> child_locals = scope_locals;
+                for (auto *st : blk->statements) {
+                    if (auto *d = dynamic_cast<AST_DATA_DECLARATION_BLOCK *>(st)) {
+                        for (const auto &v : d->typed_scalars) child_locals.insert(v.name);
+                        for (const auto &a : d->typed_arrays) child_locals.insert(a.name);
+                    } else {
+                        scanStmt(st, child_locals);
+                    }
+                }
+                return;
+            }
+            if (auto *assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(s)) {
+                scanExpr(assign->expression);
+                if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(assign->variable)) {
+                    if (scope_locals.count(sv->variable_name) == 0) info.locally_pure = false;
+                } else if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(assign->variable)) {
+                    scanExpr(av->index);
+                    if (av->tensor_element || scope_locals.count(av->array_name) == 0) info.locally_pure = false;
+                } else {
+                    info.locally_pure = false;
+                }
+                return;
+            }
+            if (auto *if_s = dynamic_cast<AST_IF_STATEMENT *>(s)) {
+                scanExpr(if_s->condition);
+                scanStmt(if_s->if_block, scope_locals);
+                return;
+            }
+            if (auto *ife_s = dynamic_cast<AST_IF_ELSE_STATEMENT *>(s)) {
+                scanExpr(ife_s->condition);
+                scanStmt(ife_s->if_block, scope_locals);
+                scanStmt(ife_s->else_block, scope_locals);
+                return;
+            }
+            if (auto *for_s = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(s)) {
+                scanExpr(for_s->from);
+                scanExpr(for_s->step);
+                scanExpr(for_s->to);
+                if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(for_s->variable)) {
+                    if (scope_locals.count(sv->variable_name) == 0) info.locally_pure = false;
+                } else {
+                    info.locally_pure = false;
+                }
+                scanStmt(for_s->for_block, scope_locals);
+                return;
+            }
+            if (auto *while_s = dynamic_cast<AST_WHILE_LOOP_STATEMENT_RULE *>(s)) {
+                scanExpr(while_s->condition);
+                scanStmt(while_s->while_block, scope_locals);
+                return;
+            }
+            if (auto *ret_s = dynamic_cast<AST_RETURN_STATEMENT *>(s)) {
+                scanExpr(ret_s->expression);
+                return;
+            }
+            if (auto *expr_s = dynamic_cast<AST_EXPRESSION_STATEMENT_RULE *>(s)) {
+                scanExpr(expr_s->expression);
+                return;
+            }
+            if (auto *call_s = dynamic_cast<AST_FUNCTION_CALL_RULE *>(s)) {
+                info.callees.insert(call_s->function_name);
+                if (call_s->parameters) {
+                    for (auto *arg : call_s->parameters->variables) scanExpr(arg);
+                }
+                return;
+            }
+            if (dynamic_cast<AST_BREAK *>(s) != nullptr || dynamic_cast<AST_CONTINUE *>(s) != nullptr) {
+                return;
+            }
+            // Any I/O, goto, label, or AI runtime statement is treated as impure.
+            info.locally_pure = false;
+        };
+
+        scanStmt(fn->block_statement, local_vars);
+        infos.push_back(std::move(info));
+    }
+
+    // Fixed-point propagation: start with locally pure functions and prune any calling non-pure functions.
+    std::set<std::string> candidate_pure = pure_helper_functions;
+    for (const auto &info : infos) {
+        if (info.locally_pure) candidate_pure.insert(info.name);
+        else candidate_pure.erase(info.name);
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto &info : infos) {
+            if (candidate_pure.count(info.name) == 0) continue;
+            for (const std::string &callee : info.callees) {
+                if (candidate_pure.count(callee) == 0) {
+                    candidate_pure.erase(info.name);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    pure_helper_functions = std::move(candidate_pure);
+}
+
 bool IR_Generator::expressionContainsCall(AST_EXPRESSION_RULE *expr) const {
     if (!expr) return false;
     if (dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expr) != nullptr) return true;
@@ -622,6 +1084,27 @@ bool IR_Generator::expressionContainsCall(AST_EXPRESSION_RULE *expr) const {
     }
     if (auto *arr = dynamic_cast<AST_ARRAY_VARIABLE *>(expr)) {
         return expressionContainsCall(arr->index);
+    }
+    return false;
+}
+
+bool IR_Generator::expressionContainsImpureCall(AST_EXPRESSION_RULE *expr) const {
+    if (!expr) return false;
+    if (auto *call = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(expr)) {
+        if (!isPureHelperFunction(call->function_name)) return true;
+        for (auto *arg : call->arguments) {
+            if (expressionContainsImpureCall(arg)) return true;
+        }
+        return false;
+    }
+    if (auto *un = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(expr)) {
+        return expressionContainsImpureCall(un->expression);
+    }
+    if (auto *bin = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(expr)) {
+        return expressionContainsImpureCall(bin->left) || expressionContainsImpureCall(bin->right);
+    }
+    if (auto *arr = dynamic_cast<AST_ARRAY_VARIABLE *>(expr)) {
+        return expressionContainsImpureCall(arr->index);
     }
     return false;
 }
@@ -709,11 +1192,11 @@ void IR_Generator::collectModifiedScalars(AST_STATEMENT_RULE *stmt,
         return;
     }
     if (auto *assign = dynamic_cast<AST_ASSIGNMENT_RULE *>(stmt)) {
-        if (expressionContainsCall(assign->expression)) has_unknown_effects = true;
+        if (expressionContainsImpureCall(assign->expression)) has_unknown_effects = true;
         if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(assign->variable)) {
             modified.push_back(sv->variable_name);
         } else if (auto *av = dynamic_cast<AST_ARRAY_VARIABLE *>(assign->variable)) {
-            if (expressionContainsCall(av->index)) has_unknown_effects = true;
+            if (expressionContainsImpureCall(av->index)) has_unknown_effects = true;
         }
         return;
     }
@@ -726,20 +1209,20 @@ void IR_Generator::collectModifiedScalars(AST_STATEMENT_RULE *stmt,
         return;
     }
     if (auto *if_stmt = dynamic_cast<AST_IF_STATEMENT *>(stmt)) {
-        if (expressionContainsCall(if_stmt->condition)) has_unknown_effects = true;
+        if (expressionContainsImpureCall(if_stmt->condition)) has_unknown_effects = true;
         collectModifiedScalars(if_stmt->if_block, modified, has_unknown_effects);
         return;
     }
     if (auto *ifelse_stmt = dynamic_cast<AST_IF_ELSE_STATEMENT *>(stmt)) {
-        if (expressionContainsCall(ifelse_stmt->condition)) has_unknown_effects = true;
+        if (expressionContainsImpureCall(ifelse_stmt->condition)) has_unknown_effects = true;
         collectModifiedScalars(ifelse_stmt->if_block, modified, has_unknown_effects);
         collectModifiedScalars(ifelse_stmt->else_block, modified, has_unknown_effects);
         return;
     }
     if (auto *for_stmt = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(stmt)) {
-        if (expressionContainsCall(for_stmt->from) ||
-            expressionContainsCall(for_stmt->step) ||
-            expressionContainsCall(for_stmt->to)) {
+        if (expressionContainsImpureCall(for_stmt->from) ||
+            expressionContainsImpureCall(for_stmt->step) ||
+            expressionContainsImpureCall(for_stmt->to)) {
             has_unknown_effects = true;
         }
         if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(for_stmt->variable)) {
@@ -749,23 +1232,32 @@ void IR_Generator::collectModifiedScalars(AST_STATEMENT_RULE *stmt,
         return;
     }
     if (auto *while_stmt = dynamic_cast<AST_WHILE_LOOP_STATEMENT_RULE *>(stmt)) {
-        if (expressionContainsCall(while_stmt->condition)) has_unknown_effects = true;
+        if (expressionContainsImpureCall(while_stmt->condition)) has_unknown_effects = true;
         collectModifiedScalars(while_stmt->while_block, modified, has_unknown_effects);
         return;
     }
-    if (dynamic_cast<AST_FUNCTION_CALL_RULE *>(stmt) != nullptr ||
-        dynamic_cast<AST_GOTO_STATEMENT_RULE *>(stmt) != nullptr ||
+    if (auto *call_stmt = dynamic_cast<AST_FUNCTION_CALL_RULE *>(stmt)) {
+        if (!isPureHelperFunction(call_stmt->function_name)) {
+            has_unknown_effects = true;
+        } else if (call_stmt->parameters) {
+            for (auto *arg : call_stmt->parameters->variables) {
+                if (expressionContainsImpureCall(arg)) has_unknown_effects = true;
+            }
+        }
+        return;
+    }
+    if (dynamic_cast<AST_GOTO_STATEMENT_RULE *>(stmt) != nullptr ||
         dynamic_cast<AST_LABEL_RULE *>(stmt) != nullptr) {
         has_unknown_effects = true;
         return;
     }
     if (auto *expr_stmt = dynamic_cast<AST_EXPRESSION_STATEMENT_RULE *>(stmt)) {
-        if (expressionContainsCall(expr_stmt->expression)) has_unknown_effects = true;
+        if (expressionContainsImpureCall(expr_stmt->expression)) has_unknown_effects = true;
         return;
     }
     if (auto *print_stmt = dynamic_cast<AST_PRINT_RULE *>(stmt)) {
         for (const auto &item : print_stmt->printables) {
-            if (item.expression && expressionContainsCall(item.expression)) {
+            if (item.expression && expressionContainsImpureCall(item.expression)) {
                 has_unknown_effects = true;
             }
         }
@@ -2446,7 +2938,8 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
         }
 
         if (simd.matched) {
-            // Greedy chunking into widths 4, 2, 1 so tile_w <= 16 fits cleanly in <= 4 vector registers.
+            // Greedy power-of-two chunking parameterized by TargetTransformInfo register width.
+            const unsigned max_vec_w = targetF64VectorWidth(funct);
             struct VecChunk {
                 int local_off = 0;
                 int abs_off = 0;
@@ -2458,9 +2951,8 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
             std::vector<VecChunk> chunks;
             int pos = 0;
             while (pos < tile_w) {
-                unsigned w = 1;
-                if (tile_w - pos >= 4) w = 4;
-                else if (tile_w - pos >= 2) w = 2;
+                unsigned w = max_vec_w;
+                while (w > 1 && static_cast<int>(w) > (tile_w - pos)) w >>= 1;
                 Type *cty = (w == 1) ? f64Ty() : static_cast<Type *>(FixedVectorType::get(f64Ty(), w));
                 Value *iv = nullptr;
                 if (w == 1) {
@@ -2511,8 +3003,7 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
                 base_idx_val = asI32(get_expression());
             }
 
-            Value *inv_vec4 = nullptr;
-            Value *inv_vec2 = nullptr;
+            std::map<unsigned, Value *> inv_vecs;
             for (auto &chk : chunks) {
                 Value *idx_val = base_idx_val
                     ? (chk.abs_off == 0
@@ -2526,15 +3017,17 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
                 if (chk.width == 1) {
                     LoadInst *ld = Builder.CreateLoad(f64Ty(), elem_ptr, "w_scalar_ld");
                     ld->setAlignment(Align(8));
+                    attachTBAAMetadata(ld, ShortType::Float, true);
                     w_val = ld;
                     inv_op = inv_scalar;
                 } else {
-                    if (chk.width == 4) {
-                        if (!inv_vec4) inv_vec4 = splatF64Vector(inv_scalar, 4);
-                        inv_op = inv_vec4;
+                    auto it = inv_vecs.find(chk.width);
+                    if (it == inv_vecs.end()) {
+                        Value *splat = splatF64Vector(inv_scalar, chk.width);
+                        inv_vecs[chk.width] = splat;
+                        inv_op = splat;
                     } else {
-                        if (!inv_vec2) inv_vec2 = splatF64Vector(inv_scalar, 2);
-                        inv_op = inv_vec2;
+                        inv_op = it->second;
                     }
                     Value *vec_ptr = elem_ptr;
 #if LLVM_VERSION_MAJOR < 15
@@ -2542,17 +3035,18 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
 #endif
                     LoadInst *ld = Builder.CreateLoad(chk.ty, vec_ptr, "w_vec_ld");
                     ld->setAlignment(Align(8));
+                    attachTBAAMetadata(ld, ShortType::Float, true);
                     w_val = ld;
                 }
-                Value *prod = simd.inv_is_left
-                    ? Builder.CreateFMul(inv_op, w_val, "simd_mul")
-                    : Builder.CreateFMul(w_val, inv_op, "simd_mul");
-                Value *acc_next = Builder.CreateFAdd(chk.phi, prod, "simd_add");
+                Value *lhs_op = simd.inv_is_left ? inv_op : w_val;
+                Value *rhs_op = simd.inv_is_left ? w_val : inv_op;
+                Value *acc_next = emitFmaOrMulAdd(lhs_op, rhs_op, chk.phi, "simd_fma");
                 chk.phi->addIncoming(acc_next, body_BB);
             }
             Value *i_next = Builder.CreateAdd(i_phi, ConstantInt::get(i32Ty(), 1, true), "simd_next_i");
             i_phi->addIncoming(i_next, body_BB);
-            Builder.CreateBr(cond_BB);
+            BranchInst *simd_latch = Builder.CreateBr(cond_BB);
+            attachLoopVectorizeMetadata(simd_latch);
 
             // Stage 3: Extract vector lanes and execute epilogue across tile c = c_start .. c_end - 1.
             Builder.SetInsertPoint(after_BB);
@@ -2580,7 +3074,8 @@ bool IR_Generator::tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE 
                             : ConstantInt::get(i32Ty(), c, true);
                         Value *out_ptr = Builder.CreateInBoundsGEP(
                             out_arr_ty, out_arr_ptr, {ConstantInt::get(i32Ty(), 0, true), out_idx}, "out_ptr");
-                        Builder.CreateStore(store_v, out_ptr);
+                        StoreInst *out_st = Builder.CreateStore(store_v, out_ptr);
+                        attachTBAAMetadata(out_st, ShortType::Float, true);
                     }
                 }
             }
@@ -2980,8 +3475,10 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
 
     Function *funct = Builder.GetInsertBlock()->getParent();
     const auto saved_intervals = static_int_intervals;
-    Type *v2_ty = FixedVectorType::get(f64Ty(), 2);
-    Value *zero_v2 = ConstantAggregateZero::get(v2_ty);
+    const unsigned vec_w = std::min(4u, targetF64VectorWidth(funct));
+    const unsigned num_vecs = 4u / vec_w;
+    Type *vec_ty = FixedVectorType::get(f64Ty(), vec_w);
+    Value *zero_vec = ConstantAggregateZero::get(vec_ty);
 
     BasicBlock *outer_pre_BB = Builder.GetInsertBlock();
     BasicBlock *outer_cond_BB = BasicBlock::Create(ShortGlobalContext, "s4_cond", funct);
@@ -3004,12 +3501,15 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
         init_assigns[c]->expression->accept(*this);
         init_v[c] = asExactLoweredType(get_expression(), ShortType::Float);
     }
-    Value *v01_init = Builder.CreateInsertElement(
-        Builder.CreateInsertElement(PoisonValue::get(v2_ty), init_v[0], Builder.getInt32(0)),
-        init_v[1], Builder.getInt32(1), "s4_v01_init");
-    Value *v23_init = Builder.CreateInsertElement(
-        Builder.CreateInsertElement(PoisonValue::get(v2_ty), init_v[2], Builder.getInt32(0)),
-        init_v[3], Builder.getInt32(1), "s4_v23_init");
+    std::vector<Value *> init_vecs(num_vecs, nullptr);
+    for (unsigned vi = 0; vi < num_vecs; ++vi) {
+        Value *v = PoisonValue::get(vec_ty);
+        for (unsigned lane = 0; lane < vec_w; ++lane) {
+            v = Builder.CreateInsertElement(
+                v, init_v[vi * vec_w + lane], Builder.getInt32(lane), "s4_v_init");
+        }
+        init_vecs[vi] = v;
+    }
 
     BasicBlock *inner_pre_BB = Builder.GetInsertBlock();
     BasicBlock *inner_cond_BB = BasicBlock::Create(ShortGlobalContext, "s4_k_cond", funct);
@@ -3019,11 +3519,12 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
 
     Builder.SetInsertPoint(inner_cond_BB);
     PHINode *k_phi = Builder.CreatePHI(i32Ty(), 2, "s4_k");
-    PHINode *v01_phi = Builder.CreatePHI(v2_ty, 2, "s4_v01");
-    PHINode *v23_phi = Builder.CreatePHI(v2_ty, 2, "s4_v23");
     k_phi->addIncoming(Builder.getInt32(0), inner_pre_BB);
-    v01_phi->addIncoming(v01_init, inner_pre_BB);
-    v23_phi->addIncoming(v23_init, inner_pre_BB);
+    std::vector<PHINode *> vec_phis(num_vecs, nullptr);
+    for (unsigned vi = 0; vi < num_vecs; ++vi) {
+        vec_phis[vi] = Builder.CreatePHI(vec_ty, 2, "s4_v" + std::to_string(vi));
+        vec_phis[vi]->addIncoming(init_vecs[vi], inner_pre_BB);
+    }
     Value *k_cond = Builder.CreateICmpSLT(k_phi, ConstantInt::get(i32Ty(), K, true), "s4_inner_cond");
     Builder.CreateCondBr(k_cond, inner_body_BB, inner_after_BB);
 
@@ -3032,43 +3533,40 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
     static_int_intervals[inner_var->variable_name] = {true, 0, K - 1};
     inv_expr->accept(*this);
     Value *inv_scalar = asExactLoweredType(get_expression(), ShortType::Float);
-    Value *inv_vec = splatF64Vector(inv_scalar, 2);
+    Value *inv_vec = splatF64Vector(inv_scalar, vec_w);
     w_base_expr->accept(*this);
     Value *base_idx = asI32(get_expression());
 
-    Value *p01 = Builder.CreateInBoundsGEP(w_arr_ty, w_ptr, {Builder.getInt32(0), base_idx}, "s4_w01_ptr");
-    Value *base2 = Builder.CreateAdd(base_idx, Builder.getInt32(2), "s4_base2");
-    Value *p23 = Builder.CreateInBoundsGEP(w_arr_ty, w_ptr, {Builder.getInt32(0), base2}, "s4_w23_ptr");
+    for (unsigned vi = 0; vi < num_vecs; ++vi) {
+        Value *idx_vi = (vi == 0)
+            ? base_idx
+            : Builder.CreateAdd(base_idx, Builder.getInt32(vi * vec_w), "s4_base_off");
+        Value *p_vi = Builder.CreateInBoundsGEP(w_arr_ty, w_ptr, {Builder.getInt32(0), idx_vi}, "s4_w_ptr");
 #if LLVM_VERSION_MAJOR < 15
-    p01 = Builder.CreateBitCast(p01, PointerType::get(v2_ty, 0), "s4_w01_bc");
-    p23 = Builder.CreateBitCast(p23, PointerType::get(v2_ty, 0), "s4_w23_bc");
+        p_vi = Builder.CreateBitCast(p_vi, PointerType::get(vec_ty, 0), "s4_w_bc");
 #endif
-    LoadInst *w01 = Builder.CreateLoad(v2_ty, p01, "s4_w01");
-    w01->setAlignment(Align(8));
-    LoadInst *w23 = Builder.CreateLoad(v2_ty, p23, "s4_w23");
-    w23->setAlignment(Align(8));
-
-    Value *prod01 = inv_is_left ? Builder.CreateFMul(inv_vec, w01, "s4_mul01")
-                                : Builder.CreateFMul(w01, inv_vec, "s4_mul01");
-    Value *prod23 = inv_is_left ? Builder.CreateFMul(inv_vec, w23, "s4_mul23")
-                                : Builder.CreateFMul(w23, inv_vec, "s4_mul23");
-    Value *v01_next = Builder.CreateFAdd(v01_phi, prod01, "s4_add01");
-    Value *v23_next = Builder.CreateFAdd(v23_phi, prod23, "s4_add23");
+        LoadInst *w_vi = Builder.CreateLoad(vec_ty, p_vi, "s4_w");
+        w_vi->setAlignment(Align(8));
+        attachTBAAMetadata(w_vi, ShortType::Float, true);
+        Value *lhs_op = inv_is_left ? inv_vec : static_cast<Value *>(w_vi);
+        Value *rhs_op = inv_is_left ? static_cast<Value *>(w_vi) : inv_vec;
+        Value *v_next = emitFmaOrMulAdd(lhs_op, rhs_op, vec_phis[vi], "s4_fma");
+        vec_phis[vi]->addIncoming(v_next, inner_body_BB);
+    }
     Value *k_next = Builder.CreateAdd(k_phi, Builder.getInt32(1), "s4_k_next");
-    v01_phi->addIncoming(v01_next, inner_body_BB);
-    v23_phi->addIncoming(v23_next, inner_body_BB);
     k_phi->addIncoming(k_next, inner_body_BB);
-    Builder.CreateBr(inner_cond_BB);
+    BranchInst *s4_inner_latch = Builder.CreateBr(inner_cond_BB);
+    attachLoopVectorizeMetadata(s4_inner_latch);
 
     Builder.SetInsertPoint(inner_after_BB);
-    Value *fin01 = v01_phi;
-    Value *fin23 = v23_phi;
+    std::vector<Value *> fin_vecs(num_vecs, nullptr);
+    for (unsigned vi = 0; vi < num_vecs; ++vi) fin_vecs[vi] = vec_phis[vi];
     if (ep_kind == Step4Ep::Argmax) {
-        Value *a0 = Builder.CreateExtractElement(fin01, Builder.getInt32(0), "s4_a0");
-        Value *a1 = Builder.CreateExtractElement(fin01, Builder.getInt32(1), "s4_a1");
-        Value *a2 = Builder.CreateExtractElement(fin23, Builder.getInt32(0), "s4_a2");
-        Value *a3 = Builder.CreateExtractElement(fin23, Builder.getInt32(1), "s4_a3");
-        std::array<Value *, 4> avs = {a0, a1, a2, a3};
+        std::array<Value *, 4> avs{};
+        for (unsigned c = 0; c < 4; ++c) {
+            avs[c] = Builder.CreateExtractElement(
+                fin_vecs[c / vec_w], Builder.getInt32(c % vec_w), "s4_a" + std::to_string(c));
+        }
         Value *cur_max = typedLoad(max_var_ptr, f64Ty(), "s4_cur_max");
         Value *cur_best = typedLoad(best_var_ptr, i32Ty(), "s4_cur_best");
         for (int c = 0; c < 4; ++c) {
@@ -3085,33 +3583,35 @@ bool IR_Generator::tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statem
         Builder.CreateStore(cur_best, best_var_ptr);
     } else {
         if (ep_kind == Step4Ep::ReluStore) {
-            fin01 = Builder.CreateSelect(
-                Builder.CreateFCmpOLT(fin01, zero_v2, "s4_lt01"), zero_v2, fin01, "s4_relu01");
-            fin23 = Builder.CreateSelect(
-                Builder.CreateFCmpOLT(fin23, zero_v2, "s4_lt23"), zero_v2, fin23, "s4_relu23");
+            for (unsigned vi = 0; vi < num_vecs; ++vi) {
+                fin_vecs[vi] = Builder.CreateSelect(
+                    Builder.CreateFCmpOLT(fin_vecs[vi], zero_vec, "s4_lt"), zero_vec, fin_vecs[vi], "s4_relu");
+            }
         }
-        for (int c = 0; c < 4; ++c) {
-            Value *vec = (c < 2) ? fin01 : fin23;
-            Value *lane_val = Builder.CreateExtractElement(vec, Builder.getInt32(c & 1), "s4_fin");
+        for (unsigned c = 0; c < 4; ++c) {
+            Value *lane_val = Builder.CreateExtractElement(
+                fin_vecs[c / vec_w], Builder.getInt32(c % vec_w), "s4_fin");
             Builder.CreateStore(lane_val, acc_ptrs[c]);
         }
         out_base_expr->accept(*this);
         Value *ob_val = asI32(get_expression());
-        Value *op01 = Builder.CreateInBoundsGEP(out_arr_ty, out_ptr, {Builder.getInt32(0), ob_val}, "s4_out01");
-        Value *op23 = Builder.CreateInBoundsGEP(
-            out_arr_ty, out_ptr, {Builder.getInt32(0), Builder.CreateAdd(ob_val, Builder.getInt32(2))}, "s4_out23");
+        for (unsigned vi = 0; vi < num_vecs; ++vi) {
+            Value *out_idx = (vi == 0)
+                ? ob_val
+                : Builder.CreateAdd(ob_val, Builder.getInt32(vi * vec_w), "s4_out_off");
+            Value *op = Builder.CreateInBoundsGEP(out_arr_ty, out_ptr, {Builder.getInt32(0), out_idx}, "s4_out");
 #if LLVM_VERSION_MAJOR < 15
-        op01 = Builder.CreateBitCast(op01, PointerType::get(v2_ty, 0), "s4_out01_bc");
-        op23 = Builder.CreateBitCast(op23, PointerType::get(v2_ty, 0), "s4_out23_bc");
+            op = Builder.CreateBitCast(op, PointerType::get(vec_ty, 0), "s4_out_bc");
 #endif
-        StoreInst *st01 = Builder.CreateStore(fin01, op01);
-        st01->setAlignment(Align(8));
-        StoreInst *st23 = Builder.CreateStore(fin23, op23);
-        st23->setAlignment(Align(8));
+            StoreInst *st = Builder.CreateStore(fin_vecs[vi], op);
+            st->setAlignment(Align(8));
+            attachTBAAMetadata(st, ShortType::Float, true);
+        }
     }
     Value *col_next = Builder.CreateAdd(col_phi, Builder.getInt32(4), "s4_col_next");
     col_phi->addIncoming(col_next, Builder.GetInsertBlock());
-    Builder.CreateBr(outer_cond_BB);
+    BranchInst *s4_outer_latch = Builder.CreateBr(outer_cond_BB);
+    attachLoopVectorizeMetadata(s4_outer_latch);
 
     Builder.SetInsertPoint(outer_after_BB);
     Builder.CreateStore(ConstantInt::get(i32Ty(), M1, true), outer_var_ptr);
@@ -3210,6 +3710,7 @@ int IR_Generator::visit(AST_DATA_DECLARATION_BLOCK *decl_block) {
 }
 
 int IR_Generator::visit(AST_FUNCTION_LIST_RULE *functions) {
+    analyzePureHelperFunctions(functions);
     for (AST_FUNCTION_RULE *function : functions->functions) {
         if (!function || !function->function_name) continue;
         function_return_types[function->function_name] = function->type;
@@ -3222,7 +3723,15 @@ int IR_Generator::visit(AST_FUNCTION_LIST_RULE *functions) {
         for (const auto &parameter : function->parameters->typed_scalars)
             args.push_back(parseType(parameter.type));
         FunctionType *ftype = FunctionType::get(parseType(function->type), args, false);
-        Function::Create(ftype, GlobalValue::ExternalLinkage, function->function_name, module);
+        Function *fn = Function::Create(ftype, GlobalValue::ExternalLinkage, function->function_name, module);
+        unsigned param_idx = 0;
+        for (const auto &parameter : function->parameters->typed_scalars) {
+            if (parameter.type == ShortType::String && fn->getArg(param_idx)->getType()->isPointerTy()) {
+                fn->addParamAttr(param_idx, Attribute::ReadOnly);
+                fn->addParamAttr(param_idx, Attribute::NoAlias);
+            }
+            ++param_idx;
+        }
     }
     for (AST_FUNCTION_RULE *function : functions->functions) {
         if (function) function->accept(*this);
@@ -3243,6 +3752,14 @@ int IR_Generator::visit(AST_FUNCTION_RULE *function) {
             args.push_back(parseType(parameter.type));
         FunctionType *ftype = FunctionType::get(parseType(function->type), args, false);
         llvm_function = Function::Create(ftype, GlobalValue::ExternalLinkage, function->function_name, module);
+        unsigned param_idx = 0;
+        for (const auto &parameter : function->parameters->typed_scalars) {
+            if (parameter.type == ShortType::String && llvm_function->getArg(param_idx)->getType()->isPointerTy()) {
+                llvm_function->addParamAttr(param_idx, Attribute::ReadOnly);
+                llvm_function->addParamAttr(param_idx, Attribute::NoAlias);
+            }
+            ++param_idx;
+        }
     }
     if (!llvm_function->empty()) return 0;
 
@@ -3314,7 +3831,9 @@ int IR_Generator::visit(AST_FUNCTION_CALL_RULE *function_called) {
     ret = Builder.CreateCall(func, args);
     const auto return_type = function_return_types.find(function_called->function_name);
     ret_type = return_type == function_return_types.end() ? ShortType::Int : return_type->second;
-    invalidateGlobalIntIntervals();
+    if (!isPureHelperFunction(function_called->function_name)) {
+        invalidateGlobalIntIntervals();
+    }
     load_variable = 0;
     is_expression = !func->getReturnType()->isVoidTy();
     return 0;
@@ -3346,7 +3865,10 @@ int IR_Generator::visit(AST_ASSIGNMENT_RULE *assignment_statement) {
     }
     expr_value = asExactLoweredType(expr_value, target_type);
     if (!expr_value) return 0;
-    ret = Builder.CreateStore(expr_value, variable_value);
+    StoreInst *st = Builder.CreateStore(expr_value, variable_value);
+    const bool is_array_target = dynamic_cast<AST_ARRAY_VARIABLE *>(assignment_statement->variable) != nullptr;
+    attachTBAAMetadata(st, target_type, is_array_target);
+    ret = st;
     if (auto *sv = dynamic_cast<AST_SIMPLE_VARIABLE *>(assignment_statement->variable)) {
         if (rhs_interval.known && (target_type == ShortType::Int || target_type == ShortType::Boolean)) {
             static_int_intervals[sv->variable_name] = rhs_interval;
@@ -3567,8 +4089,8 @@ bool IR_Generator::tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *fo
     bool has_unknown = false;
     collectModifiedScalars(for_statement->for_block, modified, has_unknown);
     if (has_unknown ||
-        expressionContainsCall(for_statement->from) ||
-        expressionContainsCall(for_statement->to) ||
+        expressionContainsImpureCall(for_statement->from) ||
+        expressionContainsImpureCall(for_statement->to) ||
         expressionContainsArray(for_statement->from) ||
         expressionContainsArray(for_statement->to)) {
         return false;
@@ -3797,7 +4319,8 @@ bool IR_Generator::tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *fo
     Value *fast_cont = (step_val > 0)
         ? Builder.CreateICmpSLT(fast_next, to_val, "for_v_fast_cont")
         : Builder.CreateICmpSGT(fast_next, to_val, "for_v_fast_cont");
-    Builder.CreateCondBr(fast_cont, fast_body_BB, after_BB);
+    BranchInst *fast_latch = Builder.CreateCondBr(fast_cont, fast_body_BB, after_BB);
+    attachLoopVectorizeMetadata(fast_latch);
 
     // Fallback checked path preserving exact iteration-by-iteration runtime diagnostics.
     Builder.SetInsertPoint(slow_cond_BB);
@@ -3863,7 +4386,7 @@ int IR_Generator::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
     std::vector<std::string> modified;
     bool has_unknown = false;
     collectModifiedScalars(for_statement->for_block, modified, has_unknown);
-    if (expressionContainsCall(for_statement->step) || expressionContainsCall(for_statement->to)) {
+    if (expressionContainsImpureCall(for_statement->step) || expressionContainsImpureCall(for_statement->to)) {
         has_unknown = true;
     }
     if (has_unknown) {
@@ -3950,7 +4473,8 @@ int IR_Generator::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement) {
         : typedLoad(step_slot, i32Ty(), "for_saved_step");
     Value *next = Builder.CreateAdd(typedLoad(variable, i32Ty()), saved_step, "for_next");
     Builder.CreateStore(next, variable);
-    Builder.CreateBr(cond_BB);
+    BranchInst *for_latch = Builder.CreateBr(cond_BB);
+    attachLoopVectorizeMetadata(for_latch);
 
     Builder.SetInsertPoint(after_BB);
     if (has_unknown) {
@@ -3966,7 +4490,7 @@ int IR_Generator::visit(AST_WHILE_LOOP_STATEMENT_RULE *while_statement) {
     std::vector<std::string> modified;
     bool has_unknown = false;
     collectModifiedScalars(while_statement->while_block, modified, has_unknown);
-    if (expressionContainsCall(while_statement->condition)) has_unknown = true;
+    if (expressionContainsImpureCall(while_statement->condition)) has_unknown = true;
     if (has_unknown) {
         static_int_intervals.clear();
     } else {
@@ -4217,9 +4741,22 @@ int IR_Generator::visit(AST_BINARY_EXPRESSION_RULE *binary_operator_expression) 
         is_condition = 1;
     }
     else if (left_type == ShortType::Float) {
-        if (op == PLUS) ret = Builder.CreateFAdd(L, R, "faddtmp"), ret_type = ShortType::Float, is_expression = 1;
-        else if (op == MINUS) ret = Builder.CreateFSub(L, R, "fsubtmp"), ret_type = ShortType::Float, is_expression = 1;
-        else if (op == MULTIPLY) ret = Builder.CreateFMul(L, R, "fmultmp"), ret_type = ShortType::Float, is_expression = 1;
+        auto applyFpContract = [&](Value *v) -> Value * {
+            if (effectiveFpContractMode() == FpContractModeInternal::Fast) {
+                if (auto *fpo = dyn_cast_or_null<FPMathOperator>(v)) {
+                    (void)fpo;
+                    if (auto *inst = dyn_cast<Instruction>(v)) {
+                        FastMathFlags fmf = inst->getFastMathFlags();
+                        fmf.setAllowContract(true);
+                        inst->setFastMathFlags(fmf);
+                    }
+                }
+            }
+            return v;
+        };
+        if (op == PLUS) ret = applyFpContract(Builder.CreateFAdd(L, R, "faddtmp")), ret_type = ShortType::Float, is_expression = 1;
+        else if (op == MINUS) ret = applyFpContract(Builder.CreateFSub(L, R, "fsubtmp")), ret_type = ShortType::Float, is_expression = 1;
+        else if (op == MULTIPLY) ret = applyFpContract(Builder.CreateFMul(L, R, "fmultmp")), ret_type = ShortType::Float, is_expression = 1;
         else if (op == DIVIDE) {
             if (auto *cfp = dyn_cast<ConstantFP>(R)) {
                 const double divisor = cfp->getValueAPF().convertToDouble();
@@ -4303,6 +4840,7 @@ int IR_Generator::visit(AST_UNARY_EXPRESSION_RULE *unary_operator_expression) {
 
 int IR_Generator::visit(AST_SIMPLE_VARIABLE *variable_single_int) {
     load_tensor=false;
+    load_is_array = false;
     string &var_name = variable_single_int->variable_name;
     ret = symbol_table_obj.return_locals(var_name);
     if (!ret) ret = module->getNamedGlobal(var_name);
@@ -4379,6 +4917,7 @@ int IR_Generator::visit(AST_ARRAY_VARIABLE *variable_array_int) {
     load_type = variableType(array_name, true);
     ret_type = load_type;
     load_variable = 1;
+    load_is_array = true;
     is_expression = 1;
     return 0;
 }

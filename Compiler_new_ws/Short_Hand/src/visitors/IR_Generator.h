@@ -23,10 +23,19 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <typeinfo>
 #include <vector>
+
+namespace llvm {
+class TargetMachine;
+class MDNode;
+class Instruction;
+class BranchInst;
+}
 
 #include "../ast/AST.h"
 
@@ -47,6 +56,7 @@ private:
     llvm::Function * main_function;
     int load_variable;
     bool load_tensor = false;
+    bool load_is_array = false;
     int is_condition;
     int is_expression;
     std::string str_;
@@ -91,8 +101,12 @@ private:
                                 std::vector<std::string> &modified,
                                 bool &has_unknown_effects) const;
     bool expressionContainsCall(AST_EXPRESSION_RULE *expr) const;
+    bool expressionContainsImpureCall(AST_EXPRESSION_RULE *expr) const;
     bool expressionContainsArray(AST_EXPRESSION_RULE *expr) const;
     bool expressionReferencesVar(AST_EXPRESSION_RULE *expr, const std::string &var_name) const;
+    std::set<std::string> pure_helper_functions;
+    void analyzePureHelperFunctions(AST_FUNCTION_LIST_RULE *functions);
+    bool isPureHelperFunction(const std::string &name) const;
     void refineIntervalFromCondition(AST_EXPRESSION_RULE *cond, bool branch_taken);
     bool tryEmitUnrollAndJamReductionLoop(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
     bool tryEmitStep4TiledSimd(AST_FOR_LOOP_STATEMENT_RULE *for_statement);
@@ -116,7 +130,37 @@ private:
     llvm::Function *ensureFastReadF64();
     llvm::Function *ensureFlushStdout();
     llvm::Function *ensureFastPrintI32();
-    void optimizeModuleForNative();
+
+    std::optional<int> cli_opt_level;
+    std::string target_cpu;
+    std::string target_features;
+    bool native_mode = false;
+    bool fp_contract_explicit = false;
+    enum class FpContractModeInternal { Off, On, Fast };
+    FpContractModeInternal fp_contract_mode = FpContractModeInternal::On;
+    FpContractModeInternal effectiveFpContractMode() const;
+
+    llvm::MDNode *tbaa_root = nullptr;
+    llvm::MDNode *tbaa_char = nullptr;
+    llvm::MDNode *tbaa_scalar_int = nullptr;
+    llvm::MDNode *tbaa_scalar_float = nullptr;
+    llvm::MDNode *tbaa_scalar_bool = nullptr;
+    llvm::MDNode *tbaa_scalar_string = nullptr;
+    llvm::MDNode *tbaa_array_int = nullptr;
+    llvm::MDNode *tbaa_array_float = nullptr;
+    llvm::MDNode *tbaa_array_bool = nullptr;
+    llvm::MDNode *tbaa_array_string = nullptr;
+    void initTBAAMetadata();
+    llvm::MDNode *getTBAATag(ShortType type, bool is_array);
+    void attachTBAAMetadata(llvm::Instruction *inst, ShortType type, bool is_array);
+    void attachLoopVectorizeMetadata(llvm::BranchInst *latch_br);
+    llvm::Value *emitFmaOrMulAdd(llvm::Value *lhs, llvm::Value *rhs, llvm::Value *acc, const llvm::Twine &name);
+
+    void resolveTargetCpuAndFeatures(std::string &cpu_out, std::string &features_out) const;
+    std::unique_ptr<llvm::TargetMachine> createConfiguredTargetMachine(
+        int opt_level, std::string &cpu_out, std::string &features_out) const;
+    unsigned targetF64VectorWidth(llvm::Function *funct) const;
+    int effectiveOptLevel(bool is_native) const;
 
     static const int ERROR = 0;
     static const int PLUS = 1;
@@ -134,8 +178,19 @@ private:
     static const int AND = 13;
     static const int UMINUS = 1;
 public:
+    enum class FpContractMode { Off, On, Fast };
+
     IR_Generator();
     void enableVedaInputSpecialization() { specialize_veda_input = true; }
+    void setNativeMode(bool enabled) { native_mode = enabled; }
+    void setOptLevel(int level) { cli_opt_level = level; }
+    void setTargetCpu(const std::string &cpu) { target_cpu = cpu; }
+    void setTargetFeatures(const std::string &features) { target_features = features; }
+    void setFpContractMode(FpContractMode mode);
+    bool hasExplicitOptLevel() const { return cli_opt_level.has_value(); }
+    int explicitOptLevel() const { return cli_opt_level.value_or(0); }
+    bool validateTargetOptions(std::string &error_out) const;
+    void optimizeModuleForNative();
     virtual ~IR_Generator();
     void dump();
     bool dumpBitcode();
