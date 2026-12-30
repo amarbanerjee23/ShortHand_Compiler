@@ -222,7 +222,7 @@ jobs:
         run: bash scripts/check_thread_sanitizer.sh
 
       - name: Sanitizer tests
-        run: make -C Compiler_new_ws/Short_Hand/src CXX="ccache /usr/bin/g++" sanitize
+        run: make -C Compiler_new_ws/Short_Hand/src sanitize
 
       - name: Show ccache stats
         if: always()
