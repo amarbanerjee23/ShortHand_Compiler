@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Guard C FFI boundaries and validate shape math
+
+This runtime safety hardening change wraps all 25 public `extern "C"` runtime facade entry points (`RuntimeThreadSafeFacade.cpp`, `ShorthandRuntime.h`) in `try/catch (...)` with `noexcept` qualifiers (using a C11-compatible `SHORTHAND_RUNTIME_NOEXCEPT` macro), and adds strict shape CSV parsing (`errno` / `*end == '\0'` / trailing-comma rejection) and signed/unsigned 64-bit product overflow checks in `ShorthandRuntime.cpp` and `AI_Types.cpp`. Regression coverage was added in `tests/codegen/test_ai_runtime_bridge_adapter.sh` and `tests/runtime/test_runtime_state_thread_safety.sh`.
+
+This change adds no latency, energy, or power measurements and makes no performance, energy-saving, or production-readiness claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`; hardware joules remain unavailable/null).
+
+The following local runtime, bridge, ABI, C11, Clang, sanitizer, and benchmark-report checks passed:
+
+```bash
+bash tests/codegen/test_ai_runtime_bridge_adapter.sh
+bash tests/runtime/test_runtime_state_thread_safety.sh
+bash scripts/check_runtime_state_thread_safety.sh
+bash scripts/check_runtime_abi_api_stability.sh
+bash tests/codegen/test_runtime_library_build.sh
+bash tests/codegen/test_runtime_ai_bridge_execution_path.sh
+bash tests/codegen/test_runtime_ai_bridge_link_build.sh
+bash tests/integration/test_backend_failure_mode_matrix.sh
+python3 scripts/test_pr_benchmark_report.py
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
