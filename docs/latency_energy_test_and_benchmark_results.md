@@ -1,8 +1,38 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Cache AOT policy checks, vectorize finiteness guards, and support direct output writes
+
+This PR optimizes the per-call AOT boundary in `Compiler_new_ws/Short_Hand/src/aot/AotSupport.h`, `Compiler_new_ws/Short_Hand/src/aot/AotSupport.cpp`, and `mlir/lib/AotLowering.h` without changing exact FP32 arithmetic semantics, error codes (`0`–`4`), thread safety, or transactional rollback guarantees:
+
+- **Atomic CPU routing policy cache (`sh_aot_v1_refresh_policy`)**: Caches CPU routing policy evaluation (including `/proc/meminfo` memory-limit checks) in a lock-free atomic cache (`g_policy_generation` + packed `g_policy_cache`) with explicit refresh support after runtime `SHORTHAND_*` environment mutations.
+- **Direct MXCSR FP environment check**: Reads MXCSR via `_mm_getcsr()` on x86-64 to verify round-to-nearest mode with FTZ (`0x8000U`) and DAZ (`0x0040U`) cleared, retaining the `std::fegetround()` + `volatile` subnormal fallback on non-x86 targets.
+- **Vectorized finiteness and bound scans**: Uses SSE2 SIMD loads/comparisons on x86-64 plus a branchless bitwise OR-reduction for tail elements and non-x86 targets, adding single-pass `finiteAndBounded()`.
+- **Direct-to-output writes (`sh_aot_v1_prepare_direct`)**: Computes a conservative static `safeInputBound()` from constant affine weights and bias in `mlir/lib/AotLowering.h`; when `output` is disjoint from `input` and all `|input[i]| <= safe_input_bound`, generated kernels write directly to `output` and bypass `sh_aot_v1_commit`'s `std::memcpy`, falling back to staged `workspace` writes and `sh_aot_v1_commit` otherwise.
+
+Local sandbox verification (`g++ 13.3 -O2 -fno-fast-math -ffp-contract=off`, `clang++ 18.1`, ASan/UBSan, TSan, C11 header check) passed:
+
+- Local AOT boundary microbenchmark:
+  - Batch 1 (`sh_aot_v1_prepare_direct`): **34.80 ns** (vs **408.11 ns** baseline)
+  - Batch 32 (`sh_aot_v1_prepare_direct` / staged): **526.87 ns** / **523.03 ns** (vs **1,853.14 ns** baseline)
+  - Batch 1 with `SHORTHAND_MIN_DEVICE_MEMORY_MB=1` (cached): **34.27 ns** (vs **15,404.62 ns** baseline)
+- Full MLIR compilation, end-to-end `test_aot_execution.py`, and hosted AOT/runtime delta benchmarks execute in `.github/workflows/runtime-profile.yml` (`latency-energy-evidence`).
+- No physical watt-meter or RAPL joule measurement is available or claimed in this PR (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`).
+
+```bash
+python3 tests/ai_application/test_native_aot_support.py --cxx g++
+python3 tests/ai_application/test_native_aot_support.py --cxx g++ --sanitizers
+python3 tests/ai_application/test_native_aot_support.py --cxx clang++
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
