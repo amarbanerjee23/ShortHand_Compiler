@@ -1,8 +1,32 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Migrate fuzz, security, and tooling workflows to shared Ubuntu apt helper
+
+This PR migrates the remaining Ubuntu package installation steps in `.github/workflows/fuzz.yml`, `.github/workflows/security.yml`, and `.github/workflows/tooling.yml` to `scripts/install_ci_ubuntu_packages.sh`, preserving every package list while removing bare `apt-get` calls and duplicated `/etc/apt/apt-mirrors.txt` rewrite logic.
+
+This change affects CI workflow package installation only. The compiler, runtime, required CI test steps, and release conditions remain unchanged. No new latency, energy, or power measurements are available in this PR, and no performance or production claim changes (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+The following offline checks passed locally:
+
+```bash
+bash tests/ci/test_install_ci_ubuntu_packages.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash tests/ci/test_toolchain_platform_contract_negative.sh
+bash scripts/check_action_pinning.sh
+bash scripts/check_fuzz_safety_contract.sh
+bash scripts/check_external_security_policy.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
