@@ -1,8 +1,28 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Unified parser, scanner, and runtime diagnostics rendering
+
+This change unifies parser, scanner/guard, and interpreter runtime error reporting through `Diagnostics::print()`, enables GNU Bison `%define parse.error detailed` with readable token aliases, suppresses duplicate `[SHD2001]` cascades after scanner/guard failures, displays printable ASCII characters alongside hex codes in scanner errors, removes legacy ASCII error banners, and replaces internal `shorthand.type_memory.v1` strings in user-facing diagnostics with plain wording.
+
+This change affects diagnostic formatting and error-reporting paths only. It adds no new latency, energy, or power measurements and changes no runtime performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Hosted profiling and cross-platform CI runs remain required on this PR head.
+
+Local validation passed for diagnostics, CI hygiene, benchmark report contract, and production truth gates:
+
+```bash
+bash tests/diagnostics/test_source_diagnostics.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_production_truth.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
