@@ -69,6 +69,7 @@ private:
     bool readArray(const std::string &name, int index, RuntimeValue &value) const;
     bool writeArray(const std::string &name, int index, const RuntimeValue &value);
     void runtimeError(const void *node, const char *code, const std::string &message);
+    void runtimeDiagnostic(const void *node, const char *severity, const std::string &message);
     int invokeFunction(const void *call_node,
                        const std::string &name,
                        const std::vector<RuntimeValue> &arguments,

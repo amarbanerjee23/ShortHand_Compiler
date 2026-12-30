@@ -67,6 +67,69 @@ static shorthand::ai::ModelSpec toModelSpec(const ModelDeclarationData &d)
     return spec;
 }
 
+static string extractAIReasonCode(const string &raw)
+{
+    if (raw.find("onnxruntime_exception:") == 0 || raw.find("std_exception:") == 0)
+        return raw;
+    const std::size_t first = raw.find(':');
+    if (first == string::npos) return raw;
+    const std::size_t second = raw.find(':', first + 1);
+    if (second == string::npos) return raw;
+    return raw.substr(second + 1);
+}
+
+static string describeAIInferenceReason(const string &raw_reason)
+{
+    const string code = extractAIReasonCode(raw_reason);
+    if (code == "backend_not_available") {
+        return "No compiled AI runtime backend is available for this model, so inference was not executed. "
+               "Next step: rebuild ShortHand with ONNX Runtime CPU enabled "
+               "(ONNXRUNTIME_ROOT=/path/to/onnxruntime and SHORTHAND_ENABLE_ONNXRUNTIME=ON) "
+               "and verify SHORTHAND_DEVICE_DENY does not block cpu.";
+    }
+    if (code == "no_execution_ready_hardware_backend") {
+        return "No execution-ready hardware backend could be selected for this model. "
+               "Next step: rebuild with ONNX Runtime CPU (ONNXRUNTIME_ROOT=/path/to/onnxruntime), "
+               "confirm the model format and precision are supported, and check SHORTHAND_DEVICE_DENY "
+               "or SHORTHAND_ALLOW_CPU_FALLBACK.";
+    }
+    if (code == "backend_device_not_production_qualified") {
+        return "The selected backend/device is not production-qualified under ShortHand's v1 policy "
+               "(only ONNX Runtime CPU on Linux x86_64 is production-qualified by default). "
+               "Next step: run with onnxruntime_cpu on Linux x86_64, or set "
+               "SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 to opt into experimental unqualified hardware.";
+    }
+    if (code == "unknown_model") {
+        return "The infer statement references a model that has not been declared before execution. "
+               "Next step: add a matching `model <name> { ... };` declaration before the `infer` statement.";
+    }
+    if (code == "unknown_tensor") {
+        return "The infer statement references an input tensor that has not been declared before execution. "
+               "Next step: add a matching `tensor <name> float \"<shape>\";` declaration before the `infer` statement.";
+    }
+    if (code == "missing_model_path") {
+        return "No model file path was provided. "
+               "Next step: pass a valid path to an existing .onnx model file (for example, \"models/demo.onnx\").";
+    }
+    if (code == "input_shape_mismatch") {
+        return "The input tensor element count does not match its declared shape. "
+               "Next step: verify the number of input values equals the product of the shape dimensions.";
+    }
+    if (code == "onnxruntime_output_shape_mismatch") {
+        return "The ONNX model output shape does not match the declared output_shape. "
+               "Next step: update output_shape in the model declaration to match the model's output dimensions.";
+    }
+    if (code.find("onnxruntime_exception:") == 0 &&
+        (code.find("doesn't exist") != string::npos ||
+         code.find("No such file") != string::npos ||
+         code.find("Load model") != string::npos)) {
+        return "ONNX Runtime could not load the model file. "
+               "Next step: check that the .onnx path exists relative to the current working directory "
+               "(for example, run from the repository root with \"models/demo.onnx\").";
+    }
+    return "Check the model path, tensor shapes, and AI backend configuration.";
+}
+
 Interpreter::Interpreter(const std::string &source_path)
     : entry_source(source_path), active_source(source_path)
 {
@@ -205,6 +268,20 @@ void Interpreter::runtimeError(const void *node, const char *code, const std::st
     const string source = active_source.empty() ? (entry_source.empty() ? "<runtime>" : entry_source) : active_source;
     cerr << source << ':' << range.begin.line << ':' << range.begin.column
          << ": error: [" << code << "] " << message
+         << " [range " << range.begin.line << ':' << range.begin.column
+         << '-' << range.end.line << ':' << range.end.column << "]\n";
+}
+
+void Interpreter::runtimeDiagnostic(const void *node, const char *severity, const std::string &message)
+{
+    SourceRange range = shorthand_get_ast_source_range(node);
+    if (!range.valid()) {
+        range.begin.line = range.end.line = 1;
+        range.begin.column = range.end.column = 1;
+    }
+    const string source = active_source.empty() ? (entry_source.empty() ? "<runtime>" : entry_source) : active_source;
+    cerr << source << ':' << range.begin.line << ':' << range.begin.column
+         << ": " << severity << ": " << message
          << " [range " << range.begin.line << ':' << range.begin.column
          << '-' << range.end.line << ':' << range.end.column << "]\n";
 }
@@ -619,12 +696,17 @@ int Interpreter::visit(AST_AI_INFER_RULE *ai_infer)
     tensor.data = parseShortFloatCsv(input_csv);
     AI_Runtime runtime;
     if (!runtime.loadModel(model_path)) {
-        cout << "AI inference error: " << runtime.getLastError() << endl;
+        const string err = runtime.getLastError();
+        runtimeError(ai_infer, diag::RuntimeInferenceFailure,
+                     "AI inference model load failed (" + err + "). " + describeAIInferenceReason(err));
         return 1;
     }
     vector<float> output;
     if (!runtime.run(tensor, output)) {
-        cout << "AI inference error: " << runtime.getLastError() << endl;
+        const string err = runtime.getLastError();
+        runtimeError(ai_infer, diag::RuntimeInferenceFailure,
+                     "AI inference failed for model `" + model_path + "` (" + err + "). " +
+                     describeAIInferenceReason(err));
         return 1;
     }
     cout << "AI inference output:";
@@ -859,11 +941,15 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
         runtimeError(n,diag::RuntimeInvalidState,"inference declaration has not executed"); return 1;
     }
     if (modelIt == aiModels.end()) {
-        cout << "AI inference error: model=" << n->model_name << " runtime_backend=fallback reason=unknown_model" << endl;
+        runtimeError(n, diag::RuntimeInvalidState,
+                     "AI inference error: model=" + n->model_name + " reason=unknown_model. " +
+                     describeAIInferenceReason("unknown_model"));
         return 1;
     }
     if (tensorIt == aiTensors.end()) {
-        cout << "AI inference error: model=" << n->model_name << " runtime_backend=fallback reason=unknown_tensor" << endl;
+        runtimeError(n, diag::RuntimeInvalidState,
+                     "AI inference error: model=" + n->model_name + " tensor=" + n->input_name +
+                     " reason=unknown_tensor. " + describeAIInferenceReason("unknown_tensor"));
         return 1;
     }
     auto model = toModelSpec(modelIt->second);
@@ -874,14 +960,24 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
     input.spec.shape = shorthand::ai::parseShapeCsv(tensorIt->second.shape_csv);
     input.spec.element_count = shorthand::ai::productOfShape(input.spec.shape);
     if(typed) input.f32_data=tensorValues.at(n->input_name);
-    else input.f32_data.assign(input.spec.element_count, 0.0f);
+    else {
+        input.f32_data.assign(input.spec.element_count, 0.0f);
+        runtimeDiagnostic(n, "warning",
+                          "untyped infer statement for model `" + n->model_name +
+                          "` is using a zero-filled placeholder input tensor (`" + n->input_name + "`, " +
+                          std::to_string(input.spec.element_count) +
+                          " float32 element(s)); initialize or access the tensor as typed to pass real inputs.");
+    }
     shorthand::ai::AIRuntime runtime;
     auto result = runtime.infer(model, input);
     if(typed) {
         if(result.status!=shorthand::ai::InferenceStatus::Success ||
            result.output_f32.size()!=tensorValues.at(n->output_name).size() ||
            !std::all_of(result.output_f32.begin(),result.output_f32.end(),[](float v){return std::isfinite(v);})) {
-            runtimeError(n,diag::RuntimeInferenceFailure,"typed inference failed: "+result.reason); return 1;
+            runtimeError(n,diag::RuntimeInferenceFailure,
+                         "typed inference failed: " + result.reason + ". " +
+                         describeAIInferenceReason(result.reason));
+            return 1;
         }
         tensorValues.at(n->output_name)=result.output_f32;
         return 0;
@@ -891,16 +987,25 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
              << " runtime_backend=" << result.backend_name
              << " provider=" << result.provider_name
              << " outputs=" << result.output_f32.size() << endl;
-    } else if (result.backend == shorthand::ai::BackendKind::Fallback ||
-               result.status == shorthand::ai::InferenceStatus::NotExecuted) {
+        runtimeDiagnostic(n, "note",
+                          "untyped infer statement for model `" + n->model_name + "` discarded " +
+                          std::to_string(result.output_f32.size()) +
+                          " output tensor value(s) for `" + n->output_name +
+                          "`; declare and access `" + n->output_name + "` as a typed tensor to read results.");
+        return 0;
+    }
+    if (result.status == shorthand::ai::InferenceStatus::NotExecuted) {
         cout << "AI inference fallback: model=" << n->model_name
              << " runtime_backend=fallback inference_status="
              << shorthand::ai::inferenceStatusToString(result.status)
-             << " reason=" << result.reason << endl;
-    } else {
-        cout << "AI inference error: model=" << n->model_name
-             << " runtime_backend=" << result.backend_name
-             << " reason=" << result.reason << endl;
+             << " reason=" << result.reason
+             << " (" << describeAIInferenceReason(result.reason) << ")" << endl;
+        return 0;
     }
-    return 0;
+    runtimeError(n, diag::RuntimeInferenceFailure,
+                 "AI inference error: model=" + n->model_name +
+                 " runtime_backend=" + result.backend_name +
+                 " reason=" + result.reason + ". " +
+                 describeAIInferenceReason(result.reason));
+    return 1;
 }
