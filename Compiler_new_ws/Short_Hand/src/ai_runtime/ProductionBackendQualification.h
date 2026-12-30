@@ -1,32 +1,35 @@
 #pragma once
 
 #include "HardwareDiscovery.h"
+#include "PlatformProbe.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace shorthand::ai {
 
 inline constexpr const char *kProductionBackendQualificationSchema =
     "shorthand.backend_hardware_qualification.v1";
 
+inline bool productionBackendPlatformQualified(std::string_view os, std::string_view arch) {
+    const bool supported_os = (os == "linux" || os == "macos" || os == "windows");
+    const bool supported_arch = (arch == "x64" || arch == "arm64");
+    return supported_os && supported_arch;
+}
+
 inline bool productionBackendPlatformQualified() {
-#if defined(__linux__) && defined(__x86_64__)
-    return true;
-#else
-    return false;
-#endif
+    return productionBackendPlatformQualified(platform::hostPlatformOs(), platform::hostPlatformArch());
 }
 
 inline bool productionBackendDeviceQualified(BackendKind backend, DeviceClass device) {
-    // The v1 production support contract is intentionally narrow: the only
-    // backend/device/platform tuple allowed to carry a production execution
-    // claim is ONNX Runtime CPU on a Linux x86_64 host CPU. Accelerator
-    // backends and other platforms remain usable only through the explicit
-    // experimental override until live numerical qualification exists.
+    // The v1 production support contract qualifies ONNX Runtime CPU on the host
+    // CPU across supported Linux, macOS, and Windows x64/arm64 platforms.
+    // Accelerator backends remain usable only through the explicit experimental
+    // override until live numerical qualification exists.
     return productionBackendPlatformQualified() &&
            backend == BackendKind::OnnxRuntimeCPU &&
            device == DeviceClass::CPU;
@@ -87,10 +90,16 @@ inline HardwareRoute enforceProductionBackendQualification(HardwareRoute route) 
     return route;
 }
 
-inline std::string productionBackendHardwareSupportMatrixJson() {
+inline std::string productionBackendHardwareSupportMatrixJson(std::string_view os, std::string_view arch) {
+    const std::string platform_tuple = std::string(os) + "-" + std::string(arch);
+    const std::string scope = platform_tuple + "-cpu-v1";
+    const char *cpu_status = productionBackendPlatformQualified(os, arch)
+                                 ? "production_supported_live_qualification_required"
+                                 : "not_production_supported_unqualified_platform";
     return std::string("{\"schema\":\"") + kProductionBackendQualificationSchema +
-           "\",\"production_scope\":\"linux-x64-cpu-v1\",\"rows\":["
-           "{\"backend\":\"onnxruntime_cpu\",\"device_class\":\"cpu\",\"platform\":\"linux-x64\",\"status\":\"production_supported_live_qualification_required\"},"
+           "\",\"production_scope\":\"" + hardware_detail::jsonEscape(scope) + "\",\"rows\":["
+           "{\"backend\":\"onnxruntime_cpu\",\"device_class\":\"cpu\",\"platform\":\"" +
+           hardware_detail::jsonEscape(platform_tuple) + "\",\"status\":\"" + cpu_status + "\"},"
            "{\"backend\":\"onnxruntime_cuda\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
            "{\"backend\":\"onnxruntime_tensorrt\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
            "{\"backend\":\"tensorrt\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
@@ -98,6 +107,10 @@ inline std::string productionBackendHardwareSupportMatrixJson() {
            "{\"backend\":\"libtorch\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
            "{\"backend\":\"llamacpp\",\"device_class\":\"gpu\",\"status\":\"not_production_supported_live_fixture_required\"},"
            "{\"backend\":\"none\",\"device_class\":\"tpu\",\"status\":\"not_production_supported_no_backend\"}]}";
+}
+
+inline std::string productionBackendHardwareSupportMatrixJson() {
+    return productionBackendHardwareSupportMatrixJson(platform::hostPlatformOs(), platform::hostPlatformArch());
 }
 
 } // namespace shorthand::ai

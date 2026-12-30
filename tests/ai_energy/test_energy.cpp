@@ -2,6 +2,7 @@
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/TorchTrainer.h"
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/energy/ExternalMeterCollector.h"
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/energy/PowercapEnergyCollector.h"
+#include "Compiler_new_ws/Short_Hand/src/module/Sha256.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -59,6 +60,39 @@ int main(int argc,char **argv) {
         rejects([&]{integratePowerSamples({{1780000000,-1},{1780000001,2}},1,instrument(),EvidenceClass::SyntheticTest);},"negative_watts");
         check(validDate("2024-02-29") && !validDate("2026-02-29") && !validDate("2026-13-01"),"calendar");
         fs::path root=argv[1]; fs::create_directories(root/"intel-rapl_0"/"intel-rapl_0_0");
+        // Verify LF and CRLF external meter CSV parsing preserves raw-byte trace_sha256.
+        {
+            const std::string lf_csv = "unix_time_s,power_w\n1780000000,20\n1780000001,40\n1780000003,60\n";
+            const std::string crlf_csv = "unix_time_s,power_w\r\n1780000000,20\r\n1780000001,40\r\n1780000003,60\r\n";
+            const auto lf_path = root / "meter_lf.csv";
+            const auto crlf_path = root / "meter_crlf.csv";
+            { std::ofstream f(lf_path, std::ios::binary); f.write(lf_csv.data(), static_cast<std::streamsize>(lf_csv.size())); }
+            { std::ofstream f(crlf_path, std::ios::binary); f.write(crlf_csv.data(), static_cast<std::streamsize>(crlf_csv.size())); }
+            const auto m_lf = importPhysicalMeter(lf_path.string(), 2, instrument());
+            const auto m_crlf = importPhysicalMeter(crlf_path.string(), 2, instrument());
+            check(m_lf.available && m_lf.joules == 130 && m_lf.trace_sha256 == shorthand::crypto::sha256(lf_csv), "meter_lf_csv");
+            check(m_crlf.available && m_crlf.joules == 130 && m_crlf.trace_sha256 == shorthand::crypto::sha256(crlf_csv), "meter_crlf_csv");
+            check(m_lf.trace_sha256 != m_crlf.trace_sha256, "meter_raw_bytes_hash_distinct");
+            const auto bad_hdr = root / "meter_bad_hdr.csv";
+            const std::string bad_hdr_csv = "unix_time_s,power_w\r\r\n1780000000,20\r\n1780000001,40\r\n";
+            { std::ofstream f(bad_hdr, std::ios::binary); f.write(bad_hdr_csv.data(), static_cast<std::streamsize>(bad_hdr_csv.size())); }
+            rejects([&]{ importPhysicalMeter(bad_hdr.string(), 1, instrument()); }, "meter_bad_crlf_header");
+            const auto bad_row = root / "meter_bad_row.csv";
+            const std::string bad_row_csv = "unix_time_s,power_w\r\n1780000000,20\r\n1780000001,bad\r\n";
+            { std::ofstream f(bad_row, std::ios::binary); f.write(bad_row_csv.data(), static_cast<std::streamsize>(bad_row_csv.size())); }
+            rejects([&]{ importPhysicalMeter(bad_row.string(), 1, instrument()); }, "meter_bad_crlf_row");
+        }
+#ifdef __linux__
+        check(PowercapEnergyCollector::platformSupported(), "rapl_platform_supported_linux");
+#else
+        check(!PowercapEnergyCollector::platformSupported(), "rapl_platform_unsupported_non_linux");
+        {
+            PowercapEnergyCollector native_rapl(instrument());
+            const auto unsupported_sample = native_rapl.begin();
+            check(!unsupported_sample.available && unsupported_sample.reason == "powercap_unsupported_platform",
+                  "rapl_non_linux_unavailable_reason");
+        }
+#endif
         auto package=root/"intel-rapl_0", dram=package/"intel-rapl_0_0";
         write(package/"name","package-0\n"); write(package/"energy_uj","9000000\n"); write(package/"max_energy_range_uj","10000000\n");
         write(dram/"name","dram\n"); write(dram/"energy_uj","100\n"); write(dram/"max_energy_range_uj","10000000\n");

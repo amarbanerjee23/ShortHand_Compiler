@@ -1,4 +1,5 @@
 #include "Qualification.h"
+#include "PlatformProbe.h"
 #include "TorchTrainer.h"
 #include "OnnxArtifact.h"
 #include "energy/PowercapEnergyCollector.h"
@@ -12,9 +13,6 @@
 #include <limits>
 #include <set>
 #include <sstream>
-#ifdef __linux__
-#include <sys/resource.h>
-#endif
 #ifndef SHORTHAND_QUALIFICATION_REVISION
 #define SHORTHAND_QUALIFICATION_REVISION "unversioned"
 #endif
@@ -84,10 +82,7 @@ J numeric(const NumericalValidation &v) {
 J floats(const std::vector<float> &v) { J a=arr(); for (float n:v) a.array.push_back(num(n)); return a; }
 std::string parameterHash(const std::vector<float> &v) { return shorthand::crypto::sha256(qualificationJson(floats(v))); }
 std::uint64_t peakMemoryBytes() {
-#ifdef __linux__
-    rusage r{}; if (getrusage(RUSAGE_SELF,&r)==0 && r.ru_maxrss>=0) return static_cast<std::uint64_t>(r.ru_maxrss)*1024;
-#endif
-    return 0;
+    return platform::processPeakMemoryBytes();
 }
 void checkMemory(const QualificationConfiguration &c) { auto m=peakMemoryBytes(); require(!m || m<=c.protocol.maximum_memory_bytes,"process_peak_memory_limit_exceeded"); }
 TensorBuffer makeInput(const TensorSpec &spec,unsigned seed) {
@@ -340,7 +335,7 @@ J qualifyWorkload(const QualificationConfiguration &c) {
         {"synthetic_energy_test",flag(false)},{"official_certification",flag(false)},{"lowest_carbon_language_claim",flag(false)},
         {"qualification_total_energy",measurementJson(total)},{"qualification_total_functional_unit",str("qualification_run")},
         {"accounting_boundary",str("qualification total includes preparation, warmup, validation, search and failed attempts; overlaps candidate windows; artifact acquisition/hash validation and report export excluded; no idle subtraction or amortization claim")},
-        {"peak_process_memory_bytes",num(peakMemoryBytes())},{"memory_guard",str("input/model limits and Linux process high-water check; controlled runner must also enforce an OS memory limit")},
+        {"peak_process_memory_bytes",num(peakMemoryBytes())},{"memory_guard",str("input/model limits and process peak memory check; controlled runner must also enforce an OS memory limit")},
         {"uncertainty_method",str("instrument uncertainty plus twice sample standard deviation / mean; not a confidence interval")}});
 }
 J executeQualifiedProfile(const QualificationConfiguration &c,const std::string &path,const std::string &trusted_sha256) {

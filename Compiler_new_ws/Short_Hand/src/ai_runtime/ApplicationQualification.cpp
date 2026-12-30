@@ -1,4 +1,5 @@
 #include "ApplicationQualification.h"
+#include "PlatformProbe.h"
 #include "energy/ExternalMeterCollector.h"
 #include "../module/Sha256.h"
 #include <algorithm>
@@ -12,9 +13,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
-#ifdef __linux__
-#include <sys/resource.h>
-#endif
 #ifndef SHORTHAND_QUALIFICATION_REVISION
 #define SHORTHAND_QUALIFICATION_REVISION "unversioned"
 #endif
@@ -44,10 +42,7 @@ void textField(const std::string &s) {
     for (unsigned char c:s) require(c>=32 && c!=127,"unsafe_application_provenance");
 }
 std::uint64_t memoryBytes() {
-#ifdef __linux__
-    rusage r{}; if (getrusage(RUSAGE_SELF,&r)==0) return static_cast<std::uint64_t>(r.ru_maxrss)*1024;
-#endif
-    return 0;
+    return platform::processPeakMemoryBytes();
 }
 double milliseconds(Clock::time_point start) { return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); }
 J statistics(std::vector<double> v) {
