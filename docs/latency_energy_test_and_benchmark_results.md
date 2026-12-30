@@ -1,8 +1,35 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
 ## Current PR evidence
+
+### Manage `Ort::Env` via `std::shared_ptr` and remove static `setenv()`
+
+This change fixes static teardown ordering between `Ort::Env` and cached/immutable `OnnxPreparedSession` instances, and removes unsynchronized `setenv()` / `_putenv_s()` calls during static initialization in `OnnxRuntimeBackend.cpp`:
+
+- `ortEnv()` in `Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OnnxRuntimeBackend.cpp` now returns a `std::shared_ptr<Ort::Env>` initialized with `DisableTelemetryEvents()`, and `OnnxPreparedSession` in `Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OnnxPreparedSession.h` retains `std::shared_ptr<Ort::Env> env_` as its first member (before `session_` and `memory_`) so C++ reverse member destruction releases `Ort::Session` and `Ort::MemoryInfo` before `Ort::Env`.
+- The namespace-scope static `vendorTelemetryDisabled` initializer (`setenv` / `_putenv_s`) was removed.
+- Added `tests/runtime/test_onnx_exit_teardown.cpp` and `tests/runtime/test_onnx_exit_teardown.sh` (wired into `scripts/check_prepared_cache_sanitizers.sh`) to verify clean process exit without `short_runtime_reset()` across `cached`, `immutable`, and `both` modes under ASan + LSan + UBSan.
+
+This is an internal runtime lifetime and static-initialization safety fix with no hot-path inference changes. It adds no latency, energy, or power measurements and changes no performance or production claim (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+Verified locally:
+
+```bash
+bash tests/ai_runtime/test_onnxruntime_backend_source.sh
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:strict_string_checks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  CXX=g++ ONNXRUNTIME_ROOT=/tmp/shorthand-onnxruntime-1.30.0 bash tests/runtime/test_onnx_exit_teardown.sh --sanitizers
+ONNXRUNTIME_ROOT=/tmp/shorthand-onnxruntime-1.30.0 bash tests/integration/test_compiled_hook_onnxruntime_success.sh
+SHORTHAND_AI_ENERGY_REQUIRE_ONNX=1 ONNXRUNTIME_ROOT=/tmp/shorthand-onnxruntime-1.30.0 bash scripts/check_ai_energy_qualification.sh
+bash tests/runtime/test_runtime_state_thread_safety.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #150
+
+Comparison base: `a37bd09a147de00841d93a20ab06c3719cc91a67`
 
 ### Ubuntu package index recovery
 
