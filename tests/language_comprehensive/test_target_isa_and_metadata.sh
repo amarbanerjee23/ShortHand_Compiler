@@ -158,13 +158,13 @@ for flags in "${PARITY_FLAGS[@]}"; do
   run_dir="${WORK}/run_$(echo "${flags}" | tr ' =+,' '____')"
   mkdir -p "${run_dir}"
   # shellcheck disable=SC2086
-  (cd "${run_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native ${flags} >c.out 2>c.err && ./meta_and_pure < "${WORK}/meta.stdin" >out)
+  (cd "${run_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native ${flags} >c.out 2>c.err && "$(exe_path "${run_dir}/meta_and_pure")" < "${WORK}/meta.stdin" >out)
   diff -u "${WORK}/interp_meta.out" "${run_dir}/out"
 done
 
 # Verify SHORTHAND_OPT_LEVEL compatibility when no CLI -O* is passed
 mkdir -p "${WORK}/env_opt"
-(cd "${WORK}/env_opt" && SHORTHAND_OPT_LEVEL=2 SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native >c.out 2>c.err && ./meta_and_pure < "${WORK}/meta.stdin" >out)
+(cd "${WORK}/env_opt" && SHORTHAND_OPT_LEVEL=2 SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native >c.out 2>c.err && "$(exe_path "${WORK}/env_opt/meta_and_pure")" < "${WORK}/meta.stdin" >out)
 diff -u "${WORK}/interp_meta.out" "${WORK}/env_opt/out"
 echo "PASS execution parity across -O0/-O1/-O2/-O3, -mcpu, -mattr, -ffp-contract, and SHORTHAND_OPT_LEVEL (${HOST_ARCH})"
 

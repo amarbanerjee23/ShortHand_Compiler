@@ -16,7 +16,8 @@ if ! command -v jq >/dev/null 2>&1; then
   echo "error: jq is required for typed C3-ECO profile JSON validation" >&2
   exit 1
 fi
-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+read -r -a CXX_CMD <<<"${CXX:-c++}"
+"${CXX_CMD[@]}" -std=c++17 -Wall -Wextra -Wpedantic -Werror \
   -I"${ROOT_DIR}/Compiler_new_ws/Short_Hand/src" \
   "${ROOT_DIR}/tests/c3eco/profile/test_c3eco_profile_unit.cpp" \
   "${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/ast/AST.cpp" \

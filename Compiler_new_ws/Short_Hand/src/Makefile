@@ -294,7 +294,7 @@ test-enterprise-language: short_hand
 	SHORTHAND_BIN=$(BIN) bash ../../../scripts/check_enterprise_packages_stdlib_ffi.sh
 
 test-serving: serving_worker
-	CXX=$(CXX) bash ../../../scripts/check_concurrent_serving_runtime.sh
+	CXX="$(CXX)" bash ../../../scripts/check_concurrent_serving_runtime.sh
 
 test-fuzz-sanitizers: short_hand
 	bash ../../../scripts/check_fuzz_sanitizers.sh

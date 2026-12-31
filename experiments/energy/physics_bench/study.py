@@ -297,7 +297,7 @@ def fit_marginal_slope(points: list[tuple[int, float]]) -> dict[str, float]:
     mx = sum(xs) / len(xs)
     my = sum(ys) / len(ys)
     sxx = sum((x - mx) ** 2 for x in xs)
-    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
     slope = sxy / sxx
     intercept = my - slope * mx
     return {"intercept_startup_io": intercept, "slope_per_pass": slope}
@@ -369,7 +369,7 @@ def compile_matched_arms(
         env = os.environ.copy()
         env["SHORTHAND_OPT_LEVEL"] = "3"
         subprocess.run(
-            [str(compiler_bin), str(sh_src), "compile-native"],
+            [str(compiler_bin), str(sh_src), "compile-native", "-mcpu=x86-64", "-ffp-contract=off"],
             cwd=str(sh_dir),
             env=env,
             check=True,
@@ -404,7 +404,7 @@ def run_verified_timings(
         for name in order:
             exe = arms[name]
             t0 = time.perf_counter_ns()
-            proc = subprocess.run([str(exe)], input=stdin_bytes, capture_output=True)
+            proc = subprocess.run([str(exe)], input=stdin_bytes, capture_output=True, check=False)
             t1 = time.perf_counter_ns()
             if proc.returncode != 0:
                 raise RuntimeError(f"{name} exited with {proc.returncode}: {proc.stderr.decode(errors='replace')}")
@@ -449,7 +449,7 @@ def capture_cachegrind_events(
             *settings,
             str(exe),
         ]
-        proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True)
+        proc = subprocess.run(cmd, input=stdin_bytes, capture_output=True, check=False)
         if proc.returncode != 0:
             raise RuntimeError(f"cachegrind failed ({proc.returncode}): {proc.stderr.decode(errors='replace')}")
         if proc.stdout != expected_stdout:
@@ -859,7 +859,7 @@ int main(void) {{
         env = os.environ.copy()
         env["SHORTHAND_OPT_LEVEL"] = "3"
         subprocess.run(
-            [str(compiler_bin), str(sh_src), "compile-native"],
+            [str(compiler_bin), str(sh_src), "compile-native", "-mcpu=x86-64", "-ffp-contract=off"],
             cwd=str(sh_dir),
             env=env,
             check=True,

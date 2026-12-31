@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/evidence/CertificationAssessment.cpp"
 SCORING_SOURCE="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/evidence/C3EcoAssessmentScoring.cpp"
 CXX_BIN="${CXX:-c++}"
+read -r -a CXX_CMD <<<"${CXX_BIN}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
@@ -20,13 +21,13 @@ else
   TOOL="${WORK_DIR}/shorthand_c3eco_assess"
   # Deliberate word splitting permits the caller to supply a compiler flag vector.
   # shellcheck disable=SC2086
-  "${CXX_BIN}" ${C3ECO_ASSESS_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
+  "${CXX_CMD[@]}" ${C3ECO_ASSESS_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
     "${SOURCE}" "${SCORING_SOURCE}" -o "${TOOL}"
 fi
 
 # Exercise scoring without the input adapter, including every mandatory gate and DQ ceilings.
 # shellcheck disable=SC2086
-"${CXX_BIN}" ${C3ECO_ASSESS_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
+"${CXX_CMD[@]}" ${C3ECO_ASSESS_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
   -I"${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/evidence" "${SCORING_SOURCE}" \
   "${ROOT_DIR}/tests/c3eco/assessment/test_c3eco_assessment_scoring.cpp" \
   -o "${WORK_DIR}/scoring-unit"

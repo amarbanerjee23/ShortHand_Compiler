@@ -1,9 +1,12 @@
 """Qualify a relocated install with an independent CMake consumer."""
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+
+exe = ".exe" if os.name == "nt" else ""
 
 source, build = (Path(p).resolve() for p in sys.argv[1:3])
 mlir_dir, compiler, sanitizers = sys.argv[3:]
@@ -37,24 +40,24 @@ with tempfile.TemporaryDirectory(prefix="shorthand-mlir-install-") as tmp:
     if str(source) in metadata or str(build) in metadata or str(prefix) in metadata:
         raise AssertionError("installed consumer depends on source/build/old install paths")
     example = moved / "share/shorthand/mlir/examples/ai_greenai_pipeline.mlir"
-    run(str(consumer_build / "consumer"), str(example))
-    lowering = consumer_build / "lowering_consumer"
+    run(str(consumer_build / f"consumer{exe}"), str(example))
+    lowering = consumer_build / f"lowering_consumer{exe}"
     run(str(lowering), "verify")
     for level in ("O0", "O2"):
         ir = root / f"api-{level}.ll"
         run(str(lowering), "api", str(ir), level)
-        native = root / f"api-{level}"
-        clang = Path(mlir_dir).resolve().parents[2] / "bin/clang++"
+        native = root / f"api-{level}{exe}"
+        clang = Path(mlir_dir).resolve().parents[2] / f"bin/clang++{exe}"
         run(str(clang), str(ir), f"-{level}", "-o", str(native))
         result = subprocess.run([str(native)], check=True, capture_output=True, text=True, timeout=20)
         if result.stdout != "42\n": raise AssertionError("installed composite call/return changed")
-    driver = moved / "bin/shorthand-opt"
+    driver = moved / f"bin/shorthand-opt{exe}"
     text = root / "roundtrip.mlir"
     bytecode = root / "roundtrip.mlirbc"
     run(str(driver), str(example), "--emit-bytecode", "-o", str(bytecode))
     run(str(driver), str(bytecode), "-o", str(text))
     # Installed TableGen definitions must be consumable without the source tree.
-    tblgen = Path(mlir_dir).resolve().parents[2] / "bin/mlir-tblgen"
+    tblgen = Path(mlir_dir).resolve().parents[2] / f"bin/mlir-tblgen{exe}"
     includes = Path(mlir_dir).resolve().parents[2] / "include"
     run(str(tblgen), str(moved / "include/ShortHand/IR/ShortHandOps.td"),
         "-I", str(moved / "include"), "-I", str(includes), "-gen-op-decls",
