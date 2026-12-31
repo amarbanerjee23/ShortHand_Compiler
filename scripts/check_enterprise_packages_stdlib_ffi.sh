@@ -8,7 +8,7 @@ SHORT="${SHORTHAND_BIN:-${ROOT_DIR}/Compiler_new_ws/Short_Hand/build/short_hand}
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-if [[ "${SHORT}" != /* ]]; then
+if [[ "${SHORT}" != /* && ! "${SHORT}" =~ ^[A-Za-z]:[/\\] ]]; then
   short_dir="$(cd "$(dirname "${SHORT}")" 2>/dev/null && pwd)" || {
     echo "error: unable to resolve SHORTHAND_BIN: ${SHORT}" >&2
     exit 1
@@ -45,14 +45,17 @@ command -v jq >/dev/null 2>&1 || {
 
 RUN_SANITIZERS=1
 ASAN_OPTS="detect_leaks=1:halt_on_error=1"
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*)
+case "$(uname -s | tr -d '\r')" in
+  MINGW*|MSYS*|CYGWIN*|UCRT*|Windows_NT*)
     RUN_SANITIZERS=0
     ;;
   Darwin)
-    ASAN_OPTS="halt_on_error=1"
+    ASAN_OPTS="detect_leaks=0:halt_on_error=1"
     ;;
 esac
+if [[ -n "${MSYSTEM:-}" || "${OS:-}" == "Windows_NT" ]]; then
+  RUN_SANITIZERS=0
+fi
 
 if [[ "${RUN_SANITIZERS}" -eq 1 ]]; then
   "${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
@@ -309,6 +312,7 @@ grep -Fq 'core_c_consumer.c' "${ROOT_DIR}/tests/packaging/installed_consumer/CMa
 grep -Fq 'core_cpp_consumer.cpp' "${ROOT_DIR}/tests/packaging/installed_consumer/CMakeLists.txt"
 
 while IFS= read -r license; do
+  license="${license%$'\r'}"
   [[ -n "${license}" && "${license}" != \#* ]] || continue
   grep -Fq "\"${license}\"" "${SRC_DIR}/module/ModuleResolver.cpp" || {
     echo "error: package v2 license policy is missing repository allowlist entry ${license}" >&2

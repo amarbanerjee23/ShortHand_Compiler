@@ -33,6 +33,7 @@ fi
   -o "${WORK_DIR}/scoring-unit"
 "${WORK_DIR}/scoring-unit"
 
+# shellcheck disable=SC1091
 source "${ROOT_DIR}/tests/c3eco/assessment/fixture.sh"
 
 expect_fail() {
@@ -228,7 +229,7 @@ jq -e '
 
 MATERIALITY_GAP="${WORK_DIR}/materiality-gap"
 make_candidate "${MATERIALITY_GAP}" 95
-sed 's/runtime_and_service\t100/runtime_and_service\t99/' "${MATERIALITY_GAP}/materiality.tsv" \
+awk 'BEGIN{FS=OFS="\t"} $1=="runtime_and_service" && $2=="100"{$2="99"} {print}' "${MATERIALITY_GAP}/materiality.tsv" \
   >"${MATERIALITY_GAP}/materiality.new"
 mv "${MATERIALITY_GAP}/materiality.new" "${MATERIALITY_GAP}/materiality.tsv"
 expect_fail materiality-gap "${MATERIALITY_GAP}" 'materiality component shares must account for exactly 100 percent'
@@ -529,7 +530,7 @@ expect_fail missing-workbook-field "${MISSING_WORKBOOK_FIELD}" \
 
 DUPLICATE_JSON="${WORK_DIR}/duplicate-json"
 cp -R "${BASE}" "${DUPLICATE_JSON}"
-sed '/"schema"/a\  "schema": "shorthand.c3eco.candidate_report.v1",' \
+awk '{print} /"schema"/{print "  \"schema\": \"shorthand.c3eco.candidate_report.v1\","}' \
   "${DUPLICATE_JSON}/profile.json" >"${DUPLICATE_JSON}/profile.new"
 mv "${DUPLICATE_JSON}/profile.new" "${DUPLICATE_JSON}/profile.json"
 expect_fail duplicate-json "${DUPLICATE_JSON}" 'duplicate object key: schema'
@@ -549,21 +550,22 @@ expect_fail row-limit "${ROW_LIMIT}" 'exceeds 10000 data-row limit'
 
 BAD_SCORE="${WORK_DIR}/bad-score"
 cp -R "${BASE}" "${BAD_SCORE}"
-sed '0,/\t5\t/{s/\t5\t/\t6\t/}' "${BAD_SCORE}/criteria.tsv" >"${BAD_SCORE}/criteria.new"
+awk 'BEGIN{FS=OFS="\t"} !done {for (i=1; i<=NF; ++i) if ($i=="5") {$i="6"; done=1; break}} {print}' \
+  "${BAD_SCORE}/criteria.tsv" >"${BAD_SCORE}/criteria.new"
 mv "${BAD_SCORE}/criteria.new" "${BAD_SCORE}/criteria.tsv"
 expect_fail bad-score "${BAD_SCORE}" 'raw_score must be in [0,5]'
 
 BAD_SOFTWARE_CLASS="${WORK_DIR}/bad-software-class"
 make_candidate "${BAD_SOFTWARE_CLASS}" 95
-sed 's/software_class\tS6_AI_GENAI/software_class\tS06_AI_GENAI/' "${BAD_SOFTWARE_CLASS}/metadata.tsv" \
-  >"${BAD_SOFTWARE_CLASS}/metadata.new"
+awk 'BEGIN{FS=OFS="\t"} $1=="software_class" && $2=="S6_AI_GENAI"{$2="S06_AI_GENAI"} {print}' \
+  "${BAD_SOFTWARE_CLASS}/metadata.tsv" >"${BAD_SOFTWARE_CLASS}/metadata.new"
 mv "${BAD_SOFTWARE_CLASS}/metadata.new" "${BAD_SOFTWARE_CLASS}/metadata.tsv"
 expect_fail bad-software-class "${BAD_SOFTWARE_CLASS}" 'software_class must use canonical form S1 through S12'
 
 PADDED_NUMBER="${WORK_DIR}/padded-number"
 make_candidate "${PADDED_NUMBER}" 95
-sed 's/uncertainty_percent\t5\t/uncertainty_percent\t 5\t/' "${PADDED_NUMBER}/metadata.tsv" \
-  >"${PADDED_NUMBER}/metadata.new"
+awk 'BEGIN{FS=OFS="\t"} $1=="uncertainty_percent" && $2=="5"{$2=" 5"} {print}' \
+  "${PADDED_NUMBER}/metadata.tsv" >"${PADDED_NUMBER}/metadata.new"
 mv "${PADDED_NUMBER}/metadata.new" "${PADDED_NUMBER}/metadata.tsv"
 expect_fail padded-number "${PADDED_NUMBER}" 'invalid numeric uncertainty_percent'
 

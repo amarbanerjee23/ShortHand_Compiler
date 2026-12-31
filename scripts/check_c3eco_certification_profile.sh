@@ -9,7 +9,7 @@ LEGACY="${ROOT_DIR}/tests/c3eco/c3eco_all_blocks.short"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}" "${ROOT_DIR}/c3eco_profile_v2.bc"' EXIT
 
-if [[ "${SHORT}" != /* ]]; then
+if [[ "${SHORT}" != /* && ! "${SHORT}" =~ ^[A-Za-z]:[/\\] ]]; then
   SHORT="$(pwd)/${SHORT}"
 fi
 if ! command -v jq >/dev/null 2>&1; then

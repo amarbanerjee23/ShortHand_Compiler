@@ -8,7 +8,7 @@ INVOCATION_DIR="${PWD}"
 
 anchor_invocation_path() {
   case "$1" in
-    /*) printf '%s\n' "$1" ;;
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) printf '%s\n' "$1" ;;
     *) printf '%s/%s\n' "${INVOCATION_DIR}" "$1" ;;
   esac
 }

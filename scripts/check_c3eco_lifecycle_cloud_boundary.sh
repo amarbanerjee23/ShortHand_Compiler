@@ -20,7 +20,7 @@ grep -Fq '"boundary_status":"candidate_evidence_complete_for_declared_scope"' "$
 grep -Fq '"allocated_embodied_carbon_kgco2e":12' "$TMP/out.json"
 grep -Fq '"official_certification_granted":false' "$TMP/out.json"
 expect_fail(){ local name="$1" msg="$2"; shift 2; "$@"; if "$TOOL" "$TMP/$name.tsv" "$TMP/$name.json" >"$TMP/$name.out" 2>"$TMP/$name.err"; then echo "expected failure: $name" >&2; exit 1; fi; grep -Fq "$msg" "$TMP/$name.err"; }
-cp "$TMP/positive.tsv" "$TMP/double.tsv"; sed -i 's/^b\tdata_storage\tstorage\tstorage-pool\tgb_hour\t0.5/^b\tdata_storage\tstorage\tcompute-pool\tgb_hour\t1/' "$TMP/double.tsv"; expect_fail double 'double counting detected:' true
-cp "$TMP/positive.tsv" "$TMP/missing.tsv"; sed -i '/^c\tdata_egress/d' "$TMP/missing.tsv"; expect_fail missing 'boundary is incomplete: missing required lifecycle_phase data_egress' true
-cp "$TMP/positive.tsv" "$TMP/asset.tsv"; sed -i 's/server-42\t1200\t60000\t600/server-42\t1200\t600\t6000/' "$TMP/asset.tsv"; expect_fail asset 'hardware lifecycle requires bounded embodied asset evidence' true
+awk 'BEGIN{FS=OFS="\t"} $1=="b" && $2=="data_storage" && $3=="storage" && $4=="storage-pool" && $5=="gb_hour" && $6=="0.5"{$4="compute-pool"; $6="1"} {print}' "$TMP/positive.tsv" > "$TMP/double.tsv"; expect_fail double 'double counting detected:' true
+awk -F'\t' '!($1=="c" && $2=="data_egress")' "$TMP/positive.tsv" > "$TMP/missing.tsv"; expect_fail missing 'boundary is incomplete: missing required lifecycle_phase data_egress' true
+awk 'BEGIN{FS=OFS="\t"} $16=="server-42" && $17=="1200" && $18=="60000" && $19=="600"{$18="600"; $19="6000"} {print}' "$TMP/positive.tsv" > "$TMP/asset.tsv"; expect_fail asset 'hardware lifecycle requires bounded embodied asset evidence' true
 echo 'PASS PR100 lifecycle cloud carbon boundary, shared allocation, data phases and hardware lifetime gate'

@@ -48,7 +48,8 @@ with tempfile.TemporaryDirectory(prefix="shorthand-mlir-install-") as tmp:
         run(str(lowering), "api", str(ir), level)
         native = root / f"api-{level}{exe}"
         clang = Path(mlir_dir).resolve().parents[2] / f"bin/clang++{exe}"
-        run(str(clang), str(ir), f"-{level}", "-o", str(native))
+        link_flags = ["-fuse-ld=lld"] if os.name == "nt" else []
+        run(str(clang), str(ir), f"-{level}", *link_flags, "-o", str(native))
         result = subprocess.run([str(native)], check=True, capture_output=True, text=True, timeout=20)
         if result.stdout != "42\n": raise AssertionError("installed composite call/return changed")
     driver = moved / f"bin/shorthand-opt{exe}"

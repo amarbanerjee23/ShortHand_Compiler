@@ -4,9 +4,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIALECT_BUILD="${SHORTHAND_MLIR_BUILD_DIR:-${ROOT_DIR}/build-mlir}"
 BUILD_DIR="${SHORTHAND_MLIR_SOURCE_BUILD_DIR:-${ROOT_DIR}/build-mlir-source}"
 EXE_SUFFIX=""
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+case "$(uname -s | tr -d '\r')" in
+  MINGW*|MSYS*|CYGWIN*|UCRT*|Windows_NT*) EXE_SUFFIX=".exe" ;;
 esac
+if [[ -n "${MSYSTEM:-}" || "${OS:-}" == "Windows_NT" ]]; then
+  EXE_SUFFIX=".exe"
+fi
 LLVM_CONFIG="${LLVM_CONFIG:-$(command -v llvm-config-18 || command -v llvm-config-22 || command -v llvm-config || true)}"
 [[ -x "${LLVM_CONFIG}" ]] || { echo "error: LLVM 18 or 22 is mandatory" >&2; exit 1; }
 LLVM_VERSION="$("${LLVM_CONFIG}" --version | tr -d '\r')"

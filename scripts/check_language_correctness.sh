@@ -8,7 +8,7 @@ SHORT="${BUILD_DIR}/short_hand"
 MANIFEST="${ROOT_DIR}/tests/conformance/manifest.txt"
 WORK_DIR="$(mktemp -d)"
 RUNTIME_LIB="${SHORTHAND_RUNTIME_LIB:-${BUILD_DIR}/libshorthand_runtime.a}"
-if [[ "${RUNTIME_LIB}" != /* ]]; then
+if [[ "${RUNTIME_LIB}" != /* && ! "${RUNTIME_LIB}" =~ ^[A-Za-z]:[/\\] ]]; then
   RUNTIME_LIB="${SRC_DIR}/${RUNTIME_LIB}"
 fi
 RUNTIME_LIB="$(cd "$(dirname "${RUNTIME_LIB}")" 2>/dev/null && pwd)/$(basename "${RUNTIME_LIB}")"

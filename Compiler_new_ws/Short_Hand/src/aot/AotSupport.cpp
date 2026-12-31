@@ -79,6 +79,7 @@ bool evaluateCpuAllowed() {
     if(!productionBackendPlatformQualified() && !allowUnqualifiedBackendHardwareFromEnvironment()) return false;
     bool configured=false;
     for(const char *name:hardwareRoutingPolicyEnvironmentNames()) {
+        if(std::strcmp(name,"SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE")==0) continue;
         const char *value=std::getenv(name); configured|=value && *value;
     }
     if(!configured) return true; // default path allocates nothing and reads no files

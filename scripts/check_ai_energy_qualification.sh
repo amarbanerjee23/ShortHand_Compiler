@@ -8,28 +8,36 @@ CXX_BIN="${CXX:-c++}"
 export ORT_DISABLE_TELEMETRY=1
 # Intentional vector splitting follows the existing native evidence gates.
 read -r -a FLAGS <<< "${AI_ENERGY_CXXFLAGS:--std=c++17 -O1 -Wall -Wextra -Wpedantic -Werror}"
+EXE_SUFFIX=""
+HOST_OS="$(uname -s | tr -d '\r')"
+case "${HOST_OS}" in
+  MINGW*|MSYS*|CYGWIN*|UCRT*|Windows_NT*) EXE_SUFFIX=".exe" ;;
+esac
+if [[ -n "${MSYSTEM:-}" || "${OS:-}" == "Windows_NT" ]]; then
+  EXE_SUFFIX=".exe"
+fi
 ENERGY_SOURCES=("${SRC_DIR}/ai_runtime/ExecutionPlan.cpp" "${SRC_DIR}/ai_runtime/energy/"*.cpp "${SRC_DIR}/ai_runtime/training/TrainingQualification.cpp" "${SRC_DIR}/module/Sha256.cpp")
-"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_energy.cpp" "${ENERGY_SOURCES[@]}" -o "${WORK_DIR}/test_energy"
-"${WORK_DIR}/test_energy" "${WORK_DIR}/counters"
-"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" -o "${WORK_DIR}/test_training_workers"
-"${WORK_DIR}/test_training_workers"
+"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_energy.cpp" "${ENERGY_SOURCES[@]}" -o "${WORK_DIR}/test_energy${EXE_SUFFIX}"
+"${WORK_DIR}/test_energy${EXE_SUFFIX}" "${WORK_DIR}/counters"
+"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" -o "${WORK_DIR}/test_training_workers${EXE_SUFFIX}"
+"${WORK_DIR}/test_training_workers${EXE_SUFFIX}"
 
 # Host-only regression uses a deterministic prepared-session test double.
 # It is additional coverage, never a replacement for mandatory real ONNX tests.
 HOST_LINK_FLAGS=("-Wl,--gc-sections")
-if [[ "$(uname -s)" == Darwin ]]; then HOST_LINK_FLAGS=("-Wl,-dead_strip"); fi
+if [[ "${HOST_OS}" == Darwin ]]; then
+  HOST_LINK_FLAGS=("-Wl,-dead_strip")
+elif [[ -n "${EXE_SUFFIX}" ]]; then
+  HOST_LINK_FLAGS=("-fuse-ld=lld" "-Wl,--gc-sections")
+fi
 "${CXX_BIN}" "${FLAGS[@]}" -ffunction-sections -fdata-sections -pthread -I"${ROOT_DIR}" \
   "${ROOT_DIR}/tests/ai_application/test_classification_host.cpp" \
   "${SRC_DIR}/ai_runtime/ApplicationQualification.cpp" "${SRC_DIR}/ai_runtime/AI_Types.cpp" \
-  "${HOST_LINK_FLAGS[@]}" -o "${WORK_DIR}/test_classification_host"
-"${WORK_DIR}/test_classification_host"
+  "${HOST_LINK_FLAGS[@]}" -o "${WORK_DIR}/test_classification_host${EXE_SUFFIX}"
+"${WORK_DIR}/test_classification_host${EXE_SUFFIX}"
 
 SDK_FLAGS=(-DSHORTHAND_HAS_ONNXRUNTIME=0)
 SDK_LIBS=()
-EXE_SUFFIX=""
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
-esac
 if [[ "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" == 1 ]]; then
   [[ -s "${ONNXRUNTIME_ROOT:?mandatory real SDK required}/include/onnxruntime_cxx_api.h" ]]
   SDK_FLAGS=(-DSHORTHAND_HAS_ONNXRUNTIME=1 -I"${ONNXRUNTIME_ROOT}/include")
