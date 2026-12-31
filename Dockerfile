@@ -10,11 +10,16 @@ RUN apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https
     flex \
     bison \
     libfl-dev \
+    ccache \
     llvm \
     llvm-dev \
     clang \
     cmake \
     ninja-build \
+    libssl-dev \
+    openssl \
+    python3 \
+    jq \
     curl \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*

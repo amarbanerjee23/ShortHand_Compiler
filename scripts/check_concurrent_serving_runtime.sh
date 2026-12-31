@@ -26,12 +26,38 @@ require_contains() {
   }
 }
 
-for tool in "${CXX}" timeout grep sed seq sleep head; do
+for tool in "${CXX}" grep sed seq sleep head; do
   command -v "${tool}" >/dev/null 2>&1 || {
     echo "error: concurrent serving gate requires ${tool}" >&2
     exit 1
   }
 done
+
+if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  echo "error: concurrent serving gate requires timeout, gtimeout, or python3" >&2
+  exit 1
+fi
+
+run_with_timeout() {
+  local seconds="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --signal=TERM --kill-after=2 "${seconds}" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout --signal=TERM --kill-after=2 "${seconds}" "$@"
+  else
+    python3 - "${seconds}" "$@" <<'PY'
+import subprocess, sys
+timeout_s = float(sys.argv[1])
+cmd = sys.argv[2:]
+try:
+    proc = subprocess.run(cmd, timeout=timeout_s, check=False)
+    sys.exit(proc.returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+PY
+  fi
+}
 
 COMMON_FLAGS=(
   -std=c++17
@@ -48,17 +74,17 @@ SERVING_SOURCE="${SRC_DIR}/serving/ServingRuntime.cpp"
 "${CXX}" "${COMMON_FLAGS[@]}" \
   "${SERVING_SOURCE}" "${ROOT_DIR}/tests/runtime/test_serving_runtime.cpp" \
   -o "${WORK_DIR}/serving_unit"
-timeout --signal=TERM --kill-after=2 30 "${WORK_DIR}/serving_unit"
+run_with_timeout 30 "${WORK_DIR}/serving_unit"
 
 "${CXX}" "${COMMON_FLAGS[@]}" \
   "${SERVING_SOURCE}" "${ROOT_DIR}/tests/runtime/serving_runtime_stress.cpp" \
   -o "${WORK_DIR}/serving_stress"
-timeout --signal=TERM --kill-after=2 45 "${WORK_DIR}/serving_stress"
+run_with_timeout 45 "${WORK_DIR}/serving_stress"
 
 "${CXX}" "${COMMON_FLAGS[@]}" \
   "${SERVING_SOURCE}" "${SRC_DIR}/serving/ServingWorkerMain.cpp" \
   -o "${WORK_DIR}/shorthand_serving_worker"
-timeout --signal=TERM --kill-after=2 20 "${WORK_DIR}/shorthand_serving_worker" self-test
+run_with_timeout 20 "${WORK_DIR}/shorthand_serving_worker" self-test
 
 STATE_FILE="${WORK_DIR}/health.json"
 WORKER_LOG="${WORK_DIR}/worker.log"

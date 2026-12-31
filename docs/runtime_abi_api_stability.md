@@ -1,9 +1,9 @@
 # Runtime ABI and API stability
 
 runtime_abi_contract_status: frozen_v1_symbol_manifest
-runtime_abi_version: 1.0.0
-runtime_api_version: 1.0.0
-runtime_external_symbol_count: 25
+runtime_abi_version: 1.1.0
+runtime_api_version: 1.1.0
+runtime_external_symbol_count: 27
 production_claim_boundary: abi_stability_gate_is_not_full_production_readiness
 
 ## Purpose
@@ -22,12 +22,12 @@ The authoritative ABI v1 artifacts are:
 - `tests/abi/test_runtime_abi_api_stability.sh`
 - `scripts/check_runtime_abi_api_stability.sh`
 
-The frozen v1 manifest contains exactly 25 external `short_*` C symbols. Removing, renaming or changing the parameter or return type of any manifested symbol is an ABI-breaking change.
+The frozen v1 manifest contains 27 external `short_*` C symbols (25 v1.0.0 symbols plus 2 additive v1.1.0 handle symbols). Removing, renaming or changing the parameter or return type of any manifested symbol is an ABI-breaking change.
 
 The current header exposes:
 
-- `SHORTHAND_RUNTIME_ABI_VERSION_STRING` as `1.0.0`
-- `SHORTHAND_RUNTIME_API_VERSION_STRING` as `1.0.0`
+- `SHORTHAND_RUNTIME_ABI_VERSION_STRING` as `1.1.0`
+- `SHORTHAND_RUNTIME_API_VERSION_STRING` as `1.1.0`
 - header-level `short_runtime_abi_version()` and `short_runtime_api_version()` helpers
 - header-level major/minor compatibility checks
 
