@@ -365,20 +365,53 @@ static bool validate_graph_symbols(const std::map<std::string, ParsedSourceUnit>
                                    const std::vector<std::string> &ordered_modules,
                                    std::string &code,
                                    std::string &message) {
-    std::map<std::string, std::string> owners;
+    std::map<std::string, std::set<std::string>> module_symbols;
     for (const std::string &module_name : ordered_modules) {
         const ParsedSourceUnit &unit = units.at(module_name);
-        std::set<std::string> symbols = SemanticAnalyzer::functionNames(unit.program);
-        const std::set<std::string> globals = SemanticAnalyzer::globalNames(unit.program);
-        symbols.insert(globals.begin(), globals.end());
-        for (const std::string &symbol : symbols) {
-            auto existing = owners.find(symbol);
-            if (existing != owners.end()) {
-                code = diag::ModuleSymbolCollision;
-                message = "package graph symbol collision for `" + symbol + "` between " + existing->second + " and " + module_name;
-                return false;
+        const SemanticAnalyzer::ModuleExports exports =
+            SemanticAnalyzer::collectModuleExports(unit.program, module_name, false);
+        std::set<std::string> symbols;
+        for (const auto &entry : exports.functions) symbols.insert(entry.first);
+        for (const auto &entry : exports.globals) symbols.insert(entry.first);
+        for (const auto &entry : exports.composites) symbols.insert(entry.first);
+        module_symbols[module_name] = std::move(symbols);
+    }
+
+    for (const std::string &module_name : ordered_modules) {
+        const ParsedSourceUnit &unit = units.at(module_name);
+        if (unit.preamble == nullptr) continue;
+
+        std::map<std::string, std::string> alias_owners;
+        std::map<std::string, std::string> unqualified_owners;
+        for (const std::string &symbol : module_symbols[module_name])
+            unqualified_owners[symbol] = module_name;
+
+        for (const AST_IMPORT_DECLARATION &import_decl : unit.preamble->imports()) {
+            if (!import_decl.alias.empty()) {
+                auto existing_alias = alias_owners.find(import_decl.alias);
+                if (existing_alias != alias_owners.end()) {
+                    code = diag::ModuleSymbolCollision;
+                    message = "duplicate import alias `" + import_decl.alias + "` in module " +
+                              module_name + " between " + existing_alias->second + " and " +
+                              import_decl.path;
+                    return false;
+                }
+                alias_owners[import_decl.alias] = import_decl.path;
+                continue;
             }
-            owners[symbol] = module_name;
+            auto dep_it = module_symbols.find(import_decl.path);
+            if (dep_it == module_symbols.end()) continue;
+            for (const std::string &symbol : dep_it->second) {
+                auto existing = unqualified_owners.find(symbol);
+                if (existing != unqualified_owners.end() && existing->second != import_decl.path) {
+                    code = diag::ModuleSymbolCollision;
+                    message = "package graph symbol collision for `" + symbol + "` between " +
+                              existing->second + " and " + import_decl.path +
+                              " (use an import alias to disambiguate)";
+                    return false;
+                }
+                unqualified_owners[symbol] = import_decl.path;
+            }
         }
     }
     return true;
@@ -387,21 +420,30 @@ static bool validate_graph_symbols(const std::map<std::string, ParsedSourceUnit>
 static bool analyze_module_graph(const std::map<std::string, ParsedSourceUnit> &units,
                                  const std::map<std::string, shmod::ModuleUnitDescriptor> &descriptors,
                                  const std::vector<std::string> &ordered_modules) {
-    std::map<std::string, std::map<std::string, SemanticAnalyzer::FunctionSignature>> function_signatures;
-    for (const std::string &module_name : ordered_modules)
-        function_signatures[module_name] = SemanticAnalyzer::functionSignatures(units.at(module_name).program);
+    (void)descriptors;
+    const bool mangle_symbols = ordered_modules.size() > 1U;
+    std::map<std::string, SemanticAnalyzer::ModuleExports> all_exports;
+    for (const std::string &module_name : ordered_modules) {
+        all_exports[module_name] = SemanticAnalyzer::collectModuleExports(
+            units.at(module_name).program, module_name, mangle_symbols);
+    }
 
     bool failed = false;
     for (const std::string &module_name : ordered_modules) {
-        std::map<std::string, SemanticAnalyzer::FunctionSignature> imported;
-        for (const std::string &dependency : descriptors.at(module_name).imports) {
-            const auto &dependency_functions = function_signatures[dependency];
-            imported.insert(dependency_functions.begin(), dependency_functions.end());
+        const ParsedSourceUnit &unit = units.at(module_name);
+        std::map<std::string, std::string> alias_to_module;
+        std::vector<std::string> unaliased_imports;
+        if (unit.preamble != nullptr) {
+            for (const AST_IMPORT_DECLARATION &import_decl : unit.preamble->imports()) {
+                if (!import_decl.alias.empty()) alias_to_module[import_decl.alias] = import_decl.path;
+                else unaliased_imports.push_back(import_decl.path);
+            }
         }
         SemanticAnalyzer semantic;
-        semantic.setImportedFunctions(imported, true);
-        semantic.diagnostics.setSourceFile(units.at(module_name).source_path);
-        units.at(module_name).program->accept(semantic);
+        semantic.setModuleContext(
+            module_name, mangle_symbols, alias_to_module, unaliased_imports, all_exports, true);
+        semantic.diagnostics.setSourceFile(unit.source_path);
+        unit.program->accept(semantic);
         if (semantic.diagnostics.hasDiagnostics()) semantic.diagnostics.print();
         if (semantic.diagnostics.hasErrors()) failed = true;
     }
@@ -468,6 +510,7 @@ int main(int argc, char *argv[])
         shorthand::parser::resetParserGuard();
         if (!validate_regular_file_size(argv[1])) return 1;
         if (shorthand::enterprise::isValueSource(argv[1])) {
+            std::cerr << "warning: [SHD9001] `shorthand.enterprise_language.v2` value mode is a legacy compatibility surface; use unified core `.short` composite syntax (`record`, `enum`, `option`, `result`, `slice`) instead.\n";
             shorthand::semantic_ir::ProgramIR program;
             std::string error;
             unsigned line = 1;
@@ -492,6 +535,7 @@ int main(int argc, char *argv[])
     if (mode == "enterprise-check") {
         shorthand::parser::resetParserGuard();
         if (!validate_regular_file_size(argv[1])) return 1;
+        std::cerr << "warning: [SHD9001] `enterprise-check` and `shorthand.enterprise_language.v2` are legacy compatibility surfaces; use unified core `.short` composite syntax (`record`, `enum`, `option`, `result`, `slice`) instead.\n";
         shorthand::enterprise::ValidationSummary summary;
         std::string code;
         std::string message;

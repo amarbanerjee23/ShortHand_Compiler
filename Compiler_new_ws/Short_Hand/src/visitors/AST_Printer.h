@@ -44,8 +44,9 @@ public:
 
     int visit(AST_SIMPLE_VARIABLE * variable_single_int);
     int visit(AST_ARRAY_VARIABLE * variable_array_int);
+    int visit(AST_MEMBER_VARIABLE * member_var);
     int visit(AST_LITERAL * int_literal);
     int visit(AST_STRING_LITERAL * string_literal);
-    int visit(AST_BOOL_LITERAL *); int visit(AST_FLOAT_LITERAL *); int visit(AST_FUNCTION_CALL_EXPRESSION *);
+    int visit(AST_BOOL_LITERAL *); int visit(AST_FLOAT_LITERAL *); int visit(AST_FUNCTION_CALL_EXPRESSION *); int visit(AST_MEMBER_CALL_EXPRESSION *);
 };
 #endif

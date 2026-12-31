@@ -248,3 +248,5 @@ int AST_Printer::visit(AST_RETURN_STATEMENT * n){ cout << "return" << endl; if(n
 int AST_Printer::visit(AST_BOOL_LITERAL * n){ cout << "bool_literal : " << (n->value?"true":"false") << endl; return 0; }
 int AST_Printer::visit(AST_FLOAT_LITERAL * n){ cout << "float_literal : " << n->value << endl; return 0; }
 int AST_Printer::visit(AST_FUNCTION_CALL_EXPRESSION * n){ cout << "function_call_expression : " << n->function_name << endl; return 0; }
+int AST_Printer::visit(AST_MEMBER_VARIABLE * n){ cout << "member_variable : " << n->base_name << "." << n->member_name << endl; return 0; }
+int AST_Printer::visit(AST_MEMBER_CALL_EXPRESSION * n){ cout << "member_call_expression : " << n->qualifier << "." << n->member_name << endl; return 0; }

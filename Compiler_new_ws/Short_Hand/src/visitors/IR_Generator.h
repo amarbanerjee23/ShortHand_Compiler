@@ -49,6 +49,7 @@ class IR_Generator : public Visitor
 private:
     struct LocalTypeInfo {
         ShortType type = ShortType::Void;
+        std::string composite_name;
         bool is_array = false;
     };
 
@@ -67,13 +68,17 @@ private:
     std::vector<llvm::BasicBlock*> break_targets;
     std::vector<llvm::BasicBlock*> continue_targets;
     std::map<std::string, ShortType> global_scalar_types;
+    std::map<std::string, std::string> global_scalar_composites;
     std::map<std::string, ShortType> global_array_types;
+    std::map<std::string, AST_COMPOSITE_TYPE_DECLARATION> composite_types;
+    std::map<std::string, llvm::StructType *> composite_llvm_types;
     std::vector<std::map<std::string, LocalTypeInfo>> local_type_scopes;
     std::map<std::string, ShortType> function_return_types;
     std::map<std::string, std::vector<ShortType>> function_parameter_types;
     ShortType active_function_return_type;
     ShortType ret_type;
     ShortType load_type;
+    std::string load_composite_name;
     bool emitting_global_declarations = false;
 
     struct StaticIntInterval {
@@ -94,7 +99,17 @@ private:
                               const std::string &code,
                               const std::string &message);
     ShortType variableType(const std::string &name, bool array) const;
+    std::string variableCompositeName(const std::string &name) const;
+    llvm::StructType *compositeType(const std::string &canonical_name);
+    llvm::Type *parseValueType(ShortType type, const std::string &composite_name);
     llvm::Constant *zeroValue(ShortType type);
+    llvm::Constant *zeroValue(ShortType type, const std::string &composite_name);
+    llvm::Value *emitSliceConstruct(const std::string &composite_name,
+                                    const std::string &owner_symbol,
+                                    AST_EXPRESSION_RULE *offset_expr,
+                                    AST_EXPRESSION_RULE *length_expr);
+    void emitDirectFunctionCall(const std::string &callee_symbol,
+                                const std::vector<AST_EXPRESSION_RULE *> &arguments);
     llvm::Value *safeStringPointer(llvm::Value *value);
     StaticIntInterval evaluateStaticIntInterval(AST_EXPRESSION_RULE *expr) const;
     void invalidateGlobalIntIntervals();
@@ -249,11 +264,13 @@ public:
 
   int visit(AST_SIMPLE_VARIABLE *variable_single_int);
   int visit(AST_ARRAY_VARIABLE *variable_array_int);
+  int visit(AST_MEMBER_VARIABLE *member_variable);
   int visit(AST_LITERAL *int_literal);
   int visit(AST_STRING_LITERAL *string_literal);
   int visit(AST_BOOL_LITERAL *);
   int visit(AST_FLOAT_LITERAL *);
   int visit(AST_FUNCTION_CALL_EXPRESSION *);
+  int visit(AST_MEMBER_CALL_EXPRESSION *);
 };
 
 #endif

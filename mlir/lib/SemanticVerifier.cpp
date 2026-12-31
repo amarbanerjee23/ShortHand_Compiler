@@ -103,7 +103,8 @@ struct Verifier {
         case E::Kind::Project: {
             if(e.operands.size()!=1||e.operands[0].type!=T::Composite) return fail("projection requires a composite value");
             const auto &c=*composites.at(e.operands[0].composite); auto expected=fields(c);
-            return (c.kind!=sir::Composite::Kind::Slice&&e.integer>=0&&static_cast<std::size_t>(e.integer)<expected.size()&&e.type==expected[e.integer])||fail("projection index/type mismatch");
+            if(c.kind==sir::Composite::Kind::Slice) return (e.integer==1&&e.type==T::Int32)||fail("slice projection only supports length");
+            return (e.integer>=0&&static_cast<std::size_t>(e.integer)<expected.size()&&e.type==expected[e.integer])||fail("projection index/type mismatch");
         }
         case E::Kind::Slice: {
             auto v=globals.find(e.name);

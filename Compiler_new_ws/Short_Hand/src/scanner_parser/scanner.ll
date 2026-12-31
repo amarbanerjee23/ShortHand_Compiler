@@ -100,6 +100,55 @@ extern "C" void shorthand_release_scanner_strings_from(std::size_t checkpoint) {
 extern "C" void shorthand_release_scanner_strings() {
     shorthand_release_scanner_strings_from(0);
 }
+
+static int shorthand_lookup_keyword(const char *text) {
+    struct KeywordEntry { const char *name; int token; };
+    static const KeywordEntry kKeywords[] = {
+        {"package", PACKAGE}, {"module", MODULE}, {"import", IMPORT}, {"as", AS},
+        {"def", DEF}, {"double", DOUBLE}, {"return", RETURN}, {"continue", CONTINUE},
+        {"true", TRUE}, {"false", FALSE}, {"model", MODEL}, {"format", FORMAT},
+        {"path", PATH}, {"task", TASK}, {"precision", PRECISION},
+        {"input_shape", INPUT_SHAPE}, {"output_shape", OUTPUT_SHAPE},
+        {"backend_preference", BACKEND_PREFERENCE}, {"compact", COMPACT},
+        {"quality_guardrail", QUALITY_GUARDRAIL}, {"greenai_contract", GREENAI_CONTRACT_T},
+        {"functional_unit", FUNCTIONAL_UNIT}, {"success_criteria", SUCCESS_CRITERIA},
+        {"boundary", BOUNDARY}, {"measurement_quality", MEASUREMENT_QUALITY},
+        {"data_quality", DATA_QUALITY}, {"carbon_factor", CARBON_FACTOR},
+        {"energy_budget_j", ENERGY_BUDGET_J}, {"carbon_budget_gco2e", CARBON_BUDGET_GCO2E},
+        {"evidence_retention", EVIDENCE_RETENTION}, {"claims_mode", CLAIMS_MODE},
+        {"evidence_only", EVIDENCE_ONLY}, {"greenai_measure", GREENAI_MEASURE},
+        {"infer", INFER}, {"tensor", TENSOR},
+        {"int8", INT8}, {"fp16", FP16}, {"fp32", FP32}, {"bf16", BF16},
+        {"int4", INT4}, {"fp64", FP64},
+        {"onnx", ONNX}, {"engine", ENGINE}, {"torchscript", TORCHSCRIPT},
+        {"openvino_ir", OPENVINO_IR}, {"gguf", GGUF},
+        {"tensorrt", TENSORRT}, {"onnxruntime_tensorrt", ONNXRUNTIME_TENSORRT},
+        {"onnxruntime_cuda", ONNXRUNTIME_CUDA}, {"onnxruntime_cpu", ONNXRUNTIME_CPU},
+        {"openvino", OPENVINO}, {"libtorch", LIBTORCH}, {"llamacpp", LLAMACPP},
+        {"fallback", FALLBACK},
+        {"MQ1", MQ1}, {"MQ2", MQ2}, {"MQ3", MQ3}, {"MQ4", MQ4},
+        {"DQ1", DQ1}, {"DQ2", DQ2}, {"DQ3", DQ3}, {"DQ4", DQ4},
+        {"location", LOCATION}, {"ci_cd", CI_CD}, {"thirdparty", THIRDPARTY},
+        {"accelerator", ACCELERATOR}, {"compute", COMPUTE}, {"storage", STORAGE},
+        {"network", NETWORK},
+        {"int", INT}, {"int32", INT}, {"float", FLOAT}, {"float64", DOUBLE},
+        {"string", STRING}, {"bool", BOOL}, {"void", VOID},
+        {"loop", LOOP}, {"while", WHILE}, {"if", IF}, {"else", ELSE},
+        {"goto", GOTO}, {"print", PRINT}, {"read", READ}, {"break", BREAK},
+    };
+    if (std::strcmp(text, "greenai") == 0) {
+        yylval.string_val = shorthand_strdup_token(text);
+        return GREENAI_REPORT_BUILTIN;
+    }
+    if (std::strcmp(text, "ai_infer") == 0 || std::strcmp(text, "aiinfer") == 0) {
+        yylval.string_val = shorthand_strdup_token(text);
+        return AI_INFER_BUILTIN;
+    }
+    for (const auto &entry : kKeywords) {
+        if (std::strcmp(text, entry.name) == 0) return entry.token;
+    }
+    return 0;
+}
 %}
 
 C3NAME [a-zA-Z_][a-zA-Z0-9_]*
@@ -201,10 +250,17 @@ C3OPTGAP [ \t\r\n]*
 "storage" return STORAGE;
 "network" return NETWORK;
 "int" return INT;
+"int32" return INT;
 "float" return FLOAT;
+"float64" return DOUBLE;
 "string" return STRING;
 "bool" return BOOL;
 "void" return VOID;
+"record"/{C3GAP}{C3NAME}{C3OPTGAP}\{ return RECORD;
+"enum"/{C3GAP}{C3NAME}{C3OPTGAP}\{ return ENUM;
+"option"/{C3GAP}{C3NAME}{C3OPTGAP}< return OPTION;
+"result"/{C3GAP}{C3NAME}{C3OPTGAP}< return RESULT;
+"slice"/{C3GAP}{C3NAME}{C3OPTGAP}< return SLICE;
 "loop" return LOOP;
 "while" return WHILE;
 "if" return IF;
@@ -310,6 +366,13 @@ C3OPTGAP [ \t\r\n]*
     yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max, overflows_int32};
     fprintf(flex_output, "integer literal: %s\n", yytext);
     return INT_LITERAL;
+}
+{C3NAME}/{C3GAP}{C3NAME} {
+    if (!shorthand_accept_token_size()) return ETOK;
+    if (int keyword_token = shorthand_lookup_keyword(yytext)) return keyword_token;
+    yylval.string_val = shorthand_strdup_token(yytext);
+    fprintf(flex_output, "type_identifier: %s\n", yytext);
+    return TYPE_IDENTIFIER;
 }
 [a-zA-Z_][a-zA-Z0-9_]* {
     if (!shorthand_accept_token_size()) return ETOK;
