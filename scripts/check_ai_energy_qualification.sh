@@ -19,7 +19,7 @@ fi
 DL_LIBS=()
 if [[ "${HOST_OS}" == Linux ]]; then DL_LIBS=(-ldl); fi
 ENERGY_SOURCES=("${SRC_DIR}/ai_runtime/ExecutionPlan.cpp" "${SRC_DIR}/ai_runtime/energy/"*.cpp "${SRC_DIR}/ai_runtime/training/TrainingQualification.cpp" "${SRC_DIR}/module/Sha256.cpp")
-"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_energy.cpp" "${ENERGY_SOURCES[@]}" "${DL_LIBS[@]}" -o "${WORK_DIR}/test_energy${EXE_SUFFIX}"
+"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_energy.cpp" "${ENERGY_SOURCES[@]}" ${DL_LIBS[@]+"${DL_LIBS[@]}"} -o "${WORK_DIR}/test_energy${EXE_SUFFIX}"
 "${WORK_DIR}/test_energy${EXE_SUFFIX}" "${WORK_DIR}/counters"
 "${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" -o "${WORK_DIR}/test_training_workers${EXE_SUFFIX}"
 "${WORK_DIR}/test_training_workers${EXE_SUFFIX}"
@@ -76,7 +76,7 @@ if [[ -z "${SHORTHAND_AI_QUALIFY_BIN:-}" ]]; then
     "${SRC_DIR}/ai_runtime/AI_Types.cpp" "${SRC_DIR}/ai_runtime/AI_Telemetry.cpp" \
     "${SRC_DIR}/ai_runtime/backends/"*.cpp "${ENERGY_SOURCES[@]}" \
     "${SRC_DIR}/evidence/CertificationAssessment.cpp" "${SRC_DIR}/evidence/C3EcoAssessmentScoring.cpp" \
-    "${SDK_LIBS[@]}" "${DL_LIBS[@]}" -o "${TOOL}"
+    ${SDK_LIBS[@]+"${SDK_LIBS[@]}"} ${DL_LIBS[@]+"${DL_LIBS[@]}"} -o "${TOOL}"
 fi
 if [[ -z "${SHORTHAND_C3ECO_MEASURE_BIN:-}" ]]; then
   "${CXX_BIN}" "${FLAGS[@]}" "${SRC_DIR}/evidence/MeasurementWorkbook.cpp" -o "${MEASURE}"
@@ -95,7 +95,7 @@ FAMILY_TEST="${WORK_DIR}/test_benchmark_runtime${EXE_SUFFIX}"
   "${ROOT_DIR}/tests/ai_benchmark/test_benchmark_runtime.cpp" \
   "${SRC_DIR}/ai_runtime/AI_Runtime.cpp" "${SRC_DIR}/ai_runtime/AI_Backend.cpp" \
   "${SRC_DIR}/ai_runtime/AI_Types.cpp" "${SRC_DIR}/ai_runtime/AI_Telemetry.cpp" \
-  "${SRC_DIR}/ai_runtime/backends/"*.cpp "${SDK_LIBS[@]}" -o "${FAMILY_TEST}"
+  "${SRC_DIR}/ai_runtime/backends/"*.cpp ${SDK_LIBS[@]+"${SDK_LIBS[@]}"} -o "${FAMILY_TEST}"
 "${FAMILY_TEST}" "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" \
   "${FAMILY_DIR}/retrieval.onnx" "${FAMILY_DIR}/detection.onnx" "${FAMILY_DIR}/quantized.onnx"
 python3 "${ROOT_DIR}/scripts/validate_ai_benchmark_suite.py" "${ROOT_DIR}/tests/ai_benchmark/benchmark_suite_v1.json" "${ROOT_DIR}"

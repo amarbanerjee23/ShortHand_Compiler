@@ -51,6 +51,29 @@ void runCachedInference(const std::string &model_path) {
           "expected_prepared_cache_hit");
 }
 
+void runHandleInference(const std::string &model_path) {
+    check(short_ai_register_tensor("hx", "float32", "1", "1", "1") == SHORTHAND_RUNTIME_OK,
+          "register_handle_input_tensor_failed");
+    check(short_ai_register_tensor("hy", "float32", "1", "1", "1") == SHORTHAND_RUNTIME_OK,
+          "register_handle_output_tensor_failed");
+    check(short_ai_register_model("identity_handle_exit", "onnx", model_path.c_str(), "identity",
+                                  "float32", "1", "1", "onnxruntime_cpu") == SHORTHAND_RUNTIME_OK,
+          "register_handle_model_failed");
+
+    void *handle = nullptr;
+    check(short_ai_prepare_handle("identity_handle_exit", "hx", "hy", &handle) ==
+                  SHORTHAND_RUNTIME_OK &&
+              handle != nullptr,
+          "prepare_handle_failed");
+
+    float input = 42.0f;
+    float output = -1.0f;
+    int count = -1;
+    check(short_ai_infer_f32_handle(handle, &input, 1, &output, 1, &count) == SHORTHAND_RUNTIME_OK,
+          "handle_infer_failed");
+    check(count == 1 && std::fabs(output - 42.0f) < 1e-5f, "handle_output_mismatch");
+}
+
 void runImmutableInference(const std::string &model_path, const std::string &sha256) {
     const std::string bytes = readBytes(model_path);
     ai::ModelSpec spec;
@@ -81,18 +104,22 @@ void runImmutableInference(const std::string &model_path, const std::string &sha
 
 int main(int argc, char **argv) {
     try {
-        check(argc == 4,
-              "usage: test_onnx_exit_teardown <cached|immutable|both> <model.onnx> <sha256>");
+        check(
+            argc == 4,
+            "usage: test_onnx_exit_teardown <cached|handle|immutable|both> <model.onnx> <sha256>");
         const std::string mode = argv[1];
         const std::string model_path = argv[2];
         const std::string sha256 = argv[3];
 
         if (mode == "cached") {
             runCachedInference(model_path);
+        } else if (mode == "handle") {
+            runHandleInference(model_path);
         } else if (mode == "immutable") {
             runImmutableInference(model_path, sha256);
         } else if (mode == "both") {
             runCachedInference(model_path);
+            runHandleInference(model_path);
             runImmutableInference(model_path, sha256);
         } else {
             throw std::runtime_error("unknown_mode");
