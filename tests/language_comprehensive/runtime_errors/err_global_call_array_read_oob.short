@@ -1,0 +1,12 @@
+int a[4], idx, x;
+
+def int corrupt_idx(int delta;) {
+    idx = idx + delta;
+    return idx;
+};
+
+idx = 0;
+a[0] = 10;
+corrupt_idx(8);
+x = a[idx];
+print x;

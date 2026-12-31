@@ -230,7 +230,7 @@ Deterministic correctness regressions block merge. Hosted timing remains diagnos
 | Slice | Scope | Status |
 | --- | --- | --- |
 | EC1 | Route/inventory generation cache + transactional prepared output | PR119 in progress |
-| EC2 | Internal Energy Execution Plan v1 + bounded candidate database/Pareto selector | planned |
+| EC2 | Internal Energy Execution Plan v1 + bounded candidate database/Pareto selector + MLIR/runtime contract lowering | implemented (fail-closed pending physical telemetry) |
 | EC3 | Fixed-shape FP32 AOT, static arena, fusion/schedule candidates and four-cell attribution | planned |
 | EC4 | Persistent TrainingExecutor + static activation/gradient workspaces + train-to-quality evidence | planned |
 | EC5 | Qualified mixed precision/trainability policies and broader real workloads | planned |
