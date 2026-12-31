@@ -1,0 +1,11 @@
+int idx;
+
+def int corrupt_idx(int delta;) {
+    idx = idx + delta;
+    return idx;
+};
+
+tensor data fp32 "2" = [1.0, 2.0];
+idx = 0;
+corrupt_idx(5);
+print data[idx];

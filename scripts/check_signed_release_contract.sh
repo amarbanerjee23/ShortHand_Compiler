@@ -55,15 +55,21 @@ require_workflow 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6'
 require_workflow 'check_protected_release_environment.sh'
 require_workflow 'gh attestation verify'
 require_workflow '--predicate-type https://spdx.dev/Document/v2.3'
+# shellcheck disable=SC2016
 require_workflow '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"'
+# shellcheck disable=SC2016
 require_workflow '--source-digest "$GITHUB_SHA"'
+# shellcheck disable=SC2016
 require_workflow 'gh release create "$VERSION"'
 require_workflow '--draft --verify-tag'
+# shellcheck disable=SC2016
 require_workflow 'gh release delete "$VERSION"'
+# shellcheck disable=SC2016
 require_workflow 'gh release edit "$VERSION"'
 require_workflow 'DRY_RUN_ONLY: workflow_dispatch can build and verify candidates but cannot publish.'
 require_workflow 'Validate release claims and block unauthorized GA publication'
 require_workflow 'args+=(--github --require-ga)'
+# shellcheck disable=SC2016
 require_workflow 'python3 scripts/release_closeout.py "${args[@]}"'
 
 require_version_policy 'refs/remotes/origin/master'
@@ -97,6 +103,24 @@ if [[ "$(grep -Fc 'environment: production-release' "${WORKFLOW}")" != 1 ]]; the
   echo "error: production-release environment must be attached only to the privileged publish job" >&2
   exit 1
 fi
+
+extract_job_block() {
+  local job_name="$1"
+  awk -v job="${job_name}" '
+    $0 == "  " job ":" { capture=1; print; next }
+    capture && (/^  [A-Za-z0-9_-]+:/ || /^[^[:space:]#]/) { capture=0 }
+    capture { print }
+  ' "${WORKFLOW}"
+}
+
+for local_job in policy candidate release-policy-preflight publish; do
+  job_block="$(extract_job_block "${local_job}")"
+  [[ -n "${job_block}" ]] || { echo "error: release job block could not be isolated: ${local_job}" >&2; exit 1; }
+  if ! grep -Eq '^    timeout-minutes:[[:space:]]*[1-9][0-9]*([[:space:]]*(#.*)?)?$' <<<"${job_block}"; then
+    echo "error: release workflow job missing positive timeout-minutes: ${local_job}" >&2
+    exit 1
+  fi
+done
 
 python3 tests/packaging/test_cpu_release_candidates.py
 python3 tests/packaging/test_build_releases.py

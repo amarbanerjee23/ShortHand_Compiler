@@ -109,6 +109,117 @@ wait "${SERVER_PID}"
 SERVER_PID=""
 grep -Fq 'PROMETHEUS_ADAPTER_STOPPED requests=4' "${SERVER_LOG}"
 
+stage slow-read-and-concurrency
+SLOW_SERVER_LOG="${WORK_DIR}/slow_server.log"
+"${ADAPTER}" \
+  --listen 127.0.0.1 \
+  --port 0 \
+  --max-requests 2 \
+  --read-timeout-ms 400 \
+  --request-limit-bytes 4096 \
+  >"${SLOW_SERVER_LOG}" 2>&1 &
+SERVER_PID=$!
+
+slow_port=""
+for _ in $(seq 1 100); do
+  slow_port="$(sed -n 's/.*PROMETHEUS_ADAPTER_LISTENING .* port=\([0-9][0-9]*\).*/\1/p' "${SLOW_SERVER_LOG}" | tail -n 1)"
+  [[ -n "${slow_port}" ]] && break
+  if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+    echo "error: slow-test adapter exited before readiness" >&2
+    cat "${SLOW_SERVER_LOG}" >&2 || true
+    exit 1
+  fi
+  sleep 0.05
+done
+[[ "${slow_port}" =~ ^[0-9]+$ ]] || { echo "error: slow-test adapter readiness port was not reported" >&2; exit 1; }
+
+python3 - "${slow_port}" <<'PY'
+import select
+import socket
+import sys
+import threading
+import time
+
+port = int(sys.argv[1])
+slow_started = threading.Event()
+slow_result = {}
+
+def slow_client():
+    start = time.monotonic()
+    chunks = []
+    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as sock:
+        sock.settimeout(2.0)
+        payload = b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n"
+        for idx, b in enumerate(payload):
+            try:
+                sock.sendall(bytes([b]))
+            except OSError:
+                break
+            if idx == 0:
+                slow_started.set()
+            # Drip 1 byte every 200ms (< 400ms read timeout) without sending \r\n\r\n;
+            # wake immediately if the server sends 408 or closes the socket.
+            readable, _, _ = select.select([sock], [], [], 0.20)
+            if readable:
+                try:
+                    data = sock.recv(4096)
+                    if data:
+                        chunks.append(data)
+                except OSError:
+                    pass
+                break
+        # Drain any remaining response until EOF
+        while True:
+            try:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+            except OSError:
+                break
+    slow_result["elapsed"] = time.monotonic() - start
+    slow_result["response"] = b"".join(chunks).decode("utf-8", errors="replace")
+
+t = threading.Thread(target=slow_client)
+t.start()
+assert slow_started.wait(timeout=2.0), "slow client did not start"
+
+# Concurrent /healthz must complete promptly without being blocked by the slow client
+health_start = time.monotonic()
+with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
+    sock.settimeout(2.0)
+    sock.sendall(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    health_chunks = []
+    while True:
+        data = sock.recv(4096)
+        if not data:
+            break
+        health_chunks.append(data)
+health_elapsed = time.monotonic() - health_start
+health_resp = b"".join(health_chunks).decode("utf-8", errors="replace")
+
+t.join(timeout=5.0)
+assert not t.is_alive(), "slow client thread hung"
+
+if "HTTP/1.1 200 OK" not in health_resp or "\r\n\r\nok\n" not in health_resp:
+    raise AssertionError(f"unexpected /healthz response: {health_resp!r}")
+if health_elapsed >= 0.35:
+    raise AssertionError(f"concurrent /healthz was blocked by slow client: {health_elapsed:.3f}s")
+
+slow_elapsed = slow_result["elapsed"]
+slow_resp = slow_result["response"]
+if "HTTP/1.1 408 Request Timeout" not in slow_resp:
+    raise AssertionError(f"expected 408 Request Timeout for slow client, got: {slow_resp!r}")
+if slow_elapsed < 0.30 or slow_elapsed > 0.90:
+    raise AssertionError(f"slow client deadline not enforced properly: elapsed={slow_elapsed:.3f}s")
+
+print(f"PASS slow-read-and-concurrency healthz={health_elapsed:.3f}s slow_timeout={slow_elapsed:.3f}s")
+PY
+
+wait "${SERVER_PID}"
+SERVER_PID=""
+grep -Fq 'PROMETHEUS_ADAPTER_STOPPED requests=2' "${SLOW_SERVER_LOG}"
+
 stage invalid-listen-rejected
 if "${ADAPTER}" --listen not-an-ip --port 9464 >"${WORK_DIR}/invalid.out" 2>&1; then
   echo "error: invalid listen address unexpectedly succeeded" >&2

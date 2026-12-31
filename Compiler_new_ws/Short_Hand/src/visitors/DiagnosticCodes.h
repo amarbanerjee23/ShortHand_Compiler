@@ -20,6 +20,7 @@ inline constexpr const char *ParserDuplicateImportAlias = "SHD2013";
 inline constexpr const char *ParserDuplicateImportPath = "SHD2014";
 inline constexpr const char *ParserModuleDeclarationOrder = "SHD2015";
 inline constexpr const char *ParserModuleRequired = "SHD2016";
+inline constexpr const char *ScannerNumericLiteralOverflow = "SHD2017";
 inline constexpr const char *ModuleManifestNotFound = "SHD2020";
 inline constexpr const char *ModuleManifestInvalid = "SHD2021";
 inline constexpr const char *ModuleNotFound = "SHD2022";
