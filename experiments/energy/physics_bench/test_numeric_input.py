@@ -35,7 +35,7 @@ class NumericInput(unittest.TestCase):
                         self.assertEqual(list(map(float, output.split())), expected)
                 with self.subTest(level=level, case="eof_traps_shd7004"):
                     result = subprocess.run([root/"eof_read"], input=b"821",
-                                            capture_output=True, timeout=15)
+                                            capture_output=True, timeout=15, check=False)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(b"SHD7004", result.stderr)
                     self.assertEqual(result.stdout.split(), [b"821"])
