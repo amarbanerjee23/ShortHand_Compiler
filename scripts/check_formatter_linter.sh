@@ -86,7 +86,10 @@ if "${TOOL}" "${TMP}/crlf.short" lint --output "${TMP}/crlf.json"; then
 fi
 grep -Fq '"code":"SHL006"' "${TMP}/crlf.json"
 "${TOOL}" "${TMP}/crlf.short" format --output "${TMP}/crlf_fixed.short"
-! grep -q $'\r' "${TMP}/crlf_fixed.short"
+if grep -q $'\r' "${TMP}/crlf_fixed.short"; then
+  echo "error: formatted CRLF fixture still contains CR bytes" >&2
+  exit 1
+fi
 "${SHORTHAND_BIN}" "${TMP}/crlf_fixed.short" parse >/dev/null
 
 # Resource bounds: excessive brace nesting must fail fast with exit code 2 and no partial output.

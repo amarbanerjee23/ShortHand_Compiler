@@ -62,7 +62,7 @@ fi
 CXX_BIN="${CXX:-g++}"
 EXTRA_FLAGS=()
 if [[ "${SANITIZERS}" == "1" ]]; then
-  EXTRA_FLAGS=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  EXTRA_FLAGS=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer)
 else
   EXTRA_FLAGS=(-O2)
 fi

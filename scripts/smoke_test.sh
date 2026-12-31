@@ -46,14 +46,14 @@ else
 fi
 
 echo "[4/8] Run ShortHand GreenAI example"
-GREENAI_OUTPUT="$(${BUILD_DIR}/short_hand "${EXAMPLE_GREENAI}" run 2>&1)"
+GREENAI_OUTPUT="$("${BUILD_DIR}/short_hand" "${EXAMPLE_GREENAI}" run 2>&1)"
 echo "${GREENAI_OUTPUT}"
 echo "${GREENAI_OUTPUT}" | grep -q "GreenAI workload"
 echo "${GREENAI_OUTPUT}" | grep -q "energy_j=500"
 
 echo "[5/8] Run ShortHand AI inference example"
 set +e
-AI_OUTPUT="$(${BUILD_DIR}/short_hand "${EXAMPLE_AI}" run 2>&1)"
+AI_OUTPUT="$("${BUILD_DIR}/short_hand" "${EXAMPLE_AI}" run 2>&1)"
 AI_STATUS=$?
 set -e
 if [[ "$AI_STATUS" -ne 0 ]]; then echo "AI example returned $AI_STATUS with fallback diagnostics"; fi

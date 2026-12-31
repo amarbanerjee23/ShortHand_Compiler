@@ -201,12 +201,15 @@ if [[ -n "${ONNXRUNTIME_ROOT:-}" ]]; then
   printf 'export ONNXRUNTIME_ROOT="%s"\n' "${ONNXRUNTIME_ROOT}" >> "${ROOT_DIR}/shorthand_env.sh"
   case "${UNAME_S}" in
     Darwin)
+      # shellcheck disable=SC2016
       printf 'export DYLD_LIBRARY_PATH="%s/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"\n' "${ONNXRUNTIME_ROOT}" >> "${ROOT_DIR}/shorthand_env.sh"
       ;;
     MINGW*|MSYS*)
+      # shellcheck disable=SC2016
       printf 'export PATH="%s/lib:$PATH"\n' "${ONNXRUNTIME_ROOT}" >> "${ROOT_DIR}/shorthand_env.sh"
       ;;
     *)
+      # shellcheck disable=SC2016
       printf 'export LD_LIBRARY_PATH="%s/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n' "${ONNXRUNTIME_ROOT}" >> "${ROOT_DIR}/shorthand_env.sh"
       ;;
   esac

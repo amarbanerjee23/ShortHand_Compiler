@@ -107,7 +107,7 @@ for file in \
   "${FIXTURE_DIR}/division_by_zero.short" \
   "${FIXTURE_DIR}/array_bounds.short"; do
   [[ -f "${file}" ]] || {
-    write_failure infrastructure fixture "missing ${file#${ROOT_DIR}/}"
+    write_failure infrastructure fixture "missing ${file#"${ROOT_DIR}/"}"
     echo "error: missing semantic differential fixture: ${file}" >&2
     exit 1
   }

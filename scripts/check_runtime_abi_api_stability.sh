@@ -94,6 +94,7 @@ require_contains "${TEST}" 'diff -u'
 require_contains "${TEST}" 'SHORTHAND_RUNTIME_RUNTIME_ERROR != 8'
 require_contains "${TEST}" 'short_runtime_is_abi_compatible(1, 0)'
 require_contains "${TEST}" 'short_runtime_is_abi_compatible(2, 0)'
+# shellcheck disable=SC2016
 require_contains "${TEST}" '${CXX:-g++} -pthread'
 
 # The ABI consumer must never inherit an instrumented archive from an earlier

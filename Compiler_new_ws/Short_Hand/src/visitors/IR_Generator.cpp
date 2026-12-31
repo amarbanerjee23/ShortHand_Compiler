@@ -1667,6 +1667,8 @@ void IR_Generator::promoteConstantGlobalArrays() {
         if (!isa<ConstantAggregateZero>(gv.getInitializer())) continue;
         auto *arr_ty = dyn_cast<ArrayType>(gv.getValueType());
         if (!arr_ty) continue;
+        if (arr_ty->getNumElements() == 0 || arr_ty->getNumElements() > 65536)
+            continue;
         const std::string name = gv.getName().str();
         if (name.rfind("__sh.", 0) == 0 || name.rfind("shorthand_ai_", 0) == 0) continue;
 

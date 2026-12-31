@@ -42,6 +42,7 @@ if [[ -z "${env_line}" || -z "${session_line}" || -z "${memory_line}" ]] || (( e
   exit 1
 fi
 
+# shellcheck disable=SC2016
 for needle in \
   'AI_CXXFLAGS += -I$(ONNXRUNTIME_ROOT)/include' \
   'AI_LDLIBS += -L$(ONNXRUNTIME_ROOT)/lib -lonnxruntime' \

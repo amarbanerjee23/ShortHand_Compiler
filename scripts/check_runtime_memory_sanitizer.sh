@@ -25,7 +25,7 @@ COMMON_FLAGS=(
   -O1
   -g
   -fno-omit-frame-pointer
-  -fsanitize=address,undefined
+  "-fsanitize=address,undefined"
   -fno-sanitize-recover=all
   -pthread
   -Wall

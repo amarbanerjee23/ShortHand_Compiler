@@ -98,11 +98,21 @@ if [[ -n "${RUNTIME_LIB}" && -s "${RUNTIME_LIB}" ]]; then
   NATIVE_LINKER_ENV="${SHORTHAND_NATIVE_LINKER:-}"
   if [[ "${IS_WINDOWS}" -eq 0 ]]; then
     ORIG_LINKER="${NATIVE_LINKER_ENV:-clang++}"
+    SAN_LINK_FLAGS=""
+    if command -v nm >/dev/null 2>&1; then
+      NM_SYMS="$(nm -u "${RUNTIME_LIB}" 2>/dev/null || true)"
+      if [[ "${NM_SYMS}" == *__asan_* || "${NM_SYMS}" == *__ubsan_* ]]; then
+        if [[ -z "${NATIVE_LINKER_ENV}" ]] && command -v g++ >/dev/null 2>&1; then
+          ORIG_LINKER="g++"
+        fi
+        SAN_LINK_FLAGS="-fsanitize=address,undefined"
+      fi
+    fi
     LINKER_DIR="linker dir %PATH%"
     mkdir -p "${LINKER_DIR}"
     cat > "${LINKER_DIR}/wrap linker.sh" <<EOF
 #!/usr/bin/env bash
-exec "${ORIG_LINKER}" "\$@"
+exec "${ORIG_LINKER}" ${SAN_LINK_FLAGS} "\$@"
 EOF
     chmod +x "${LINKER_DIR}/wrap linker.sh"
     NATIVE_LINKER_ENV="${WORK_DIR}/${LINKER_DIR}/wrap linker.sh"

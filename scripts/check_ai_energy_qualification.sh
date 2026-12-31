@@ -16,8 +16,8 @@ ENERGY_SOURCES=("${SRC_DIR}/ai_runtime/ExecutionPlan.cpp" "${SRC_DIR}/ai_runtime
 
 # Host-only regression uses a deterministic prepared-session test double.
 # It is additional coverage, never a replacement for mandatory real ONNX tests.
-HOST_LINK_FLAGS=(-Wl,--gc-sections)
-if [[ "$(uname -s)" == Darwin ]]; then HOST_LINK_FLAGS=(-Wl,-dead_strip); fi
+HOST_LINK_FLAGS=("-Wl,--gc-sections")
+if [[ "$(uname -s)" == Darwin ]]; then HOST_LINK_FLAGS=("-Wl,-dead_strip"); fi
 "${CXX_BIN}" "${FLAGS[@]}" -ffunction-sections -fdata-sections -pthread -I"${ROOT_DIR}" \
   "${ROOT_DIR}/tests/ai_application/test_classification_host.cpp" \
   "${SRC_DIR}/ai_runtime/ApplicationQualification.cpp" "${SRC_DIR}/ai_runtime/AI_Types.cpp" \
@@ -37,7 +37,7 @@ if [[ "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" == 1 ]]; then
     SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
     export PATH="${ONNXRUNTIME_ROOT}/lib:${ONNXRUNTIME_ROOT}/bin:${PATH}"
   else
-    SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -Wl,-rpath,"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+    SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" "-Wl,-rpath,${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
     if [[ "$(uname -s)" == Darwin ]]; then
       export DYLD_LIBRARY_PATH="${ONNXRUNTIME_ROOT}/lib:${DYLD_LIBRARY_PATH:-}"
     fi
@@ -85,5 +85,8 @@ fi
 
 echo 'PASS native CPU energy qualification, training, application comparison and PR98 AI family gate'
 # The SDK disables vendor telemetry events via Ort::Env without mutating process env at static init.
-! grep -Eq '\b(setenv|_putenv_s)\s*\(' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"
+if grep -Eq '\b(setenv|_putenv_s)\s*\(' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"; then
+  echo "error: OnnxRuntimeBackend.cpp must not mutate process environment via setenv/_putenv_s" >&2
+  exit 1
+fi
 grep -Fq 'value->DisableTelemetryEvents();' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"

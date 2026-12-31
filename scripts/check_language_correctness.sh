@@ -30,9 +30,9 @@ log_fail() {
 require_file() {
   local file="$1"
   if [[ -f "${file}" ]]; then
-    log_pass "file exists: ${file#${ROOT_DIR}/}"
+    log_pass "file exists: ${file#"${ROOT_DIR}/"}"
   else
-    log_fail "missing required file: ${file#${ROOT_DIR}/}"
+    log_fail "missing required file: ${file#"${ROOT_DIR}/"}"
   fi
 }
 
@@ -40,9 +40,9 @@ require_contains() {
   local file="$1"
   local text="$2"
   if grep -Fq "${text}" "${file}"; then
-    log_pass "${file#${ROOT_DIR}/} contains ${text}"
+    log_pass "${file#"${ROOT_DIR}/"} contains ${text}"
   else
-    log_fail "${file#${ROOT_DIR}/} missing ${text}"
+    log_fail "${file#"${ROOT_DIR}/"} missing ${text}"
   fi
 }
 
@@ -89,19 +89,24 @@ int main() {
     return program.empty() ? 1 : 0;
 }
 CPP
-  ${CXX:-g++} -std=c++17 -I"${SRC_DIR}" "${WORK_DIR}/semantic_ir_probe.cpp" -o "${WORK_DIR}/semantic_ir_probe" \
-    && "${WORK_DIR}/semantic_ir_probe" \
-    && log_pass "semantic IR header compiles and runs" \
-    || log_fail "semantic IR header probe failed"
+  if ${CXX:-g++} -std=c++17 -I"${SRC_DIR}" "${WORK_DIR}/semantic_ir_probe.cpp" -o "${WORK_DIR}/semantic_ir_probe" \
+    && "${WORK_DIR}/semantic_ir_probe"; then
+    log_pass "semantic IR header compiles and runs"
+  else
+    log_fail "semantic IR header probe failed"
+  fi
 }
 
 run_valid_compile() {
   local rel="$1"
   local file="${ROOT_DIR}/${rel}"
   require_file "${file}"
-  (cd "${WORK_DIR}" && "${SHORT}" "${file}" compile >/tmp/shorthand_conformance_valid.out 2>&1) \
-    && log_pass "valid fixture accepted: ${rel}" \
-    || { cat /tmp/shorthand_conformance_valid.out >&2 || true; log_fail "valid fixture rejected: ${rel}"; }
+  if (cd "${WORK_DIR}" && "${SHORT}" "${file}" compile >/tmp/shorthand_conformance_valid.out 2>&1); then
+    log_pass "valid fixture accepted: ${rel}"
+  else
+    cat /tmp/shorthand_conformance_valid.out >&2 || true
+    log_fail "valid fixture rejected: ${rel}"
+  fi
 }
 
 run_invalid_reject() {
@@ -160,7 +165,7 @@ require_contains "${ROOT_DIR}/docs/runtime_abi_api_stability.md" 'runtime_abi_co
 require_contains "${ROOT_DIR}/docs/runtime_state_and_thread_safety.md" 'runtime_thread_safety_status: serialized_public_abi'
 require_contains "${ROOT_DIR}/docs/runtime_state_and_thread_safety.md" 'runtime_multi_tenant_isolation: process_boundary_required'
 require_contains "${SRC_DIR}/runtime/ShorthandRuntime.h" 'SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"'
-require_contains "${SRC_DIR}/runtime/RuntimeThreadSafeFacade.cpp" 'thread_local std::string snapshot'
+require_contains "${SRC_DIR}/runtime/ShorthandRuntime.cpp" 'thread_local std::string tls_observability_json'
 require_contains "${ROOT_DIR}/abi/runtime_public_symbols_v1.txt" 'short_ai_infer_f32'
 require_contains "${ROOT_DIR}/docs/semantic_ir_and_diagnostics_plan.md" 'ShortHand semantic IR'
 require_contains "${ROOT_DIR}/mlir/include/ShortHand/SemanticIR.h" 'struct ProgramIR'

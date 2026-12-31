@@ -50,7 +50,7 @@ require_installed() {
     find "${INSTALL_DIR}" -maxdepth 5 -print >&2 || true
     exit 1
   fi
-  printf 'FOUND %s\n' "${match#${INSTALL_DIR}/}"
+  printf 'FOUND %s\n' "${match#"${INSTALL_DIR}/"}"
 }
 
 stage verify-installed-files
@@ -361,17 +361,21 @@ if command -v pkg-config >/dev/null 2>&1; then
   [[ "$(pkg-config --modversion shorthand-ai-bridge)" == "1.1.0" ]]
   [[ "$(pkg-config --modversion shorthand-core)" == "1.0.0" ]]
 
+  read -r -a RUNTIME_PC_FLAGS <<<"$(pkg-config --cflags --libs shorthand-runtime)"
+  read -r -a BRIDGE_PC_FLAGS <<<"$(pkg-config --cflags --libs shorthand-ai-bridge)"
+  read -r -a CORE_PC_FLAGS <<<"$(pkg-config --cflags --libs shorthand-core)"
+
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/runtime_consumer.cpp" \
-    $(pkg-config --cflags --libs shorthand-runtime) \
+    "${RUNTIME_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/runtime-pkg-config"
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/bridge_consumer.cpp" \
-    $(pkg-config --cflags --libs shorthand-ai-bridge) \
+    "${BRIDGE_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/bridge-pkg-config"
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/core_cpp_consumer.cpp" \
-    $(pkg-config --cflags --libs shorthand-core) \
+    "${CORE_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/core-pkg-config"
   ${CC:-cc} -std=c11 "${CONSUMER_DIR}/core_c_consumer.c" \
-    $(pkg-config --cflags --libs shorthand-core) \
+    "${CORE_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/core-c-pkg-config"
 
   LD_LIBRARY_PATH="${LIB_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \

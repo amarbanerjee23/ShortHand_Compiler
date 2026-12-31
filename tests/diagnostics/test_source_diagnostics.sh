@@ -20,7 +20,7 @@ if "${SHORT}" "${CASE_FILE}" run >"${OUT}" 2>&1; then
 fi
 
 grep -E 'ai_shape_mismatch\.short:[0-9]+:[0-9]+: error: \[SHD4014\]' "${OUT}" >/dev/null
-grep -q 'infer input tensor shape' "${OUT}"
+grep -Eq 'infer input tensor .*shape' "${OUT}"
 grep -q '\[range [0-9][0-9]*:[0-9][0-9]*-[0-9][0-9]*:[0-9][0-9]*\]' "${OUT}"
 grep -q '^  \^' "${OUT}"
 

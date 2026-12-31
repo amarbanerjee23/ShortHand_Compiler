@@ -87,7 +87,7 @@ for file in \
   "${FIXTURE_DIR}/void_value.short" \
   "${FIXTURE_DIR}/undefined_function.short" \
   "${FIXTURE_DIR}/argument_type.short"; do
-  [[ -s "${file}" ]] || { write_failure infrastructure fixture "missing ${file#${ROOT_DIR}/}"; exit 1; }
+  [[ -s "${file}" ]] || { write_failure infrastructure fixture "missing ${file#"${ROOT_DIR}/"}"; exit 1; }
 done
 
 awk -F '\t' '
@@ -111,7 +111,7 @@ cmp -s "${WORK_DIR}/ids" "${WORK_DIR}/unique-ids" || {
   exit 1
 }
 
-while IFS=$'\t' read -r id area source anchor fixture expectation rationale; do
+while IFS=$'\t' read -r id _area source anchor fixture _expectation _rationale; do
   [[ "${id}" == "id" ]] && continue
   case "${source}" in
     parser) source_file="${SRC_DIR}/scanner_parser/parser.yy" ;;
