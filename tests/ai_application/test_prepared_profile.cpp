@@ -73,108 +73,126 @@ int main(int argc,char **argv) {
     }
 
     // Configurable ORT graph optimization levels and invalid enum rejection.
-    for (GraphOptimizationPolicy policy : {GraphOptimizationPolicy::Basic,
-                                           GraphOptimizationPolicy::Extended,
-                                           GraphOptimizationPolicy::All}) {
+    for (GraphOptimizationPolicy policy :
+         {GraphOptimizationPolicy::Basic, GraphOptimizationPolicy::Extended,
+          GraphOptimizationPolicy::All}) {
         InferenceConfiguration cfg;
-        cfg.graph_optimization=policy;
+        cfg.graph_optimization = policy;
         std::string opt_err;
-        auto opt_session=backend.prepare(model,cfg,opt_err);
+        auto opt_session = backend.prepare(model, cfg, opt_err);
         check(bool(opt_session) && opt_err.empty());
-        const auto opt_res=opt_session->run(input);
-        check(opt_res.status==InferenceStatus::Success && opt_res.output_f32.size()==reference.output_f32.size());
-        for (std::size_t i=0;i<opt_res.output_f32.size();++i)
-            check(std::abs(opt_res.output_f32[i]-reference.output_f32[i])<=1e-5f);
+        const auto opt_res = opt_session->run(input);
+        check(opt_res.status == InferenceStatus::Success &&
+              opt_res.output_f32.size() == reference.output_f32.size());
+        for (std::size_t i = 0; i < opt_res.output_f32.size(); ++i)
+            check(std::abs(opt_res.output_f32[i] - reference.output_f32[i]) <= 1e-5f);
     }
     {
         InferenceConfiguration bad_cfg;
-        bad_cfg.graph_optimization=static_cast<GraphOptimizationPolicy>(99);
+        bad_cfg.graph_optimization = static_cast<GraphOptimizationPolicy>(99);
         std::string opt_err;
-        check(!backend.prepare(model,bad_cfg,opt_err) && opt_err=="invalid_graph_optimization_level");
+        check(!backend.prepare(model, bad_cfg, opt_err) &&
+              opt_err == "invalid_graph_optimization_level");
     }
     {
         InferenceConfiguration bad_tel;
-        bad_tel.telemetry_mode=static_cast<TelemetryMode>(99);
+        bad_tel.telemetry_mode = static_cast<TelemetryMode>(99);
         std::string tel_err;
-        check(!backend.prepare(model,bad_tel,tel_err) && tel_err=="invalid_telemetry_mode");
+        check(!backend.prepare(model, bad_tel, tel_err) && tel_err == "invalid_telemetry_mode");
     }
 
     // Pre-bound Ort::Value wrapper reuse, automatic rebinding on buffer address
     // changes, error recovery, and SampledTelemetry accounting.
     {
-        auto binding=session->createBinding();
-        check(bool(binding) && binding->bindCount()==0);
-        std::vector<float> out_a(reference.output_f32.size(),-1.0f);
-        std::vector<float> out_b(reference.output_f32.size(),-2.0f);
-        TensorBuffer in_a=input;
-        TensorBuffer in_b=input;
-        in_b.f32_data.assign(16*64,0.5f);
-        const auto ref_b=session->run(in_b);
-        check(ref_b.status==InferenceStatus::Success);
+        auto binding = session->createBinding();
+        check(bool(binding) && binding->bindCount() == 0);
+        std::vector<float> out_a(reference.output_f32.size(), -1.0f);
+        std::vector<float> out_b(reference.output_f32.size(), -2.0f);
+        TensorBuffer in_a = input;
+        TensorBuffer in_b = input;
+        in_b.f32_data.assign(16 * 64, 0.5f);
+        const auto ref_b = session->run(in_b);
+        check(ref_b.status == InferenceStatus::Success);
 
         SampledTelemetry telemetry;
-        telemetry.mode=TelemetryMode::Sampled;
-        telemetry.sample_every=4;
+        telemetry.mode = TelemetryMode::Sampled;
+        telemetry.sample_every = 4;
         std::string err_detail;
 
         // First call binds input and output wrappers (2 binds).
-        auto s1=session->runBound(in_a,out_a.data(),out_a.size(),binding.get(),&err_detail,&telemetry);
-        check(s1.status==InferenceStatus::Success && s1.output_elements==out_a.size() &&
-              out_a==reference.output_f32 && binding->bindCount()==2 &&
-              s1.latency_sampled && telemetry.invocations==1 && telemetry.sampled_invocations==1);
+        auto s1 = session->runBound(in_a, out_a.data(), out_a.size(), binding.get(), &err_detail,
+                                    &telemetry);
+        check(s1.status == InferenceStatus::Success && s1.output_elements == out_a.size() &&
+              out_a == reference.output_f32 && binding->bindCount() == 2 && s1.latency_sampled &&
+              telemetry.invocations == 1 && telemetry.sampled_invocations == 1);
 
         // Steady-state calls with the same buffers perform ZERO rebinds.
-        for (int iter=0;iter<7;++iter) {
-            auto st=session->runBound(in_a,out_a.data(),out_a.size(),binding.get(),&err_detail,&telemetry);
-            check(st.status==InferenceStatus::Success && out_a==reference.output_f32);
+        for (int iter = 0; iter < 7; ++iter) {
+            auto st = session->runBound(in_a, out_a.data(), out_a.size(), binding.get(),
+                                        &err_detail, &telemetry);
+            check(st.status == InferenceStatus::Success && out_a == reference.output_f32);
         }
-        check(binding->bindCount()==2 && telemetry.invocations==8 &&
-              telemetry.successes==8 && telemetry.failures==0 && telemetry.sampled_invocations==2);
+        check(binding->bindCount() == 2 && telemetry.invocations == 8 && telemetry.successes == 8 &&
+              telemetry.failures == 0 && telemetry.sampled_invocations == 2);
 
         // Switching input buffer triggers input rebind only (bindCount 2 -> 3).
-        auto s_in_b=session->runBound(in_b,out_a.data(),out_a.size(),binding.get(),&err_detail,&telemetry);
-        check(s_in_b.status==InferenceStatus::Success && out_a==ref_b.output_f32 && binding->bindCount()==3);
+        auto s_in_b = session->runBound(in_b, out_a.data(), out_a.size(), binding.get(),
+                                        &err_detail, &telemetry);
+        check(s_in_b.status == InferenceStatus::Success && out_a == ref_b.output_f32 &&
+              binding->bindCount() == 3);
 
         // Switching output buffer triggers output rebind only (bindCount 3 -> 4).
-        auto s_out_b=session->runBound(in_b,out_b.data(),out_b.size(),binding.get(),&err_detail,&telemetry);
-        check(s_out_b.status==InferenceStatus::Success && out_b==ref_b.output_f32 && binding->bindCount()==4);
+        auto s_out_b = session->runBound(in_b, out_b.data(), out_b.size(), binding.get(),
+                                         &err_detail, &telemetry);
+        check(s_out_b.status == InferenceStatus::Success && out_b == ref_b.output_f32 &&
+              binding->bindCount() == 4);
 
         // Reallocated output buffer (new address) rebinds safely.
-        auto out_reallocated=std::make_unique<float[]>(reference.output_f32.size());
-        auto s_realloc=session->runBound(in_a,out_reallocated.get(),reference.output_f32.size(),
-                                         binding.get(),&err_detail,&telemetry);
-        check(s_realloc.status==InferenceStatus::Success && binding->bindCount()==6);
-        for (std::size_t i=0;i<reference.output_f32.size();++i)
-            check(out_reallocated[i]==reference.output_f32[i]);
+        auto out_reallocated = std::make_unique<float[]>(reference.output_f32.size());
+        auto s_realloc = session->runBound(in_a, out_reallocated.get(), reference.output_f32.size(),
+                                           binding.get(), &err_detail, &telemetry);
+        check(s_realloc.status == InferenceStatus::Success && binding->bindCount() == 6);
+        for (std::size_t i = 0; i < reference.output_f32.size(); ++i)
+            check(out_reallocated[i] == reference.output_f32[i]);
 
         // Export sampled telemetry to JSON at observation boundary.
-        const auto rec=toTelemetryRecord(telemetry,s_realloc,"onnxruntime_cpu","prepared_inference",err_detail);
-        check(!telemetryToJson(rec).empty() && rec.status=="success");
+        const auto rec = toTelemetryRecord(telemetry, s_realloc, "onnxruntime_cpu",
+                                           "prepared_inference", err_detail);
+        check(!telemetryToJson(rec).empty() && rec.status == "success");
 
         // Error recovery: invalid input fails closed without overwriting output, then recovers.
-        std::fill(out_a.begin(),out_a.end(),-42.0f);
-        auto bad_in=in_a; bad_in.f32_data[0]=std::numeric_limits<float>::quiet_NaN();
-        auto s_err=session->runBound(bad_in,out_a.data(),out_a.size(),binding.get(),&err_detail,&telemetry);
-        check(s_err.status!=InferenceStatus::Success && err_detail=="nonfinite_prepared_input" &&
-              std::all_of(out_a.begin(),out_a.end(),[](float v){ return v==-42.0f; }));
-        auto s_rec=session->runBound(in_a,out_a.data(),out_a.size(),binding.get(),&err_detail,&telemetry);
-        check(s_rec.status==InferenceStatus::Success && out_a==reference.output_f32);
+        std::fill(out_a.begin(), out_a.end(), -42.0f);
+        auto bad_in = in_a;
+        bad_in.f32_data[0] = std::numeric_limits<float>::quiet_NaN();
+        auto s_err = session->runBound(bad_in, out_a.data(), out_a.size(), binding.get(),
+                                       &err_detail, &telemetry);
+        check(s_err.status != InferenceStatus::Success &&
+              err_detail == "nonfinite_prepared_input" &&
+              std::all_of(out_a.begin(), out_a.end(), [](float v) { return v == -42.0f; }));
+        auto s_rec = session->runBound(in_a, out_a.data(), out_a.size(), binding.get(), &err_detail,
+                                       &telemetry);
+        check(s_rec.status == InferenceStatus::Success && out_a == reference.output_f32);
 
         // Verify zero wrapper rebinds and no extra ShortHand allocations during
         // steady-state runBound with Disabled telemetry. (ORT's shared library
         // may perform its own internal operator new calls during Session::Run.)
         SampledTelemetry disabled_tel;
-        disabled_tel.mode=TelemetryMode::Disabled;
-        auto warm=session->runBound(in_a,out_a.data(),out_a.size(),binding.get(),&err_detail,&disabled_tel);
-        check(warm.status==InferenceStatus::Success && !warm.latency_sampled);
-        const auto binds_before=binding->bindCount();
-        for (int iter=0;iter<20;++iter) {
-            auto st=session->runBound(in_a,out_a.data(),out_a.size(),binding.get(),&err_detail,&disabled_tel);
-            check(st.status==InferenceStatus::Success && !st.latency_sampled && out_a==reference.output_f32);
+        disabled_tel.mode = TelemetryMode::Disabled;
+        auto warm = session->runBound(in_a, out_a.data(), out_a.size(), binding.get(), &err_detail,
+                                      &disabled_tel);
+        check(warm.status == InferenceStatus::Success && !warm.latency_sampled);
+        const auto binds_before = binding->bindCount();
+        for (int iter = 0; iter < 20; ++iter) {
+            auto st = session->runBound(in_a, out_a.data(), out_a.size(), binding.get(),
+                                        &err_detail, &disabled_tel);
+            check(st.status == InferenceStatus::Success && !st.latency_sampled &&
+                  out_a == reference.output_f32);
         }
-        check(binding->bindCount()==binds_before);
-        check(disabled_tel.invocations==21 && disabled_tel.successes==21 &&
-              disabled_tel.failures==0 && disabled_tel.sampled_invocations==0);
+        check(binding->bindCount() == binds_before);
+        check(disabled_tel.invocations == 21 && disabled_tel.successes == 21 &&
+              disabled_tel.failures == 0 && disabled_tel.sampled_invocations == 0);
     }
-    std::cout<<"PASS real ONNX profiling: preallocated output count/parity/rollback, pre-bound reuse/rebind, graph opt levels, sampled telemetry, telemetry parity, errors, cleared samples, concurrent calls\n";
+    std::cout << "PASS real ONNX profiling: preallocated output count/parity/rollback, pre-bound "
+                 "reuse/rebind, graph opt levels, sampled telemetry, telemetry parity, errors, "
+                 "cleared samples, concurrent calls\n";
 }

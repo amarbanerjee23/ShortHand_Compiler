@@ -1,12 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ## Current PR evidence
 
 ### Pre-bind reusable ORT wrappers and eliminate resident host allocations
 
-This PR closes the resident ONNX Runtime latency gap against hand-written C++17 ONNX Runtime by introducing caller-owned pre-bound `Ort::Value` tensor wrappers (`PreparedInferenceBinding` / `OnnxPreparedSession::OnnxBinding`), POD `CompactExecutionStatus` and `SampledTelemetry` (`Disabled` / `Sampled` / `Full`), configurable `GraphOptimizationPolicy` (`Basic` / `Extended` / `All`, defaulting to `Basic`), a zero-allocation caller-owned `ClassificationWorkspace` (`output_scratch_` and precomputed finite normalization bounds), and specialized small-`k` top-`k` selection with exact `a < b_label` tie-breaking.
+This PR closes the resident ONNX Runtime latency gap against hand-written C++17 ONNX Runtime by introducing caller-owned pre-bound `Ort::Value` tensor wrappers (`PreparedInferenceBinding` / `OnnxPreparedSession::OnnxBinding`), POD `CompactExecutionStatus` and `SampledTelemetry` (`Disabled` / `Sampled` / `Full`), configurable `GraphOptimizationPolicy` (`Basic` / `Extended` / `All`, defaulting to `Basic`), a zero-allocation caller-owned `ClassificationWorkspace` (`output_scratch_` and precomputed finite normalization bounds), and specialized small-`k` top-`k` selection with exact `a < b_label` tie-breaking. Merged with latest `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`) and aligned the `operator new[]`/`operator delete[]` allocation counter hooks in `tests/ai_application/test_classification_host.cpp` for GCC `-Werror=mismatched-new-delete`.
 
 Observed paired Track 2 resident benchmarks on the pinned Optdigits FP32 ONNX fixture (5 interleaved blocks × 3 trials = 15 trials/cell, `accuracy = 89.371%` identical across all configurations):
 
@@ -17,11 +17,41 @@ Observed paired Track 2 resident benchmarks on the pinned Optdigits FP32 ONNX fi
 | `ort-b32-t1` | `0.001019 ms/img` | `0.000273 ms/img` | **-73.2%** | `0.000608 ms/img` | **-55.0% (`0.45x`)** |
 
 Verification completed locally against real ONNX Runtime 1.30.0:
-- `tests/ai_application/test_classification_host.cpp`: Verified zero steady-state heap allocations in `classifyAppend` via global `operator new` counter and bit-for-bit top-`k` parity against `std::partial_sort` for `k = 1, 2, 3, 4, 5, 8, classes` across ties, negative scores, and `-0.0f`/`+0.0f`.
+- `tests/ai_application/test_classification_host.cpp`: Verified zero steady-state heap allocations in `classifyAppend` via global `operator new` counter and bit-for-bit top-`k` parity against `std::partial_sort` for `k = 1, 2, 3, 4, 5, 8, classes` across ties, negative scores, and `-0.0f`/`+0.0f` under both GCC and Clang with `-Wall -Wextra -Wpedantic -Werror`.
 - `tests/ai_application/test_prepared_profile.cpp`: Verified `OnnxBinding` steady-state wrapper reuse (`bindCount()` invariant), automatic safe rebinding on alternating/reallocated buffers, `GraphOptimizationPolicy` (`Basic`/`Extended`/`All` + invalid enum rejection), `SampledTelemetry` counters/JSON export, and error recovery.
 - `SHORTHAND_AI_ENERGY_REQUIRE_ONNX=1 bash scripts/check_ai_energy_qualification.sh`: Passed all CLI, application boundary, comparison integrity, energy/planner, and PR98 family checks.
 - Sanitizers & portability: Passed ASan + LSan (`detect_leaks=1`) + UBSan and TSan on `test_classification_host` and `test_prepared_profile` (real ONNX Runtime), ASan + UBSan on `test_serving_runtime`, and `-fno-exceptions` header compilation under GCC 13.3 and Clang 18.1 with `-Wall -Wextra -Wpedantic -Werror`.
 - Claim governance: `claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`. No physical watt-meter or RAPL joule measurements were collected in the sandbox; full CI runner evidence is captured by `.github/workflows/runtime-profile.yml`.
+
+## Prior evidence from Consolidated Stitch PRs (#151–#191)
+
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+
+### Consolidated Stitch PRs (#151–#191, excluding #163 and #192)
+
+This consolidated PR merges 40 completed feature, security, compiler, AOT, AI backend, runtime, accessibility, and CI/workflow branches against `master` (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`), superseding PRs #151, #152, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #164, #165, #166, #167, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #178, #179, #180, #181, #182, #183, #184, #185, #186, #187, #188, #189, #190, and #191 (explicitly excluding duplicate PR #163 and failed PR #192).
+
+Key consolidated areas validated locally:
+- **Compiler, parser, composites, and qualified modules**: Regenerated Flex/Bison grammar with zero shift/reduce or reduce/reduce conflicts across short-circuit CFG lowering, checked numeric lexing, string unescaping, greenai overflow guard (#190), unified bounded composites (`record`/`enum`/`option`/`result`/`slice`), and alias-qualified modules (#191); built all CMake/Ninja targets in Release mode (`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and ONNX-enabled Release mode (`-DSHORTHAND_ENABLE_ONNXRUNTIME=ON`, 122/122 targets).
+- **Runtime ABI 1.1.0, AI backends, AOT lowering, and serving hardening**: Combined non-blocking `poll` deadlines and bounded concurrency in `PrometheusScrapeAdapter` (#161), strict-FP 4-row register-tiled SIMD matmul (#187) + shape-aware AOT/ORT cost dispatch and multi-layer MLP lowering (#189), CUDA/OpenVINO live qualification and runtime energy execution plan binding (#188), typed CPU tensor I/O (`float32`/`int8`/`uint8`/`int32`/`int64`/`bool`), heap-backed large tensors (`load_tensor`), split lock domains, `FileFingerprint`-based `PreparedInferenceCache`, and `SHORTHAND_RUNTIME_NOEXCEPT` + `try/catch (...)` C FFI boundary guards.
+- **CTest and PR-specific test suites**: 26/27 CTest targets pass locally (including `ai_cpu_energy_qualification`, `runtime_production_packaging`, `prometheus_scrape_adapter`, `otlp_exporter_adapter`, `language_comprehensive`, `target_isa_and_metadata`, `language_differential_fuzzer`, and `large_tensors_and_bulk_loader`), plus `tests/ai_runtime/test_cuda_openvino_energy_plan.sh`, `scripts/check_diagnostics_coverage_matrix.sh`, and ONNX-enabled CTest runs. The only non-passing local test is `mlir_dialect`, which requires optional `libmlir-18-dev`/`mlir-18-tools` (not installed in the sandbox; verified in GitHub Actions MLIR CI jobs).
+- **CI hygiene, formatting, linting, and accessibility**: Passed `scripts/check_action_pinning.sh` (90 pinned refs), `scripts/check_ci_status_hygiene.sh` (18 tests), `scripts/check_fuzz_safety_contract.sh`, `scripts/check_production_truth.sh`, `scripts/check_cpp_format.sh`, `shellcheck`, `ruff check`, and `scripts/check_pr_benchmark_report.py`.
+
+No new physical watt-meter or RAPL joule measurements are introduced by this consolidation PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Physical energy measurements remain unavailable in uninstrumented sandbox environments and unchanged from the `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb` baseline.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+ctest --test-dir build --output-on-failure -E mlir_dialect
+bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_ubuntu_prerequisite_parity.sh
+bash scripts/check_signed_release_contract.sh
+python3 scripts/generate_sota_comparison_graphs.py --check-a11y
+python3 -m unittest tests/tooling/test_fig6_svg_accessibility.py
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head HEAD
+```
 
 ## Prior evidence from PR #150
 
