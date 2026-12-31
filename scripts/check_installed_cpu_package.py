@@ -27,7 +27,7 @@ def clean_source_revision(root):
 def run(command, *, cwd, env, expect_failure=False):
     result = subprocess.run([str(x) for x in command], cwd=cwd, env=env,
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            timeout=300)
+                            timeout=300, check=False)
     print(result.stdout, end="", flush=True)
     if expect_failure == (result.returncode == 0):
         raise RuntimeError(f"unexpected exit {result.returncode}: {command[0]}")

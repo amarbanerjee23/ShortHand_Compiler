@@ -77,3 +77,7 @@ build-mlir*/
 # Native qualification test-orchestration imports.
 __pycache__/
 *.pyc
+
+# Local setup environment and root scratch outputs
+shorthand_env.sh
+greenai_report

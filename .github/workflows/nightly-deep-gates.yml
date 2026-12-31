@@ -1,0 +1,262 @@
+name: nightly-deep-gates
+
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-deep-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reproducible-linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Linux x64 MLIR and build dependencies
+        run: |
+          bash scripts/install_ci_ubuntu_packages.sh \
+            libssl-dev openssl python3 python3-venv jq build-essential \
+            flex bison libfl-dev llvm-18 llvm-18-dev libmlir-18-dev \
+            mlir-18-tools llvm-18-tools clang-18 cmake ninja-build
+
+      - name: Acquire pinned ONNX Runtime CPU SDK
+        run: bash scripts/install_ci_onnxruntime_cpu.sh "$PWD/.onnxruntime-cpu"
+
+      - name: Cross-OS reproducibility double-build with MLIR and ONNX (Linux x64)
+        env:
+          CC: clang-18
+          CXX: clang++-18
+          LLVM_CONFIG: /usr/bin/llvm-config-18
+          MLIR_DIR: /usr/lib/llvm-18/lib/cmake/mlir
+          ONNXRUNTIME_ROOT: ${{ github.workspace }}/.onnxruntime-cpu
+          SHORTHAND_REPRO_BUILD_MLIR: 'ON'
+          SHORTHAND_REPRO_ENABLE_ONNXRUNTIME: 'ON'
+          SHORTHAND_REPRO_ARTIFACT: ${{ github.workspace }}/reproducibility-linux-x64.json
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" \
+            bash scripts/check_reproducible_builds.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nightly-reproducibility-linux-x64-${{ github.run_id }}
+          path: |
+            reproducibility-linux-x64.json
+            /tmp/shorthand-reproducibility/
+
+  reproducible-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Linux arm64 MLIR and build dependencies
+        run: |
+          bash scripts/install_ci_ubuntu_packages.sh \
+            libssl-dev openssl python3 python3-venv jq build-essential \
+            flex bison libfl-dev llvm-18 llvm-18-dev libmlir-18-dev \
+            mlir-18-tools llvm-18-tools clang-18 cmake ninja-build
+
+      - name: Acquire pinned ONNX Runtime CPU SDK
+        run: bash scripts/install_ci_onnxruntime_cpu.sh "$PWD/.onnxruntime-cpu"
+
+      - name: Cross-OS reproducibility double-build with MLIR and ONNX (Linux arm64)
+        env:
+          CC: clang-18
+          CXX: clang++-18
+          LLVM_CONFIG: /usr/bin/llvm-config-18
+          MLIR_DIR: /usr/lib/llvm-18/lib/cmake/mlir
+          ONNXRUNTIME_ROOT: ${{ github.workspace }}/.onnxruntime-cpu
+          SHORTHAND_REPRO_BUILD_MLIR: 'ON'
+          SHORTHAND_REPRO_ENABLE_ONNXRUNTIME: 'ON'
+          SHORTHAND_REPRO_ARTIFACT: ${{ github.workspace }}/reproducibility-linux-arm64.json
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "aarch64"
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" \
+            bash scripts/check_reproducible_builds.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nightly-reproducibility-linux-arm64-${{ github.run_id }}
+          path: |
+            reproducibility-linux-arm64.json
+            /tmp/shorthand-reproducibility/
+
+  reproducible-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install macOS arm64 MLIR and build dependencies
+        run: |
+          brew install bison flex llvm@18 ninja openssl@3 jq
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - name: Acquire pinned ONNX Runtime CPU SDK
+        run: bash scripts/install_ci_onnxruntime_cpu.sh "$PWD/.onnxruntime-cpu"
+
+      - name: Cross-OS reproducibility double-build with MLIR and ONNX (macOS arm64)
+        env:
+          CC: /opt/homebrew/opt/llvm@18/bin/clang
+          CXX: /opt/homebrew/opt/llvm@18/bin/clang++
+          ONNXRUNTIME_ROOT: ${{ github.workspace }}/.onnxruntime-cpu
+          SHORTHAND_REPRO_BUILD_MLIR: 'ON'
+          SHORTHAND_REPRO_ENABLE_ONNXRUNTIME: 'ON'
+          SHORTHAND_REPRO_ARTIFACT: ${{ github.workspace }}/reproducibility-macos-arm64.json
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          LLVM_CONFIG="$(brew --prefix llvm@18)/bin/llvm-config" \
+          MLIR_DIR="$(brew --prefix llvm@18)/lib/cmake/mlir" \
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" \
+            bash scripts/check_reproducible_builds.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nightly-reproducibility-macos-arm64-${{ github.run_id }}
+          path: |
+            reproducibility-macos-arm64.json
+            ${{ runner.temp }}/shorthand-reproducibility/
+
+  reproducible-windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      MSYSTEM: UCRT64
+      CHERE_INVOKING: 1
+    defaults:
+      run:
+        shell: 'C:\msys64\usr\bin\bash.exe -leo pipefail {0}'
+    steps:
+      - name: Preserve source line endings across Windows and MSYS2 Git
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Windows UCRT64 dependencies
+        run: |
+          packages=(
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-python
+            openssl jq bison flex make diffutils git
+          )
+          for attempt in 1 2 3 4; do
+            if pacman -Syy --noconfirm --needed "${packages[@]}"; then exit 0; fi
+            echo "MSYS2 dependency transaction failed (attempt ${attempt}/4)" >&2
+            sleep "$((attempt * 15))"
+          done
+          exit 1
+
+      - name: Install pinned Windows LLVM 22 and MLIR toolchain
+        run: bash scripts/install_ci_windows_llvm.sh --with-mlir
+
+      - name: Acquire pinned ONNX Runtime CPU SDK
+        run: |
+          export PATH="/ucrt64/bin:/usr/bin:${PATH}"
+          bash scripts/install_ci_onnxruntime_cpu.sh "$PWD/.onnxruntime-cpu"
+
+      - name: Cross-OS reproducibility double-build with MLIR and ONNX (Windows x64)
+        run: |
+          set -euo pipefail
+          export PATH="/ucrt64/bin:/usr/bin:${PATH}"
+          export CC=clang
+          export CXX=clang++
+          export LLVM_CONFIG=/ucrt64/bin/llvm-config.exe
+          export MLIR_DIR=/ucrt64/lib/cmake/mlir
+          export ONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu"
+          export SHORTHAND_REPRO_BUILD_MLIR=ON
+          export SHORTHAND_REPRO_ENABLE_ONNXRUNTIME=ON
+          export SHORTHAND_REPRO_WORK_ROOT="$PWD/.repro-work"
+          export SHORTHAND_REPRO_ARTIFACT="$PWD/reproducibility-windows-x64.json"
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" \
+            bash scripts/check_reproducible_builds.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nightly-reproducibility-windows-x64-${{ github.run_id }}
+          path: |
+            reproducibility-windows-x64.json
+            .repro-work/
+
+  sanitizers-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Linux arm64 sanitizer dependencies
+        run: |
+          bash scripts/install_ci_ubuntu_packages.sh \
+            libssl-dev openssl python3 jq build-essential \
+            clang-18 llvm-18 llvm-18-dev cmake ninja-build
+
+      - name: Runtime ASan LSan UBSan stress (Linux arm64)
+        env:
+          SHORTHAND_MEMORY_SANITIZER_CXX: clang++-18
+        run: bash scripts/check_runtime_memory_sanitizer.sh
+
+      - name: ThreadSanitizer race stress (Linux arm64)
+        env:
+          SHORTHAND_TSAN_CXX: clang++-18
+        run: bash scripts/check_thread_sanitizer.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nightly-sanitizers-linux-arm64-${{ github.run_id }}
+          path: |
+            /tmp/shorthand_runtime_memory_sanitizer.*
+            /tmp/shorthand_serving_memory_sanitizer.*
+            /tmp/shorthand_tsan_runtime.*
+            /tmp/shorthand_tsan_serving.*
+
+  sanitizers-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install macOS arm64 sanitizer dependencies
+        run: |
+          brew install llvm@18 jq
+          echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
+
+      - name: Runtime ASan UBSan stress (macOS arm64)
+        env:
+          SHORTHAND_MEMORY_SANITIZER_CXX: /opt/homebrew/opt/llvm@18/bin/clang++
+        run: bash scripts/check_runtime_memory_sanitizer.sh
+
+      - name: ThreadSanitizer race stress (macOS arm64)
+        env:
+          SHORTHAND_TSAN_CXX: /opt/homebrew/opt/llvm@18/bin/clang++
+        run: bash scripts/check_thread_sanitizer.sh
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nightly-sanitizers-macos-arm64-${{ github.run_id }}
+          path: |
+            /tmp/shorthand_runtime_memory_sanitizer.*
+            /tmp/shorthand_serving_memory_sanitizer.*
+            /tmp/shorthand_tsan_runtime.*
+            /tmp/shorthand_tsan_serving.*

@@ -174,7 +174,7 @@ def build_cell(root, workload, passes, compiler):
     if workload == "trained":
         src = root / "trained.short"
         src.write_text(source(g, "tiled", passes))
-        run([compiler, src, "compile-native"], root, "shorthand",
+        run([compiler, src, "compile-native", "-mcpu=x86-64", "-ffp-contract=off"], root, "shorthand",
             env=dict(os.environ, SHORTHAND_OPT_LEVEL="3"))
         arms = {"shorthand":root / "trained"}
     elif workload == "optdigits":
