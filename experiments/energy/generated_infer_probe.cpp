@@ -22,7 +22,15 @@
 #if SHORTHAND_GENERATED
 #include "runtime/ShorthandRuntime.h"
 extern "C" int shorthand_entry();
+#if SHORTHAND_BASE_HANDLE_SHIM
+struct BaseHandle {
+    std::string model, input, output;
+};
+#elif SHORTHAND_WRAP_HANDLE
+extern "C" int __real_short_ai_infer_f32_handle(void *, const float *, int, float *, int, int *);
+#else
 extern "C" int __real_short_ai_infer_f32(const char *,const char *,const float *,int,const char *,float *,int,int *);
+#endif
 #endif
 
 namespace {
@@ -70,12 +78,44 @@ public:
 #endif
 }
 #if SHORTHAND_GENERATED
+#if SHORTHAND_BASE_HANDLE_SHIM
+extern "C" int short_ai_prepare_handle(const char *model, const char *input, const char *output,
+                                       void **out_handle) noexcept {
+    if (!model || !input || !output || !out_handle)
+        return -1;
+    static thread_local BaseHandle slot;
+    slot = BaseHandle{model, input, output};
+    *out_handle = &slot;
+    return 0;
+}
+extern "C" int short_ai_infer_f32_handle(void *handle, const float *input, int size, float *output,
+                                         int capacity, int *count) noexcept {
+    const auto *h = static_cast<const BaseHandle *>(handle);
+    if (!h)
+        return -1;
+    const int status = short_ai_infer_f32(h->model.c_str(), h->input.c_str(), input, size,
+                                          h->output.c_str(), output, capacity, count);
+    if (status || !count || *count <= 0 || !valid(input, size, output, *count))
+        return -1;
+    return status;
+}
+#elif SHORTHAND_WRAP_HANDLE
+extern "C" int __wrap_short_ai_infer_f32_handle(void *handle, const float *input, int size,
+                                                float *output, int capacity, int *count) {
+    const int status =
+        __real_short_ai_infer_f32_handle(handle, input, size, output, capacity, count);
+    if (status || !count || *count <= 0 || !valid(input, size, output, *count))
+        return -1;
+    return status;
+}
+#else
 extern "C" int __wrap_short_ai_infer_f32(const char *model,const char *name,const float *input,int size,
                                           const char *out_name,float *output,int capacity,int *count) {
     const int status=__real_short_ai_infer_f32(model,name,input,size,out_name,output,capacity,count);
     if(status || !count || *count<=0 || !valid(input,size,output,*count)) return -1;
     return status;
 }
+#endif
 #endif
 int main(int argc,char **argv) {
     try {

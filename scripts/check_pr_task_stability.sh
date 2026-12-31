@@ -293,13 +293,13 @@ require_contains tests/conformance/manifest.txt 'version | shorthand.language.ve
 
 for anchor in \
   'runtime_abi_contract_status: frozen_v1_symbol_manifest' \
-  'runtime_abi_version: 1.0.0' \
-  'runtime_api_version: 1.0.0' \
-  'runtime_external_symbol_count: 25' \
+  'runtime_abi_version: 1.1.0' \
+  'runtime_api_version: 1.1.0' \
+  'runtime_external_symbol_count: 27' \
   'production_claim_boundary: abi_stability_gate_is_not_full_production_readiness'; do
   require_contains docs/runtime_abi_api_stability.md "${anchor}"
 done
-require_contains Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.h '#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.0.0"'
+require_contains Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.h '#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"'
 require_contains abi/shorthand_runtime_abi_v1.h 'Frozen consumer snapshot for ShortHand runtime ABI 1.0.0.'
 require_contains abi/runtime_public_symbols_v1.txt 'short_runtime_reset'
 require_contains abi/runtime_public_symbols_v1.txt 'short_ai_infer_f32'

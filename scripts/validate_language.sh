@@ -10,7 +10,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 BUILD_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/build"
 EXAMPLE_GREENAI="${ROOT_DIR}/Compiler_new_ws/Short_Hand/examples/greenai_report.short"
-NATIVE_OUT="${ROOT_DIR}/greenai_report"
+TMP_WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_WORK_DIR}"' EXIT
+NATIVE_OUT="${TMP_WORK_DIR}/greenai_report"
 
 require() {
   local tool="$1"
@@ -70,11 +72,15 @@ else
   grep -q "GreenAI workload" /tmp/shorthand_validate_run.out
   grep -q "energy_j=500" /tmp/shorthand_validate_run.out
 
-  rm -f "${ROOT_DIR}/greenai_report.bc" "${ROOT_DIR}/greenai_report.o" "${NATIVE_OUT}"
-  (cd "${ROOT_DIR}" && "${BUILD_DIR}/short_hand" "${EXAMPLE_GREENAI}" compile-bc >/tmp/shorthand_validate_bc.out 2>/tmp/shorthand_validate_bc.err)
-  test -f "${ROOT_DIR}/greenai_report.bc"
+  NATIVE_ENV=()
+  if [[ -z "${SHORTHAND_RUNTIME_LIB:-}" && -f "${BUILD_DIR}/libshorthand_runtime.a" ]]; then
+    NATIVE_ENV=(env "SHORTHAND_RUNTIME_LIB=${BUILD_DIR}/libshorthand_runtime.a")
+  fi
 
-  (cd "${ROOT_DIR}" && "${BUILD_DIR}/short_hand" "${EXAMPLE_GREENAI}" compile-native >/tmp/shorthand_validate_native_compile.out 2>/tmp/shorthand_validate_native_compile.err)
+  (cd "${TMP_WORK_DIR}" && "${BUILD_DIR}/short_hand" "${EXAMPLE_GREENAI}" compile-bc >/tmp/shorthand_validate_bc.out 2>/tmp/shorthand_validate_bc.err)
+  test -f "${TMP_WORK_DIR}/greenai_report.bc"
+
+  (cd "${TMP_WORK_DIR}" && ${NATIVE_ENV[@]+"${NATIVE_ENV[@]}"} "${BUILD_DIR}/short_hand" "${EXAMPLE_GREENAI}" compile-native >/tmp/shorthand_validate_native_compile.out 2>/tmp/shorthand_validate_native_compile.err)
   test -x "${NATIVE_OUT}"
   "${NATIVE_OUT}" >/tmp/shorthand_validate_native_run.out 2>/tmp/shorthand_validate_native_run.err
   grep -q "GreenAI workload" /tmp/shorthand_validate_native_run.out

@@ -11,8 +11,9 @@ fi
 SHORT="$(cd "$(dirname "${SHORT}")" && pwd)/$(basename "${SHORT}")"
 MEASURE="${SHORTHAND_C3ECO_MEASURE_BIN:-${WORK_DIR}/shorthand_c3eco_measure}"
 if [[ -z "${SHORTHAND_C3ECO_MEASURE_BIN:-}" ]]; then
+  read -r -a CXX_CMD <<<"${CXX_BIN:-${CXX:-c++}}"
   # shellcheck disable=SC2086
-  "${CXX_BIN}" ${C3ECO_ASSESS_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
+  "${CXX_CMD[@]}" ${C3ECO_ASSESS_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
     "${SRC_DIR}/evidence/MeasurementWorkbook.cpp" -o "${MEASURE}"
 fi
 [[ -x "${MEASURE}" ]] || { echo "measurement tool is not executable: ${MEASURE}" >&2; exit 1; }

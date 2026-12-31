@@ -21,6 +21,7 @@ for file in \
 done
 
 awk -F '\t' '
+  { sub(/\r$/, "") }
   NR == 1 {
     if ($0 != "id\tarea\tsource\tanchor\tfixture\texpectation\trationale") exit 10
     next
@@ -43,7 +44,7 @@ cmp -s "${WORK_DIR}/type-ids.txt" "${WORK_DIR}/type-ids-unique.txt" || {
   exit 1
 }
 
-while IFS=$'\t' read -r id area source anchor fixture expectation rationale; do
+while IFS=$'\t' read -r id _area source anchor fixture _expectation _rationale; do
   [[ "${id}" == "id" ]] && continue
   case "${source}" in
     parser) source_file="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/scanner_parser/parser.yy" ;;

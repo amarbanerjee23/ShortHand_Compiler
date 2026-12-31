@@ -7,6 +7,11 @@ cd "${ROOT_DIR}" || exit 1
 LOG_FILE="/tmp/shorthand_enterprise_hardening.out"
 : > "${LOG_FILE}"
 fail=0
+CI_DEDUP="${SHORTHAND_HARDENING_CI_DEDUP:-0}"
+if [[ "${CI_DEDUP}" != "0" && "${CI_DEDUP}" != "1" ]]; then
+  echo "error: SHORTHAND_HARDENING_CI_DEDUP must be 0 or 1, got: ${CI_DEDUP}" >&2
+  exit 1
+fi
 
 log() {
   printf '%s\n' "$*" | tee -a "${LOG_FILE}"
@@ -188,6 +193,7 @@ check_contains docs/c3eco_certification_profile.md 'c3eco_profile_contract: shor
 check_contains CMakeLists.txt 'NAME c3eco_certification_profile'
 check_contains Compiler_new_ws/Short_Hand/src/Makefile 'test-c3eco-profile'
 check_contains scripts/check_c3eco_certification_profile.sh 'PASS typed C3-ECO profile identity units links boundary materiality lifecycle validity migration and claim-safety gate'
+# shellcheck disable=SC2016
 check_contains docs/c3eco_measurement_workbook.md 'contract: `shorthand.c3eco.measurement_workbook.v1`'
 check_contains Compiler_new_ws/Short_Hand/src/evidence/MeasurementWorkbook.cpp 'shorthand.c3eco.measurement_workbook.v1'
 check_contains scripts/check_c3eco_measurement_workbook.sh 'PASS: PR89 C3-ECO measurement, carbon accounting and cost workbook gate'
@@ -198,15 +204,19 @@ check_contains CMakeLists.txt 'NAME c3eco_certification_assessment'
 check_contains Compiler_new_ws/Short_Hand/src/Makefile 'test-c3eco-assessment'
 check_contains scripts/check_c3eco_assessment.sh 'PASS: PR90 C3-ECO eligibility scoring claims and eco-regression gate'
 
-if bash scripts/check_concurrent_serving_runtime.sh >/tmp/shorthand_concurrent_serving.out 2>&1; then
+if [[ "${CI_DEDUP}" == "1" ]]; then
+  log "PASS concurrent serving and operational runtime gate (deduplicated in CI; executed by dedicated CI gate)"
+elif bash scripts/check_concurrent_serving_runtime.sh >/tmp/shorthand_concurrent_serving.out 2>&1; then
   log "PASS concurrent serving and operational runtime gate completed"
-  cat /tmp/shorthand_concurrent_serving.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_concurrent_serving.out
 else
   fail_check "concurrent serving and operational runtime gate failed"
-  cat /tmp/shorthand_concurrent_serving.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_concurrent_serving.out || true
 fi
 
-if bash scripts/check_c3eco_certification_profile.sh >/tmp/shorthand_c3eco_profile.out 2>&1; then
+if [[ "${CI_DEDUP}" == "1" ]]; then
+  log "PASS typed C3-ECO certification profile gate (deduplicated in CI; executed by dedicated CI gate)"
+elif bash scripts/check_c3eco_certification_profile.sh >/tmp/shorthand_c3eco_profile.out 2>&1; then
   log "PASS typed C3-ECO certification profile gate completed"
   tee -a "${LOG_FILE}" </tmp/shorthand_c3eco_profile.out
 else
@@ -214,125 +224,127 @@ else
   tee -a "${LOG_FILE}" </tmp/shorthand_c3eco_profile.out || true
 fi
 
-if bash scripts/check_production_truth.sh >/tmp/shorthand_production_truth.out 2>&1 \
+if [[ "${CI_DEDUP}" == "1" ]]; then
+  log "PASS production truth and C3-ECO traceability gate (deduplicated in CI; executed by dedicated CI gate)"
+elif bash scripts/check_production_truth.sh >/tmp/shorthand_production_truth.out 2>&1 \
    && bash tests/governance/test_production_truth_negative.sh >>/tmp/shorthand_production_truth.out 2>&1; then
   log "PASS production truth and C3-ECO traceability gate completed"
-  cat /tmp/shorthand_production_truth.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_production_truth.out
 else
   fail_check "production truth and C3-ECO traceability gate failed"
-  cat /tmp/shorthand_production_truth.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_production_truth.out || true
 fi
 
 if bash tests/integration/test_onnxruntime_sdk_gate.sh >/tmp/shorthand_onnx_sdk_gate.out 2>&1; then
   log "PASS ONNX Runtime SDK gate command completed"
-  cat /tmp/shorthand_onnx_sdk_gate.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_onnx_sdk_gate.out
 else
   fail_check "ONNX Runtime SDK gate failed"
-  cat /tmp/shorthand_onnx_sdk_gate.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_onnx_sdk_gate.out || true
 fi
 
 if bash tests/codegen/test_external_runtime_native.sh >/tmp/shorthand_external_runtime_native.out 2>&1; then
   log "PASS source-level external runtime native linking gate completed"
-  cat /tmp/shorthand_external_runtime_native.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_external_runtime_native.out
 else
   fail_check "source-level external runtime native linking gate failed"
-  cat /tmp/shorthand_external_runtime_native.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_external_runtime_native.out || true
 fi
 
 if bash scripts/check_language_correctness.sh >/tmp/shorthand_language_correctness.out 2>&1; then
   log "PASS language correctness gate completed"
-  cat /tmp/shorthand_language_correctness.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_language_correctness.out
 else
   fail_check "language correctness gate failed"
-  cat /tmp/shorthand_language_correctness.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_language_correctness.out || true
 fi
 
 if bash scripts/check_c3eco_claims_and_schema.sh >/tmp/shorthand_c3eco_claims_schema.out 2>&1; then
   log "PASS C3-ECO schema and claim-safety gate completed"
-  cat /tmp/shorthand_c3eco_claims_schema.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_c3eco_claims_schema.out
 else
   fail_check "C3-ECO schema and claim-safety gate failed"
-  cat /tmp/shorthand_c3eco_claims_schema.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_c3eco_claims_schema.out || true
 fi
 
 if bash scripts/check_mlir_foundation.sh >/tmp/shorthand_mlir_foundation.out 2>&1; then
   log "PASS MLIR foundation gate completed"
-  cat /tmp/shorthand_mlir_foundation.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_mlir_foundation.out
 else
   fail_check "MLIR foundation gate failed"
-  cat /tmp/shorthand_mlir_foundation.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_mlir_foundation.out || true
 fi
 
 if bash scripts/check_pr_task_stability.sh >/tmp/shorthand_pr_task_stability.out 2>&1; then
   log "PASS PR task stability gate completed"
-  cat /tmp/shorthand_pr_task_stability.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_pr_task_stability.out
 else
   fail_check "PR task stability gate failed"
-  cat /tmp/shorthand_pr_task_stability.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_pr_task_stability.out || true
 fi
 
 if bash scripts/check_release_supply_chain.sh >/tmp/shorthand_release_supply_chain.out 2>&1; then
   log "PASS release supply-chain gate completed"
-  cat /tmp/shorthand_release_supply_chain.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_release_supply_chain.out
 else
   fail_check "release supply-chain gate failed"
-  cat /tmp/shorthand_release_supply_chain.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_release_supply_chain.out || true
 fi
 
 if bash scripts/check_backend_compatibility_matrix.sh >/tmp/shorthand_backend_matrix.out 2>&1; then
   log "PASS backend compatibility matrix gate completed"
-  cat /tmp/shorthand_backend_matrix.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_backend_matrix.out
 else
   fail_check "backend compatibility matrix gate failed"
-  cat /tmp/shorthand_backend_matrix.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_backend_matrix.out || true
 fi
 
 if bash scripts/check_ai_runtime_bridge_linkage.sh >/tmp/shorthand_ai_runtime_bridge_linkage.out 2>&1; then
   log "PASS AI runtime bridge linkage gate completed"
-  cat /tmp/shorthand_ai_runtime_bridge_linkage.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_ai_runtime_bridge_linkage.out
 else
   fail_check "AI runtime bridge linkage gate failed"
-  cat /tmp/shorthand_ai_runtime_bridge_linkage.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_ai_runtime_bridge_linkage.out || true
 fi
 
 if bash scripts/check_ai_runtime_execution_adapter.sh >/tmp/shorthand_ai_runtime_execution_adapter.out 2>&1; then
   log "PASS AI runtime execution adapter gate completed"
-  cat /tmp/shorthand_ai_runtime_execution_adapter.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_ai_runtime_execution_adapter.out
 else
   fail_check "AI runtime execution adapter gate failed"
-  cat /tmp/shorthand_ai_runtime_execution_adapter.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_ai_runtime_execution_adapter.out || true
 fi
 
 if bash scripts/check_runtime_ai_bridge_link_build.sh >/tmp/shorthand_runtime_ai_bridge_link_build.out 2>&1; then
   log "PASS runtime AI bridge link build gate completed"
-  cat /tmp/shorthand_runtime_ai_bridge_link_build.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_runtime_ai_bridge_link_build.out
 else
   fail_check "runtime AI bridge link build gate failed"
-  cat /tmp/shorthand_runtime_ai_bridge_link_build.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_runtime_ai_bridge_link_build.out || true
 fi
 
 if bash scripts/check_runtime_ai_bridge_execution_path.sh >/tmp/shorthand_runtime_ai_bridge_execution_path.out 2>&1; then
   log "PASS runtime AI bridge execution path gate completed"
-  cat /tmp/shorthand_runtime_ai_bridge_execution_path.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_runtime_ai_bridge_execution_path.out
 else
   fail_check "runtime AI bridge execution path gate failed"
-  cat /tmp/shorthand_runtime_ai_bridge_execution_path.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_runtime_ai_bridge_execution_path.out || true
 fi
 
 if bash scripts/check_runtime_observability_exports.sh >/tmp/shorthand_runtime_observability_exports.out 2>&1; then
   log "PASS runtime observability export gate completed"
-  cat /tmp/shorthand_runtime_observability_exports.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_runtime_observability_exports.out
 else
   fail_check "runtime observability export gate failed"
-  cat /tmp/shorthand_runtime_observability_exports.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_runtime_observability_exports.out || true
 fi
 
 if bash scripts/check_prometheus_scrape_adapter.sh >/tmp/shorthand_prometheus_scrape_adapter.out 2>&1; then
   log "PASS Prometheus scrape endpoint host adapter gate completed"
-  cat /tmp/shorthand_prometheus_scrape_adapter.out | tee -a "${LOG_FILE}"
+  tee -a "${LOG_FILE}" </tmp/shorthand_prometheus_scrape_adapter.out
 else
   fail_check "Prometheus scrape endpoint host adapter gate failed"
-  cat /tmp/shorthand_prometheus_scrape_adapter.out | tee -a "${LOG_FILE}" || true
+  tee -a "${LOG_FILE}" </tmp/shorthand_prometheus_scrape_adapter.out || true
 fi
 
 if [[ "${fail}" -ne 0 ]]; then
