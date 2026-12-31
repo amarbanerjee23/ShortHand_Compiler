@@ -65,7 +65,8 @@ SH
 chmod +x "${TMP}/native-tools/cmake"
 cp "${STAGE}/bin/short_hand" "${STAGE}/bin/short_hand.exe"
 cp "${STAGE}/bin/green_ai_tool" "${STAGE}/bin/green_ai_tool.exe"
-export SHORTHAND_TEST_REAL_CMAKE="$(command -v cmake)"
+SHORTHAND_TEST_REAL_CMAKE="$(command -v cmake)"
+export SHORTHAND_TEST_REAL_CMAKE
 export PATH="${TMP}/native-tools:${PATH}"
 NATIVE_OUT="${TMP}/native output [checksum]"
 bash "${ROOT_DIR}/scripts/prepare_release_bundle.sh" v1.0.0 windows-x64 "${STAGE}" "${NATIVE_OUT}" >/tmp/shorthand_prepare_release_native.out

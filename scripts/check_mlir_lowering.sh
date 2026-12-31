@@ -4,9 +4,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIALECT_BUILD="${SHORTHAND_MLIR_BUILD_DIR:-${ROOT_DIR}/build-mlir}"
 BUILD_DIR="${SHORTHAND_MLIR_SOURCE_BUILD_DIR:-${ROOT_DIR}/build-mlir-source}"
 EXE_SUFFIX=""
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+case "$(uname -s | tr -d '\r')" in
+  MINGW*|MSYS*|CYGWIN*|UCRT*|Windows_NT*) EXE_SUFFIX=".exe" ;;
 esac
+if [[ -n "${MSYSTEM:-}" || "${OS:-}" == "Windows_NT" ]]; then
+  EXE_SUFFIX=".exe"
+fi
 LLVM_CONFIG="${LLVM_CONFIG:-$(command -v llvm-config-18 || command -v llvm-config-22 || command -v llvm-config || true)}"
 [[ -x "${LLVM_CONFIG}" ]] || { echo "error: LLVM 18 or 22 is mandatory" >&2; exit 1; }
 LLVM_VERSION="$("${LLVM_CONFIG}" --version | tr -d '\r')"
@@ -18,17 +21,28 @@ export PATH="${LLVM_BIN}:${PATH}"
 export SHORTHAND_LLVM_CLANG="${LLVM_BIN}/clang++${EXE_SUFFIX}"
 export SHORTHAND_LLVM_LLI="${LLVM_BIN}/lli${EXE_SUFFIX}"
 if [[ -x "${LLVM_BIN}/llvm-objcopy${EXE_SUFFIX}" ]]; then
-  export SHORTHAND_LLVM_OBJCOPY="${LLVM_BIN}/llvm-objcopy${EXE_SUFFIX}"
+  SHORTHAND_LLVM_OBJCOPY="${LLVM_BIN}/llvm-objcopy${EXE_SUFFIX}"
 else
-  export SHORTHAND_LLVM_OBJCOPY="$(command -v llvm-objcopy || true)"
+  SHORTHAND_LLVM_OBJCOPY="$(command -v llvm-objcopy || true)"
 fi
+export SHORTHAND_LLVM_OBJCOPY
 if [[ -x "${LLVM_BIN}/llvm-readobj${EXE_SUFFIX}" ]]; then
-  export SHORTHAND_LLVM_READOBJ="${LLVM_BIN}/llvm-readobj${EXE_SUFFIX}"
+  SHORTHAND_LLVM_READOBJ="${LLVM_BIN}/llvm-readobj${EXE_SUFFIX}"
 else
-  export SHORTHAND_LLVM_READOBJ="$(command -v llvm-readobj || true)"
+  SHORTHAND_LLVM_READOBJ="$(command -v llvm-readobj || true)"
 fi
+export SHORTHAND_LLVM_READOBJ
+if [[ -x "${LLVM_BIN}/mlir-translate${EXE_SUFFIX}" ]]; then
+  SHORTHAND_MLIR_TRANSLATE="${LLVM_BIN}/mlir-translate${EXE_SUFFIX}"
+else
+  SHORTHAND_MLIR_TRANSLATE="$(command -v mlir-translate-18 || command -v mlir-translate-22 || command -v mlir-translate || true)"
+fi
+export SHORTHAND_MLIR_TRANSLATE
 for tool in cmake ninja python3 llc clang "${SHORTHAND_LLVM_CLANG}" "${SHORTHAND_LLVM_LLI}" "${SHORTHAND_LLVM_OBJCOPY}" "${SHORTHAND_LLVM_READOBJ}"; do
-  [[ -n "${tool}" ]] && command -v "${tool}" >/dev/null || { echo "error: mandatory lowering tool missing: ${tool}" >&2; exit 1; }
+  if [[ -z "${tool}" ]] || ! command -v "${tool}" >/dev/null; then
+    echo "error: mandatory lowering tool missing: ${tool}" >&2
+    exit 1
+  fi
 done
 if [[ -z "${ONNXRUNTIME_ROOT:-}" ]]; then
   ONNXRUNTIME_ROOT="${BUILD_DIR}/onnxruntime-1.30.0"

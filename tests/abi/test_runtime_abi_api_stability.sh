@@ -40,8 +40,8 @@ LC_ALL=C sort -u "${MANIFEST}" >"${WORK_DIR}/expected_symbols.txt"
 diff -u "${WORK_DIR}/expected_symbols.txt" "${WORK_DIR}/actual_symbols.txt"
 
 symbol_count="$(wc -l <"${WORK_DIR}/actual_symbols.txt" | tr -d ' ')"
-if [[ "${symbol_count}" != "25" ]]; then
-  echo "error: runtime ABI v1 must expose exactly 25 frozen external symbols; observed ${symbol_count}" >&2
+if [[ "${symbol_count}" != "27" ]]; then
+  echo "error: runtime ABI v1 must expose exactly 27 external symbols; observed ${symbol_count}" >&2
   cat "${WORK_DIR}/actual_symbols.txt" >&2
   exit 1
 fi
@@ -111,12 +111,14 @@ cat >"${WORK_DIR}/current_api_consumer.c" <<'C'
 #include <string.h>
 
 int main(void) {
-    if (strcmp(short_runtime_abi_version(), "1.0.0") != 0) return 30;
-    if (strcmp(short_runtime_api_version(), "1.0.0") != 0) return 31;
+    if (strcmp(short_runtime_abi_version(), "1.1.0") != 0) return 30;
+    if (strcmp(short_runtime_api_version(), "1.1.0") != 0) return 31;
     if (!short_runtime_is_abi_compatible(1, 0)) return 32;
     if (!short_runtime_is_api_compatible(1, 0)) return 33;
-    if (short_runtime_is_abi_compatible(1, 1)) return 34;
-    if (short_runtime_is_api_compatible(1, 1)) return 35;
+    if (!short_runtime_is_abi_compatible(1, 1)) return 34;
+    if (!short_runtime_is_api_compatible(1, 1)) return 35;
+    if (short_runtime_is_abi_compatible(1, 2)) return 41;
+    if (short_runtime_is_api_compatible(1, 2)) return 42;
     if (short_runtime_is_abi_compatible(2, 0)) return 36;
     if (short_runtime_is_api_compatible(2, 0)) return 37;
     if (short_runtime_is_abi_compatible(-1, 0)) return 38;
@@ -131,6 +133,6 @@ ${CXX:-g++} -pthread "${WORK_DIR}/current_api_consumer.o" "${LIB}" -o "${WORK_DI
 "${WORK_DIR}/current_api_consumer"
 
 printf 'ABI_SYMBOL_COUNT %s\n' "${symbol_count}"
-printf 'ABI_VERSION %s API_VERSION %s\n' "1.0.0" "1.0.0"
+printf 'ABI_VERSION %s API_VERSION %s\n' "1.1.0" "1.1.0"
 printf 'PASS frozen runtime ABI v1 consumer\n'
 printf 'PASS runtime ABI and API stability test\n'

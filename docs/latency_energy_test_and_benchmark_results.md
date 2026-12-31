@@ -1,12 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ## Current PR evidence
 
 ### Two-tier cross-OS CI parity, MLIR 18/22 verification, deterministic release bundles, and nightly deep gates
 
-This PR updates CI workflows, cross-OS qualification scripts, release packaging determinism, and nightly deep gates (`.github/workflows/ci.yml`, `.github/workflows/cpu-packages.yml`, `.github/workflows/nightly-deep-gates.yml`, `scripts/check_mlir_dialect.sh`, `scripts/check_mlir_lowering.sh`, `scripts/check_reproducible_builds.sh`, `scripts/prepare_release_bundle.sh`, and portable sanitizer/differential scripts). It changes no compiler optimization pass, runtime execution hot path, or benchmark claim.
+This PR updates CI workflows, cross-OS qualification scripts, release packaging determinism, and nightly deep gates (`.github/workflows/ci.yml`, `.github/workflows/cpu-packages.yml`, `.github/workflows/nightly-deep-gates.yml`, `scripts/check_mlir_dialect.sh`, `scripts/check_mlir_lowering.sh`, `scripts/check_reproducible_builds.sh`, `scripts/prepare_release_bundle.sh`, and portable sanitizer/differential scripts), merged with latest `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`). It changes no compiler optimization pass, runtime execution hot path, or benchmark claim.
 
 No physical watt-meter or RAPL joule measurement is added (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
 
@@ -27,7 +27,37 @@ bash tests/release/test_release_bundle_tamper.sh
 SHORTHAND_MEMORY_SANITIZER_CXX=g++ bash scripts/check_runtime_memory_sanitizer.sh
 SHORTHAND_TSAN_CXX=g++ bash scripts/check_thread_sanitizer.sh
 python3 scripts/test_pr_benchmark_report.py
-python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+python3 scripts/check_pr_benchmark_report.py --base 681b90de7dbc51af4ea8295af5ea324d5957c876 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from Consolidated Stitch PRs (#151–#191)
+
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+
+### Consolidated Stitch PRs (#151–#191, excluding #163 and #192)
+
+This consolidated PR merges 40 completed feature, security, compiler, AOT, AI backend, runtime, accessibility, and CI/workflow branches against `master` (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`), superseding PRs #151, #152, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #164, #165, #166, #167, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #178, #179, #180, #181, #182, #183, #184, #185, #186, #187, #188, #189, #190, and #191 (explicitly excluding duplicate PR #163 and failed PR #192).
+
+Key consolidated areas validated locally:
+- **Compiler, parser, composites, and qualified modules**: Regenerated Flex/Bison grammar with zero shift/reduce or reduce/reduce conflicts across short-circuit CFG lowering, checked numeric lexing, string unescaping, greenai overflow guard (#190), unified bounded composites (`record`/`enum`/`option`/`result`/`slice`), and alias-qualified modules (#191); built all CMake/Ninja targets in Release mode (`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and ONNX-enabled Release mode (`-DSHORTHAND_ENABLE_ONNXRUNTIME=ON`, 122/122 targets).
+- **Runtime ABI 1.1.0, AI backends, AOT lowering, and serving hardening**: Combined non-blocking `poll` deadlines and bounded concurrency in `PrometheusScrapeAdapter` (#161), strict-FP 4-row register-tiled SIMD matmul (#187) + shape-aware AOT/ORT cost dispatch and multi-layer MLP lowering (#189), CUDA/OpenVINO live qualification and runtime energy execution plan binding (#188), typed CPU tensor I/O (`float32`/`int8`/`uint8`/`int32`/`int64`/`bool`), heap-backed large tensors (`load_tensor`), split lock domains, `FileFingerprint`-based `PreparedInferenceCache`, and `SHORTHAND_RUNTIME_NOEXCEPT` + `try/catch (...)` C FFI boundary guards.
+- **CTest and PR-specific test suites**: 26/27 CTest targets pass locally (including `ai_cpu_energy_qualification`, `runtime_production_packaging`, `prometheus_scrape_adapter`, `otlp_exporter_adapter`, `language_comprehensive`, `target_isa_and_metadata`, `language_differential_fuzzer`, and `large_tensors_and_bulk_loader`), plus `tests/ai_runtime/test_cuda_openvino_energy_plan.sh`, `scripts/check_diagnostics_coverage_matrix.sh`, and ONNX-enabled CTest runs. The only non-passing local test is `mlir_dialect`, which requires optional `libmlir-18-dev`/`mlir-18-tools` (not installed in the sandbox; verified in GitHub Actions MLIR CI jobs).
+- **CI hygiene, formatting, linting, and accessibility**: Passed `scripts/check_action_pinning.sh` (90 pinned refs), `scripts/check_ci_status_hygiene.sh` (18 tests), `scripts/check_fuzz_safety_contract.sh`, `scripts/check_production_truth.sh`, `scripts/check_cpp_format.sh`, `shellcheck`, `ruff check`, and `scripts/check_pr_benchmark_report.py`.
+
+No new physical watt-meter or RAPL joule measurements are introduced by this consolidation PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Physical energy measurements remain unavailable in uninstrumented sandbox environments and unchanged from the `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb` baseline.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+ctest --test-dir build --output-on-failure -E mlir_dialect
+bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_ubuntu_prerequisite_parity.sh
+bash scripts/check_signed_release_contract.sh
+python3 scripts/generate_sota_comparison_graphs.py --check-a11y
+python3 -m unittest tests/tooling/test_fig6_svg_accessibility.py
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head HEAD
 ```
 
 ## Prior evidence from PR #150

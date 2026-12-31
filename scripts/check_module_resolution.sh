@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 SHORT="${SHORTHAND_BIN:-${ROOT_DIR}/Compiler_new_ws/Short_Hand/build/short_hand}"
-if [[ "${SHORT}" != /* ]]; then
+if [[ "${SHORT}" != /* && ! "${SHORT}" =~ ^[A-Za-z]:[/\\] ]]; then
   short_dir="$(cd "$(dirname "${SHORT}")" 2>/dev/null && pwd)" || {
     echo "error: unable to resolve SHORTHAND_BIN relative to the caller working directory: ${SHORT}" >&2
     exit 1
@@ -147,7 +147,8 @@ expect_failure SHD2021 "${SHORT}" "${WORK_DIR}/invalid-manifest/src/app.short" l
 
 # Missing import mapping.
 cp -R "${FIXTURE}" "${WORK_DIR}/missing-import"
-sed -i 's/acme.demo.lib/acme.demo.missing/' "${WORK_DIR}/missing-import/src/app.short"
+sed 's/acme.demo.lib/acme.demo.missing/' "${WORK_DIR}/missing-import/src/app.short" > "${WORK_DIR}/missing-import/src/app.short.tmp"
+mv "${WORK_DIR}/missing-import/src/app.short.tmp" "${WORK_DIR}/missing-import/src/app.short"
 expect_failure SHD2022 "${SHORT}" "${WORK_DIR}/missing-import/src/app.short" lock
 
 # Unsafe manifest path escape. Any explicit parent traversal is rejected, even if lexical normalization could re-enter the root.
@@ -190,7 +191,8 @@ expect_failure SHD2024 "${SHORT}" "${WORK_DIR}/identity/src/app.short" lock
 
 # Package mismatch.
 cp -R "${FIXTURE}" "${WORK_DIR}/package-mismatch"
-sed -i 's/package acme.demo;/package wrong.demo;/' "${WORK_DIR}/package-mismatch/src/lib.short"
+sed 's/package acme.demo;/package wrong.demo;/' "${WORK_DIR}/package-mismatch/src/lib.short" > "${WORK_DIR}/package-mismatch/src/lib.short.tmp"
+mv "${WORK_DIR}/package-mismatch/src/lib.short.tmp" "${WORK_DIR}/package-mismatch/src/lib.short"
 expect_failure SHD2027 "${SHORT}" "${WORK_DIR}/package-mismatch/src/app.short" lock
 
 # Duplicate/ambiguous module mapping.

@@ -8,28 +8,38 @@ CXX_BIN="${CXX:-c++}"
 export ORT_DISABLE_TELEMETRY=1
 # Intentional vector splitting follows the existing native evidence gates.
 read -r -a FLAGS <<< "${AI_ENERGY_CXXFLAGS:--std=c++17 -O1 -Wall -Wextra -Wpedantic -Werror}"
+EXE_SUFFIX=""
+HOST_OS="$(uname -s | tr -d '\r')"
+case "${HOST_OS}" in
+  MINGW*|MSYS*|CYGWIN*|UCRT*|Windows_NT*) EXE_SUFFIX=".exe" ;;
+esac
+if [[ -n "${MSYSTEM:-}" || "${OS:-}" == "Windows_NT" ]]; then
+  EXE_SUFFIX=".exe"
+fi
+DL_LIBS=()
+if [[ "${HOST_OS}" == Linux ]]; then DL_LIBS=(-ldl); fi
 ENERGY_SOURCES=("${SRC_DIR}/ai_runtime/ExecutionPlan.cpp" "${SRC_DIR}/ai_runtime/energy/"*.cpp "${SRC_DIR}/ai_runtime/training/TrainingQualification.cpp" "${SRC_DIR}/module/Sha256.cpp")
-"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_energy.cpp" "${ENERGY_SOURCES[@]}" -o "${WORK_DIR}/test_energy"
-"${WORK_DIR}/test_energy" "${WORK_DIR}/counters"
-"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" -o "${WORK_DIR}/test_training_workers"
-"${WORK_DIR}/test_training_workers"
+"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_energy.cpp" "${ENERGY_SOURCES[@]}" "${DL_LIBS[@]}" -o "${WORK_DIR}/test_energy${EXE_SUFFIX}"
+"${WORK_DIR}/test_energy${EXE_SUFFIX}" "${WORK_DIR}/counters"
+"${CXX_BIN}" "${FLAGS[@]}" -pthread -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" -o "${WORK_DIR}/test_training_workers${EXE_SUFFIX}"
+"${WORK_DIR}/test_training_workers${EXE_SUFFIX}"
 
 # Host-only regression uses a deterministic prepared-session test double.
 # It is additional coverage, never a replacement for mandatory real ONNX tests.
-HOST_LINK_FLAGS=(-Wl,--gc-sections)
-if [[ "$(uname -s)" == Darwin ]]; then HOST_LINK_FLAGS=(-Wl,-dead_strip); fi
+HOST_LINK_FLAGS=("-Wl,--gc-sections")
+if [[ "${HOST_OS}" == Darwin ]]; then
+  HOST_LINK_FLAGS=("-Wl,-dead_strip")
+elif [[ -n "${EXE_SUFFIX}" ]]; then
+  HOST_LINK_FLAGS=("-fuse-ld=lld" "-Wl,--gc-sections")
+fi
 "${CXX_BIN}" "${FLAGS[@]}" -ffunction-sections -fdata-sections -pthread -I"${ROOT_DIR}" \
   "${ROOT_DIR}/tests/ai_application/test_classification_host.cpp" \
   "${SRC_DIR}/ai_runtime/ApplicationQualification.cpp" "${SRC_DIR}/ai_runtime/AI_Types.cpp" \
-  "${HOST_LINK_FLAGS[@]}" -o "${WORK_DIR}/test_classification_host"
-"${WORK_DIR}/test_classification_host"
+  "${HOST_LINK_FLAGS[@]}" -o "${WORK_DIR}/test_classification_host${EXE_SUFFIX}"
+"${WORK_DIR}/test_classification_host${EXE_SUFFIX}"
 
 SDK_FLAGS=(-DSHORTHAND_HAS_ONNXRUNTIME=0)
 SDK_LIBS=()
-EXE_SUFFIX=""
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
-esac
 if [[ "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" == 1 ]]; then
   [[ -s "${ONNXRUNTIME_ROOT:?mandatory real SDK required}/include/onnxruntime_cxx_api.h" ]]
   SDK_FLAGS=(-DSHORTHAND_HAS_ONNXRUNTIME=1 -I"${ONNXRUNTIME_ROOT}/include")
@@ -37,7 +47,7 @@ if [[ "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" == 1 ]]; then
     SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
     export PATH="${ONNXRUNTIME_ROOT}/lib:${ONNXRUNTIME_ROOT}/bin:${PATH}"
   else
-    SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -Wl,-rpath,"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+    SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" "-Wl,-rpath,${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
     if [[ "$(uname -s)" == Darwin ]]; then
       export DYLD_LIBRARY_PATH="${ONNXRUNTIME_ROOT}/lib:${DYLD_LIBRARY_PATH:-}"
     fi
@@ -55,7 +65,7 @@ if [[ -z "${SHORTHAND_AI_QUALIFY_BIN:-}" ]]; then
     "${SRC_DIR}/ai_runtime/AI_Types.cpp" "${SRC_DIR}/ai_runtime/AI_Telemetry.cpp" \
     "${SRC_DIR}/ai_runtime/backends/"*.cpp "${ENERGY_SOURCES[@]}" \
     "${SRC_DIR}/evidence/CertificationAssessment.cpp" "${SRC_DIR}/evidence/C3EcoAssessmentScoring.cpp" \
-    "${SDK_LIBS[@]}" -o "${TOOL}"
+    "${SDK_LIBS[@]}" "${DL_LIBS[@]}" -o "${TOOL}"
 fi
 if [[ -z "${SHORTHAND_C3ECO_MEASURE_BIN:-}" ]]; then
   "${CXX_BIN}" "${FLAGS[@]}" "${SRC_DIR}/evidence/MeasurementWorkbook.cpp" -o "${MEASURE}"
@@ -84,6 +94,9 @@ if [[ -x "$(dirname "${TOOL}")/short_hand${EXE_SUFFIX}" ]]; then
 fi
 
 echo 'PASS native CPU energy qualification, training, application comparison and PR98 AI family gate'
-# The SDK must opt out before creating the vendor telemetry uploader.
-grep -Fq '"ORT_DISABLE_TELEMETRY", "1"' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"
-grep -Fq 'value.DisableTelemetryEvents();' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"
+# The SDK disables vendor telemetry events via Ort::Env without mutating process env at static init.
+if grep -Eq '\b(setenv|_putenv_s)\s*\(' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"; then
+  echo "error: OnnxRuntimeBackend.cpp must not mutate process environment via setenv/_putenv_s" >&2
+  exit 1
+fi
+grep -Fq 'value->DisableTelemetryEvents();' "${SRC_DIR}/ai_runtime/backends/OnnxRuntimeBackend.cpp"

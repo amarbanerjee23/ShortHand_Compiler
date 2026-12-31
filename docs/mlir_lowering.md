@@ -30,8 +30,8 @@ Installed C++ consumers use `find_package(ShortHandMLIR 1 CONFIG REQUIRED)` and 
 
 | Surface | Executable scope |
 | --- | --- |
-| Core source | Exact int32, bool, float64 and immutable strings; fixed numeric/bool arrays; globals/lexical locals; calls and recursion; conditionals, loops, break/continue, return, safe same-block goto, read and print. |
-| Enterprise v2 source | Explicit language/namespace preamble, named records/enums/option/result/slices, typed constructors and fields, owned bindings, move, shared/mutable borrow, release, record update and global numeric-array views. |
+| Core source | Exact int32, bool, float64 and immutable strings; fixed numeric/bool arrays; bounded `record`, `enum`, `option`, `result`, and numeric `slice` composites (declarations, constructors, projections, record field updates, composite function parameters/returns); alias-qualified multi-module globals/arrays/calls (`alias.symbol`, `alias.fn(...)`) with deterministic module-scoped symbol mangling; globals/lexical locals; calls and recursion; conditionals, loops, break/continue, return, safe same-block goto, read and print. |
+| Enterprise v2 source (legacy compatibility) | Legacy `shorthand.enterprise_language.v2` standalone value surface (`EnterpriseValues.cpp`) with explicit language/namespace preamble, owned bindings, move, shared/mutable borrow, release, and record update. Emits deprecation notice `SHD9001` on stderr pointing to unified core `.short` composite syntax. |
 | Composite SDK | Nominal by-value records, enum tags, option/result tagged scalar payloads and global-array borrowed slices; function parameters/results and record updates. |
 | AI | Static initialized tensors and single-input/output float32 inference via checked frozen runtime ABI 1.0.0. Public SemanticIR supplies tensor data and TensorIndex. Legacy source tensor declarations remain zero-initialized and do not yet expose typed tensor access syntax. |
 | Evidence | Model/contract metadata, units, boundaries, quality guardrails, budgets, declared activity and source identity survive conversion. `llvm.used` retains metadata through LLVM optimization. |
