@@ -8,7 +8,7 @@ SHORT="${SHORTHAND_BIN:-${ROOT_DIR}/Compiler_new_ws/Short_Hand/build/short_hand}
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
-if [[ "${SHORT}" != /* ]]; then
+if [[ "${SHORT}" != /* && ! "${SHORT}" =~ ^[A-Za-z]:[/\\] ]]; then
   short_dir="$(cd "$(dirname "${SHORT}")" 2>/dev/null && pwd)" || {
     echo "error: unable to resolve SHORTHAND_BIN: ${SHORT}" >&2
     exit 1
@@ -43,12 +43,28 @@ command -v jq >/dev/null 2>&1 || {
   -o "${WORK_DIR}/package-v2-test"
 "${WORK_DIR}/package-v2-test" "${WORK_DIR}"
 
-"${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-  "${ENTERPRISE_TESTS}/test_package_v2.cpp" \
-  "${SRC_DIR}/module/ModuleResolver.cpp" "${SRC_DIR}/module/Sha256.cpp" \
-  -o "${WORK_DIR}/package-v2-sanitized"
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  "${WORK_DIR}/package-v2-sanitized" "${WORK_DIR}"
+RUN_SANITIZERS=1
+ASAN_OPTS="detect_leaks=1:halt_on_error=1"
+case "$(uname -s | tr -d '\r')" in
+  MINGW*|MSYS*|CYGWIN*|UCRT*|Windows_NT*)
+    RUN_SANITIZERS=0
+    ;;
+  Darwin)
+    ASAN_OPTS="detect_leaks=0:halt_on_error=1"
+    ;;
+esac
+if [[ -n "${MSYSTEM:-}" || "${OS:-}" == "Windows_NT" ]]; then
+  RUN_SANITIZERS=0
+fi
+
+if [[ "${RUN_SANITIZERS}" -eq 1 ]]; then
+  "${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+    "${ENTERPRISE_TESTS}/test_package_v2.cpp" \
+    "${SRC_DIR}/module/ModuleResolver.cpp" "${SRC_DIR}/module/Sha256.cpp" \
+    -o "${WORK_DIR}/package-v2-sanitized"
+  ASAN_OPTIONS="${ASAN_OPTS}" UBSAN_OPTIONS=halt_on_error=1 \
+    "${WORK_DIR}/package-v2-sanitized" "${WORK_DIR}"
+fi
 
 "${CXX_BIN}" "${COMMON[@]}" \
   "${ENTERPRISE_TESTS}/test_core_ffi.cpp" "${SRC_DIR}/core/ShorthandCore.cpp" \
@@ -75,11 +91,13 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   }
 fi
 
-"${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-  "${ENTERPRISE_TESTS}/test_core_ffi.cpp" "${SRC_DIR}/core/ShorthandCore.cpp" \
-  -o "${WORK_DIR}/core-ffi-sanitized"
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  "${WORK_DIR}/core-ffi-sanitized"
+if [[ "${RUN_SANITIZERS}" -eq 1 ]]; then
+  "${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+    "${ENTERPRISE_TESTS}/test_core_ffi.cpp" "${SRC_DIR}/core/ShorthandCore.cpp" \
+    -o "${WORK_DIR}/core-ffi-sanitized"
+  ASAN_OPTIONS="${ASAN_OPTS}" UBSAN_OPTIONS=halt_on_error=1 \
+    "${WORK_DIR}/core-ffi-sanitized"
+fi
 
 if [[ ! -x "${SHORT}" ]]; then
   make -C "${SRC_DIR}" short_hand >"${WORK_DIR}/compiler-build.out" 2>&1 || {
@@ -170,8 +188,8 @@ cmp -s "${WORK_DIR}/first.lock" "${PACKAGE}/shorthand.lock" || {
 }
 grep -Fq 'format shorthand.lock.v2' "${PACKAGE}/shorthand.lock"
 grep -Fq "dependency acme.math 2.1.0 vendor/acme.math sha256:${dependency_sha} MIT" "${PACKAGE}/shorthand.lock"
-grep -Eq '^module acme.app.main src/main.short sha256:[0-9a-f]{64}$' "${PACKAGE}/shorthand.lock"
-grep -Eq '^module acme.math.ops vendor/acme.math/src/ops.short sha256:[0-9a-f]{64}$' "${PACKAGE}/shorthand.lock"
+tr -d '\r' < "${PACKAGE}/shorthand.lock" | grep -Eq '^module acme.app.main src/main.short sha256:[0-9a-f]{64}$'
+tr -d '\r' < "${PACKAGE}/shorthand.lock" | grep -Eq '^module acme.math.ops vendor/acme.math/src/ops.short sha256:[0-9a-f]{64}$'
 "${SHORT}" "${PACKAGE}/src/main.short" module-graph >"${WORK_DIR}/graph.json"
 grep -Fq '"schema":"shorthand.module.graph.v2"' "${WORK_DIR}/graph.json"
 grep -Fq '"offline_only":true' "${WORK_DIR}/graph.json"
@@ -294,6 +312,7 @@ grep -Fq 'core_c_consumer.c' "${ROOT_DIR}/tests/packaging/installed_consumer/CMa
 grep -Fq 'core_cpp_consumer.cpp' "${ROOT_DIR}/tests/packaging/installed_consumer/CMakeLists.txt"
 
 while IFS= read -r license; do
+  license="${license%$'\r'}"
   [[ -n "${license}" && "${license}" != \#* ]] || continue
   grep -Fq "\"${license}\"" "${SRC_DIR}/module/ModuleResolver.cpp" || {
     echo "error: package v2 license policy is missing repository allowlist entry ${license}" >&2

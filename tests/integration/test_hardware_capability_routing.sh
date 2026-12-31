@@ -190,6 +190,36 @@ int main() {
     }
     if (!cpu_found || !gpu_found || !tpu_found || !npu_found) return 26;
 
+    // Verify native host memory probe and process peak memory probe return positive values.
+    const std::size_t host_mem_mb = hardware_detail::hostMemoryMb();
+    if (host_mem_mb == 0) return 27;
+    if (platform::processPeakMemoryBytes() == 0) return 28;
+    HardwareDeviceCapability probed_cpu;
+    for (const auto &entry : system_devices) {
+        if (entry.device_class == DeviceClass::CPU) probed_cpu = entry;
+    }
+    if (probed_cpu.memory_mb == 0) return 29;
+    HardwareRoutingPolicy mem_policy;
+    mem_policy.minimum_memory_mb = 1;
+    if (!hardware_detail::policyAllowsDevice(mem_policy, probed_cpu)) return 30;
+    mem_policy.minimum_memory_mb = host_mem_mb + 1024 * 1024;
+    if (hardware_detail::policyAllowsDevice(mem_policy, probed_cpu)) return 31;
+
+    // Verify toggling SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE and calling
+    // refreshPolicyFromEnvironment() invalidates route_cache_ and updates selection_json.
+    unsetenv("SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE");
+    AIRuntime env_runtime;
+    const auto before_toggle = env_runtime.infer(unavailable_model, input);
+    if (!contains(before_toggle.hardware_selection_json, "\"experimental_override\":false")) return 32;
+    setenv("SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE", "1", 1);
+    env_runtime.refreshPolicyFromEnvironment();
+    const auto after_enable = env_runtime.infer(unavailable_model, input);
+    if (!contains(after_enable.hardware_selection_json, "\"experimental_override\":true")) return 33;
+    unsetenv("SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE");
+    env_runtime.refreshPolicyFromEnvironment();
+    const auto after_disable = env_runtime.infer(unavailable_model, input);
+    if (!contains(after_disable.hardware_selection_json, "\"experimental_override\":false")) return 34;
+
     std::cout << "HARDWARE_ROUTE selected=gpu backend=onnxruntime_cuda status=execution_ready\n";
     std::cout << "HARDWARE_ROUTE deny_gpu_selected=cpu cpu_fallback=true\n";
     std::cout << "HARDWARE_ROUTE npu_override=openvino tpu_without_backend=not_selected\n";
