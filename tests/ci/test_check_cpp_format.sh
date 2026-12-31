@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+unset SHORTHAND_FORMAT_BASE_REF SHORTHAND_FORMAT_HEAD_REF SHORTHAND_FORMAT_SCOPE_DIR SHORTHAND_FORMAT_REPO_ROOT
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="${ROOT_DIR}/scripts/check_cpp_format.sh"
 TMP_DIR="$(mktemp -d)"

@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  statuses: write
 
 # Keep one live CI revision per event/ref. Push and pull_request remain
 # independent evidence lanes, but a newer commit supersedes stale work in the
@@ -26,11 +25,12 @@ jobs:
 
   ubuntu-core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Test Ubuntu package mirror failover
@@ -50,9 +50,26 @@ jobs:
             libmlir-18-dev mlir-18-tools llvm-18-tools \
             clang \
             clang-format \
-            jq \
             cmake \
-            ninja-build
+            ninja-build \
+            ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.ccache
+          key: ccache-ubuntu-core-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ubuntu-core-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --set-config=cache_dir="${HOME}/.ccache"
+          ccache --set-config=max_size=1G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=${HOME}/.ccache" >> "$GITHUB_ENV"
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
 
       - name: Verify required tools
         run: |
@@ -70,6 +87,7 @@ jobs:
           command -v git-clang-format
           command -v cmake
           command -v ninja
+          command -v ccache
           command -v base64
           command -v timeout
           command -v curl
@@ -81,6 +99,7 @@ jobs:
           clang-format --version
           cmake --version
           ninja --version
+          ccache --version
 
       - name: CI status hygiene guard
         run: bash scripts/check_ci_status_hygiene.sh
@@ -93,6 +112,11 @@ jobs:
           bash scripts/check_toolchain_platform_contract.sh
           bash tests/ci/test_toolchain_platform_contract_negative.sh
           bash tests/ci/test_cmake_ctest_parity_negative.sh
+
+      - name: Ubuntu prerequisite parity guard
+        run: |
+          bash scripts/check_ubuntu_prerequisite_parity.sh
+          bash tests/ci/test_ubuntu_prerequisite_parity_negative.sh
 
       - name: Enforce diff-scoped C++ formatting
         env:
@@ -158,6 +182,58 @@ jobs:
       - name: Semantic differential execution
         run: bash scripts/check_semantic_differential.sh
 
+      - name: Parser robustness and negative corpus
+        run: bash scripts/check_parser_robustness.sh
+
+      - name: Smoke tests
+        run: bash scripts/smoke_test.sh
+
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: test-logs-ubuntu-core-${{ github.run_id }}
+          path: |
+            /tmp/shorthand_*.out
+            /tmp/shorthand_*.err
+            /tmp/short_hand_*.out
+            /tmp/short_hand_*.err
+            /tmp/shorthand_semantic_differential.json
+            Compiler_new_ws/Short_Hand/build/
+
+  ubuntu-sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - name: Install sanitizer dependencies
+        run: |
+          bash scripts/install_ci_ubuntu_packages.sh \
+            libssl-dev openssl python3 python3-venv jq build-essential \
+            make g++ flex bison libfl-dev llvm llvm-dev clang cmake ninja-build ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.ccache
+          key: ccache-ubuntu-sanitizers-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ubuntu-sanitizers-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --set-config=cache_dir="${HOME}/.ccache"
+          ccache --set-config=max_size=1G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=${HOME}/.ccache" >> "$GITHUB_ENV"
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+
       - name: Fuzz ASan LSan UBSan compiler stages
         run: bash scripts/check_fuzz_sanitizers.sh
 
@@ -167,8 +243,64 @@ jobs:
       - name: ThreadSanitizer race stress
         run: bash scripts/check_thread_sanitizer.sh
 
-      - name: Parser robustness and negative corpus
-        run: bash scripts/check_parser_robustness.sh
+      - name: Sanitizer tests
+        run: make -C Compiler_new_ws/Short_Hand/src CXX="ccache /usr/bin/g++" sanitize
+
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: test-logs-ubuntu-sanitizers-${{ github.run_id }}
+          path: |
+            /tmp/shorthand_*.out
+            /tmp/shorthand_*.err
+            /tmp/short_hand_*.out
+            /tmp/short_hand_*.err
+            /tmp/shorthand_fuzz_artifacts/
+            Compiler_new_ws/Short_Hand/build/
+
+  ubuntu-hardening:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - name: Install hardening dependencies
+        run: |
+          bash scripts/install_ci_ubuntu_packages.sh \
+            libssl-dev openssl python3 python3-venv jq build-essential \
+            make g++ flex bison libfl-dev llvm llvm-dev \
+            libmlir-18-dev mlir-18-tools llvm-18-tools \
+            clang clang-format cmake ninja-build ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.ccache
+          key: ccache-ubuntu-hardening-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ubuntu-hardening-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --set-config=cache_dir="${HOME}/.ccache"
+          ccache --set-config=max_size=1G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=${HOME}/.ccache" >> "$GITHUB_ENV"
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+
+      - name: Provision ONNX Runtime CPU SDK
+        run: |
+          set -euo pipefail
+          ORT_ROOT="${RUNNER_TEMP:-/tmp}/shorthand-onnxruntime-1.30.0"
+          bash scripts/install_ci_onnxruntime_cpu.sh "${ORT_ROOT}"
+          echo "ONNXRUNTIME_ROOT=${ORT_ROOT}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=${ORT_ROOT}/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Production truth and C3-ECO traceability
         run: |
@@ -178,26 +310,66 @@ jobs:
       - name: Compiler test strategy and coverage audit
         run: bash scripts/check_compiler_test_strategy.sh
 
-      - name: Smoke tests
-        run: bash scripts/smoke_test.sh
-
       - name: Feature plan status check
         run: bash scripts/check_feature_plan_status.sh
 
       - name: Enterprise hardening check
+        env:
+          SHORTHAND_HARDENING_CI_DEDUP: '1'
         run: bash scripts/check_enterprise_hardening.sh
-
-      - name: Makefile test suite
-        run: make -C Compiler_new_ws/Short_Hand/src test
 
       - name: Certification bundle smoke
         run: bash scripts/generate_certification_bundle.sh Compiler_new_ws/Short_Hand/examples/ai_onnx_fallback.short /tmp/shorthand_c3eco_bundle
 
-      - name: Sanitizer tests
-        run: make -C Compiler_new_ws/Short_Hand/src sanitize
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: test-logs-ubuntu-hardening-${{ github.run_id }}
+          path: |
+            /tmp/shorthand_*.out
+            /tmp/shorthand_*.err
+            /tmp/short_hand_*.out
+            /tmp/short_hand_*.err
+            /tmp/shorthand_c3eco_bundle/
+            Compiler_new_ws/Short_Hand/build/
+
+  ubuntu-cmake-rc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+
+      - name: Install CMake RC dependencies
+        run: |
+          bash scripts/install_ci_ubuntu_packages.sh \
+            libssl-dev openssl python3 python3-venv jq build-essential \
+            make g++ flex bison libfl-dev llvm llvm-dev \
+            libmlir-18-dev mlir-18-tools llvm-18-tools \
+            clang cmake ninja-build ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.ccache
+          key: ccache-ubuntu-cmake-rc-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ubuntu-cmake-rc-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --set-config=cache_dir="${HOME}/.ccache"
+          ccache --set-config=max_size=1G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=${HOME}/.ccache" >> "$GITHUB_ENV"
 
       - name: Configure CMake
-        run: cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/shorthand-pr99-stage"
+        run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/shorthand-pr99-stage"
 
       - name: Build with CMake
         run: cmake --build build
@@ -215,22 +387,20 @@ jobs:
           python3 scripts/release_closeout.py --root . --revision "$(git rev-parse HEAD)" \
             --rc-report /tmp/shorthand_production_rc.json --report /tmp/shorthand_release_closeout.json
 
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: test-logs-ubuntu-core-${{ github.run_id }}
+          name: test-logs-ubuntu-cmake-rc-${{ github.run_id }}
           path: |
             /tmp/shorthand_*.out
             /tmp/shorthand_*.err
-            /tmp/short_hand_*.out
-            /tmp/short_hand_*.err
-            /tmp/shorthand_semantic_differential.json
-            /tmp/shorthand_fuzz_artifacts/
-            /tmp/shorthand_c3eco_bundle/
             /tmp/shorthand_production_rc*.json
             /tmp/shorthand_release_closeout.json
             /tmp/shorthand_production_rc_*.out
-            Compiler_new_ws/Short_Hand/build/
             build/
 
   toolchain:
@@ -258,10 +428,28 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install matrix build dependencies
         run: |
-          bash scripts/install_ci_ubuntu_packages.sh libssl-dev openssl python3 python3-venv jq build-essential flex bison libfl-dev llvm-18 llvm-18-dev clang-16 clang-18 g++-12 g++-14 cmake ninja-build
+          bash scripts/install_ci_ubuntu_packages.sh libssl-dev openssl python3 python3-venv jq build-essential flex bison libfl-dev llvm-18 llvm-18-dev clang-16 clang-18 g++-12 g++-14 cmake ninja-build ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.ccache
+          key: ccache-toolchain-${{ matrix.id }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-toolchain-${{ matrix.id }}-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --set-config=cache_dir="${HOME}/.ccache"
+          ccache --set-config=max_size=1G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=${HOME}/.ccache" >> "$GITHUB_ENV"
 
       - name: Record matrix toolchain
         run: |
@@ -275,7 +463,7 @@ jobs:
           uname -a
 
       - name: Configure matrix compiler
-        run: cmake -S . -B build-toolchain -G Ninja -DCMAKE_BUILD_TYPE=Release -DLLVM_CONFIG=/usr/bin/llvm-config-18
+        run: cmake -S . -B build-toolchain -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DLLVM_CONFIG=/usr/bin/llvm-config-18
 
       - name: Build matrix compiler and runtime
         run: cmake --build build-toolchain --parallel 2 --target short_hand shorthand_runtime green_ai_tool shorthand_c3eco_audit
@@ -290,12 +478,18 @@ jobs:
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_toolchain_${{ matrix.id }}.out
           build-toolchain/short_hand tests/semantic/differential/core_control.short parse >/tmp/shorthand_toolchain_${{ matrix.id }}_parse.out
 
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats
+
   linux-arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 50
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install Linux arm64 dependencies
         run: |
@@ -330,12 +524,36 @@ jobs:
           test -x core_control
           ./core_control > /tmp/shorthand_arm64_native.out
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_arm64_native.out
+          SHORTHAND_BIN="$PWD/build-arm64/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-arm64/libshorthand_runtime.a" \
+            bash tests/codegen/test_ai_metadata_ir.sh
 
       - name: Run comprehensive cross-mode language suite (Linux arm64)
         run: |
           SHORTHAND_BIN="$PWD/build-arm64/short_hand" \
           SHORTHAND_RUNTIME_LIB="$PWD/build-arm64/libshorthand_runtime.a" \
             bash tests/language_comprehensive/run_comprehensive_suite.sh
+
+      - name: Run semantic differential execution (Linux arm64)
+        run: |
+          SHORTHAND_BIN="$PWD/build-arm64/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-arm64/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER=clang++ \
+            bash scripts/check_semantic_differential.sh
+
+      - name: Run CTest suite (Linux arm64)
+        run: ctest --test-dir build-arm64 --output-on-failure -E '^mlir_dialect$'
+
+      - name: Verify portable service binaries (Linux arm64)
+        run: |
+          set -euo pipefail
+          test -x build-arm64/shorthand_lsp
+          build-arm64/shorthand_serving_worker self-test
+          build-arm64/shorthand_prometheus_adapter --help >/tmp/shorthand_arm64_prom_help.out
+          build-arm64/shorthand_otlp_exporter --help >/tmp/shorthand_arm64_otlp_help.out
+          build-arm64/shorthand_otlp_exporter --dry-run >/tmp/shorthand_arm64_otlp_dryrun.json 2>/tmp/shorthand_arm64_otlp_dryrun.log
+          grep -Fq '"resourceSpans"' /tmp/shorthand_arm64_otlp_dryrun.json
+          grep -Fq '"shorthand.runtime.snapshot"' /tmp/shorthand_arm64_otlp_dryrun.json
 
       - name: Install upgrade uninstall Linux arm64 SDK lifecycle
         run: bash scripts/check_installed_sdk_lifecycle.sh "$PWD/build-arm64" "$PWD/stage-arm64" "$PWD/consumer-arm64"
@@ -351,6 +569,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install macOS build dependencies
         run: |
@@ -397,6 +617,11 @@ jobs:
           test -x core_control
           ./core_control > /tmp/shorthand_macos_native.out
           diff -u tests/semantic/differential/core_control.expected /tmp/shorthand_macos_native.out
+          PATH="$(brew --prefix llvm@18)/bin:${PATH}" \
+          SHORTHAND_BIN="$PWD/build-macos/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-macos/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER="$(brew --prefix llvm@18)/bin/clang++" \
+            bash tests/codegen/test_ai_metadata_ir.sh
 
       - name: Run comprehensive cross-mode language suite (macOS arm64)
         run: |
@@ -405,6 +630,34 @@ jobs:
           SHORTHAND_RUNTIME_LIB="$PWD/build-macos/libshorthand_runtime.a" \
           SHORTHAND_NATIVE_LINKER="$(brew --prefix llvm@18)/bin/clang++" \
             bash tests/language_comprehensive/run_comprehensive_suite.sh
+
+      - name: Run semantic differential execution (macOS arm64)
+        run: |
+          export PATH="$(brew --prefix llvm@18)/bin:${PATH}"
+          SHORTHAND_BIN="$PWD/build-macos/short_hand" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-macos/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER="$(brew --prefix llvm@18)/bin/clang++" \
+            bash scripts/check_semantic_differential.sh
+
+      - name: Run CTest suite (macOS arm64)
+        env:
+          CC: /opt/homebrew/opt/llvm@18/bin/clang
+          CXX: /opt/homebrew/opt/llvm@18/bin/clang++
+          SHORTHAND_NATIVE_LINKER: /opt/homebrew/opt/llvm@18/bin/clang++
+        run: |
+          export PATH="$(brew --prefix llvm@18)/bin:${PATH}"
+          ctest --test-dir build-macos --output-on-failure -E '^(mlir_dialect|runtime_production_packaging|prometheus_scrape_adapter|otlp_exporter_adapter)$'
+
+      - name: Verify portable service binaries (macOS arm64)
+        run: |
+          set -euo pipefail
+          test -x build-macos/shorthand_lsp
+          build-macos/shorthand_serving_worker self-test
+          build-macos/shorthand_prometheus_adapter --help >/tmp/shorthand_macos_prom_help.out
+          build-macos/shorthand_otlp_exporter --help >/tmp/shorthand_macos_otlp_help.out
+          build-macos/shorthand_otlp_exporter --dry-run >/tmp/shorthand_macos_otlp_dryrun.json 2>/tmp/shorthand_macos_otlp_dryrun.log
+          grep -Fq '"resourceSpans"' /tmp/shorthand_macos_otlp_dryrun.json
+          grep -Fq '"shorthand.runtime.snapshot"' /tmp/shorthand_macos_otlp_dryrun.json
 
       - name: Install upgrade uninstall macOS arm64 SDK lifecycle
         run: bash scripts/check_installed_sdk_lifecycle.sh "$PWD/build-macos" "$PWD/stage-macos" "$PWD/consumer-macos"
@@ -421,6 +674,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install Windows UCRT64 compiler dependencies
         run: |
@@ -504,6 +759,10 @@ jobs:
             exit 1
           fi
           grep -Fq '[SHD7001]' /tmp/shorthand_windows_divzero_native.err
+          SHORTHAND_BIN="$PWD/build-windows/short_hand.exe" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-windows/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER=clang++ \
+            bash tests/codegen/test_ai_metadata_ir.sh
 
       - name: Run comprehensive cross-mode language suite (Windows x64)
         run: |
@@ -513,6 +772,36 @@ jobs:
           SHORTHAND_RUNTIME_LIB="$PWD/build-windows/libshorthand_runtime.a" \
           SHORTHAND_NATIVE_LINKER=clang++ \
             bash tests/language_comprehensive/run_comprehensive_suite.sh
+
+      - name: Run semantic differential execution (Windows x64)
+        run: |
+          set -euo pipefail
+          export PATH="/ucrt64/bin:/usr/bin:${PATH}"
+          SHORTHAND_BIN="$PWD/build-windows/short_hand.exe" \
+          SHORTHAND_RUNTIME_LIB="$PWD/build-windows/libshorthand_runtime.a" \
+          SHORTHAND_NATIVE_LINKER=clang++ \
+            bash scripts/check_semantic_differential.sh
+
+      - name: Run CTest suite (Windows x64)
+        run: |
+          set -euo pipefail
+          export PATH="/ucrt64/bin:/usr/bin:${PATH}"
+          export CC=clang
+          export CXX=clang++
+          export SHORTHAND_NATIVE_LINKER=clang++
+          ctest --test-dir build-windows --output-on-failure -E '^(mlir_dialect|runtime_production_packaging|prometheus_scrape_adapter|otlp_exporter_adapter|concurrent_serving_runtime)$'
+
+      - name: Verify portable service binaries (Windows x64)
+        run: |
+          set -euo pipefail
+          export PATH="/ucrt64/bin:/usr/bin:${PATH}"
+          test -x build-windows/shorthand_lsp.exe
+          ./build-windows/shorthand_serving_worker.exe self-test
+          ./build-windows/shorthand_prometheus_adapter.exe --help >/tmp/shorthand_windows_prom_help.out
+          ./build-windows/shorthand_otlp_exporter.exe --help >/tmp/shorthand_windows_otlp_help.out
+          ./build-windows/shorthand_otlp_exporter.exe --dry-run >/tmp/shorthand_windows_otlp_dryrun.json 2>/tmp/shorthand_windows_otlp_dryrun.log
+          grep -Fq '"resourceSpans"' /tmp/shorthand_windows_otlp_dryrun.json
+          grep -Fq '"shorthand.runtime.snapshot"' /tmp/shorthand_windows_otlp_dryrun.json
 
       - name: Install upgrade uninstall Windows SDK lifecycle
         run: |
@@ -526,20 +815,43 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install CTest parity dependencies
         run: |
-          bash scripts/install_ci_ubuntu_packages.sh libssl-dev openssl python3 python3-venv jq build-essential make g++ flex bison libfl-dev llvm llvm-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang cmake ninja-build jq
+          bash scripts/install_ci_ubuntu_packages.sh libssl-dev openssl python3 python3-venv jq build-essential make g++ flex bison libfl-dev llvm llvm-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang cmake ninja-build jq ccache
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.ccache
+          key: ccache-ctest-parity-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ctest-parity-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Configure ccache
+        run: |
+          ccache --set-config=cache_dir="${HOME}/.ccache"
+          ccache --set-config=max_size=1G
+          ccache --set-config=compression=true
+          ccache --zero-stats
+          echo "CCACHE_DIR=${HOME}/.ccache" >> "$GITHUB_ENV"
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
 
       - name: Verify CTest parity manifest
         run: |
           bash scripts/check_cmake_ctest_parity.sh
           bash tests/ci/test_cmake_ctest_parity_negative.sh
 
-      - name: Execute Makefile suite through CTest
+      - name: Makefile test suite (CTest parity)
         env:
           SHORTHAND_CTEST_PARITY_EXECUTE: '1'
         run: bash scripts/check_cmake_ctest_parity.sh
+
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats
 
   reproducible:
     runs-on: ubuntu-24.04
@@ -547,6 +859,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Install reproducibility dependencies
         run: |
@@ -573,6 +887,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install security build dependencies
         run: |
@@ -688,6 +1003,8 @@ jobs:
             sanitizers: 'ON'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Install required MLIR 18 toolchain
         run: |
           bash scripts/install_ci_ubuntu_packages.sh build-essential clang-18 llvm-18-dev llvm-18-tools libmlir-18-dev mlir-18-tools cmake ninja-build python3 python3-venv flex bison libfl-dev libssl-dev curl binutils
@@ -712,6 +1029,9 @@ jobs:
   ubuntu:
     needs:
       - ubuntu-core
+      - ubuntu-sanitizers
+      - ubuntu-hardening
+      - ubuntu-cmake-rc
       - toolchain
       - linux-arm64
       - macos-arm64
@@ -725,12 +1045,17 @@ jobs:
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      statuses: write
 
     steps:
       - name: Verify mandatory CI DAG results
         run: |
           set -euo pipefail
           test "${{ needs.ubuntu-core.result }}" = "success"
+          test "${{ needs.ubuntu-sanitizers.result }}" = "success"
+          test "${{ needs.ubuntu-hardening.result }}" = "success"
+          test "${{ needs.ubuntu-cmake-rc.result }}" = "success"
           test "${{ needs.toolchain.result }}" = "success"
           test "${{ needs.linux-arm64.result }}" = "success"
           test "${{ needs.macos-arm64.result }}" = "success"

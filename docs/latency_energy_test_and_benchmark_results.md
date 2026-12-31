@@ -1,12 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ## Current PR evidence
 
 ### Diff-scoped C++ formatting enforcement in CI
 
-This change affects CI and local developer tooling only. It adds `scripts/check_cpp_format.sh` to enforce `.clang-format` on modified C++ lines under `Compiler_new_ws/Short_Hand/src/` (excluding generated parser/lexer files `lex.yy.c`, `parser.tab.cc`, and `parser.tab.hh`), wires it into `ubuntu-core` in `.github/workflows/ci.yml` with `fetch-depth: 0`, hardens `format-check` in `Compiler_new_ws/Short_Hand/src/Makefile` to fail when `clang-format` is missing while preserving `CLANG_FORMAT_STRICT=1`, adds `tests/ci/test_check_cpp_format.sh`, and documents local commands in `AGENTS.md`.
+This change affects CI and local developer tooling only. It adds `scripts/check_cpp_format.sh` to enforce `.clang-format` on modified C++ lines under `Compiler_new_ws/Short_Hand/src/` (excluding generated parser/lexer files `lex.yy.c`, `parser.tab.cc`, and `parser.tab.hh`), wires it into `.github/workflows/ci.yml` with `fetch-depth: 0`, hardens `format-check` in `Compiler_new_ws/Short_Hand/src/Makefile` to fail when `clang-format` is missing while preserving `CLANG_FORMAT_STRICT=1`, adds `tests/ci/test_check_cpp_format.sh`, and documents local commands in `AGENTS.md`. Following the merge of `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`, which included PR #193), all code changes from this PR are integrated with `master`.
 
 No compiler, runtime, or performance behavior changed, and no new latency, energy, or power measurements were collected (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
 
@@ -14,7 +14,7 @@ The following offline checks passed locally:
 
 ```bash
 bash tests/ci/test_check_cpp_format.sh
-bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+bash scripts/check_cpp_format.sh 681b90de7dbc51af4ea8295af5ea324d5957c876 HEAD
 make -C Compiler_new_ws/Short_Hand/src format-check
 bash scripts/check_ci_status_hygiene.sh
 bash scripts/check_toolchain_platform_contract.sh
@@ -24,7 +24,37 @@ bash tests/ci/test_cmake_ctest_parity_negative.sh
 bash scripts/check_no_mandatory_test_skips.sh
 bash scripts/check_action_pinning.sh
 python3 scripts/test_pr_benchmark_report.py
-python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head "$(git rev-parse HEAD)"
+python3 scripts/check_pr_benchmark_report.py --base 681b90de7dbc51af4ea8295af5ea324d5957c876 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #193
+
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+
+### Consolidated Stitch PRs (#151–#191, excluding #163 and #192)
+
+This consolidated PR merges 40 completed feature, security, compiler, AOT, AI backend, runtime, accessibility, and CI/workflow branches against `master` (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`), superseding PRs #151, #152, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #164, #165, #166, #167, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #178, #179, #180, #181, #182, #183, #184, #185, #186, #187, #188, #189, #190, and #191 (explicitly excluding duplicate PR #163 and failed PR #192).
+
+Key consolidated areas validated locally:
+- **Compiler, parser, composites, and qualified modules**: Regenerated Flex/Bison grammar with zero shift/reduce or reduce/reduce conflicts across short-circuit CFG lowering, checked numeric lexing, string unescaping, greenai overflow guard (#190), unified bounded composites (`record`/`enum`/`option`/`result`/`slice`), and alias-qualified modules (#191); built all CMake/Ninja targets in Release mode (`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and ONNX-enabled Release mode (`-DSHORTHAND_ENABLE_ONNXRUNTIME=ON`, 122/122 targets).
+- **Runtime ABI 1.1.0, AI backends, AOT lowering, and serving hardening**: Combined non-blocking `poll` deadlines and bounded concurrency in `PrometheusScrapeAdapter` (#161), strict-FP 4-row register-tiled SIMD matmul (#187) + shape-aware AOT/ORT cost dispatch and multi-layer MLP lowering (#189), CUDA/OpenVINO live qualification and runtime energy execution plan binding (#188), typed CPU tensor I/O (`float32`/`int8`/`uint8`/`int32`/`int64`/`bool`), heap-backed large tensors (`load_tensor`), split lock domains, `FileFingerprint`-based `PreparedInferenceCache`, and `SHORTHAND_RUNTIME_NOEXCEPT` + `try/catch (...)` C FFI boundary guards.
+- **CTest and PR-specific test suites**: 26/27 CTest targets pass locally (including `ai_cpu_energy_qualification`, `runtime_production_packaging`, `prometheus_scrape_adapter`, `otlp_exporter_adapter`, `language_comprehensive`, `target_isa_and_metadata`, `language_differential_fuzzer`, and `large_tensors_and_bulk_loader`), plus `tests/ai_runtime/test_cuda_openvino_energy_plan.sh`, `scripts/check_diagnostics_coverage_matrix.sh`, and ONNX-enabled CTest runs. The only non-passing local test is `mlir_dialect`, which requires optional `libmlir-18-dev`/`mlir-18-tools` (not installed in the sandbox; verified in GitHub Actions MLIR CI jobs).
+- **CI hygiene, formatting, linting, and accessibility**: Passed `scripts/check_action_pinning.sh` (90 pinned refs), `scripts/check_ci_status_hygiene.sh` (18 tests), `scripts/check_fuzz_safety_contract.sh`, `scripts/check_production_truth.sh`, `scripts/check_cpp_format.sh`, `shellcheck`, `ruff check`, and `scripts/check_pr_benchmark_report.py`.
+
+No new physical watt-meter or RAPL joule measurements are introduced by this consolidation PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Physical energy measurements remain unavailable in uninstrumented sandbox environments and unchanged from the `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb` baseline.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+ctest --test-dir build --output-on-failure -E mlir_dialect
+bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_ubuntu_prerequisite_parity.sh
+bash scripts/check_signed_release_contract.sh
+python3 scripts/generate_sota_comparison_graphs.py --check-a11y
+python3 -m unittest tests/tooling/test_fig6_svg_accessibility.py
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head HEAD
 ```
 
 ## Prior evidence from PR #150
