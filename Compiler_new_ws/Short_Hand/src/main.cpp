@@ -7,8 +7,10 @@
 #include "aot/PrepareAot.h"
 #endif
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <optional>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,10 +67,16 @@ struct CliOptions {
     std::optional<std::string> mcpu;
     std::optional<std::string> mattr;
     std::optional<IR_Generator::FpContractMode> fp_contract;
+    std::optional<double> aot_cost_threshold;
 };
 
 static void print_usage() {
-    fprintf(stderr, "Correct usage: short_hand filename [parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-migrate] [--output file] [-O0|-O1|-O2|-O3] [-mcpu=<native|cpu>] [-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
+    fprintf(stderr, "Correct usage: short_hand filename "
+                    "[parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|"
+                    "compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-"
+                    "aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-"
+                    "migrate] [--output file] [--aot-cost-threshold ratio] [-O0|-O1|-O2|-O3] "
+                    "[-mcpu=<native|cpu>] [-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
 }
 
 static bool parse_fp_contract_value(const std::string &val, IR_Generator::FpContractMode &out) {
@@ -141,7 +149,8 @@ static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::str
             }
             IR_Generator::FpContractMode mode{};
             if (!parse_fp_contract_value(argv[++i], mode)) {
-                error = std::string("Invalid -ffp-contract value '") + argv[i] + "'. Expected fast, on, or off.";
+                error = std::string("Invalid -ffp-contract value '") + argv[i] +
+                        "'. Expected fast, on, or off.";
                 return false;
             }
             opts.fp_contract = mode;
@@ -153,6 +162,18 @@ static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::str
                 return false;
             }
             opts.fp_contract = mode;
+        } else if (arg == "--aot-cost-threshold") {
+            if (opts.aot_cost_threshold.has_value() || i + 1 >= argc) {
+                error = "Invalid or duplicate --aot-cost-threshold argument.";
+                return false;
+            }
+            char *end = nullptr;
+            const double val = std::strtod(argv[++i], &end);
+            if (!end || *end != '\0' || !std::isfinite(val) || val < 0.0) {
+                error = "Invalid --aot-cost-threshold value.";
+                return false;
+            }
+            opts.aot_cost_threshold = val;
         } else {
             error = "Invalid argument: " + arg;
             return false;
@@ -162,10 +183,14 @@ static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::str
 }
 
 static bool configure_ir_generator(IR_Generator &gen, const CliOptions &opts) {
-    if (opts.opt_level.has_value()) gen.setOptLevel(*opts.opt_level);
-    if (opts.mcpu.has_value()) gen.setTargetCpu(*opts.mcpu);
-    if (opts.mattr.has_value()) gen.setTargetFeatures(*opts.mattr);
-    if (opts.fp_contract.has_value()) gen.setFpContractMode(*opts.fp_contract);
+    if (opts.opt_level.has_value())
+        gen.setOptLevel(*opts.opt_level);
+    if (opts.mcpu.has_value())
+        gen.setTargetCpu(*opts.mcpu);
+    if (opts.mattr.has_value())
+        gen.setTargetFeatures(*opts.mattr);
+    if (opts.fp_contract.has_value())
+        gen.setFpContractMode(*opts.fp_contract);
     std::string target_err;
     if (!gen.validateTargetOptions(target_err)) {
         fprintf(stderr, "error: %s\n", target_err.c_str());
@@ -340,20 +365,58 @@ static bool validate_graph_symbols(const std::map<std::string, ParsedSourceUnit>
                                    const std::vector<std::string> &ordered_modules,
                                    std::string &code,
                                    std::string &message) {
-    std::map<std::string, std::string> owners;
+    std::map<std::string, std::set<std::string>> module_symbols;
     for (const std::string &module_name : ordered_modules) {
         const ParsedSourceUnit &unit = units.at(module_name);
-        std::set<std::string> symbols = SemanticAnalyzer::functionNames(unit.program);
-        const std::set<std::string> globals = SemanticAnalyzer::globalNames(unit.program);
-        symbols.insert(globals.begin(), globals.end());
-        for (const std::string &symbol : symbols) {
-            auto existing = owners.find(symbol);
-            if (existing != owners.end()) {
-                code = diag::ModuleSymbolCollision;
-                message = "package graph symbol collision for `" + symbol + "` between " + existing->second + " and " + module_name;
-                return false;
+        const SemanticAnalyzer::ModuleExports exports =
+            SemanticAnalyzer::collectModuleExports(unit.program, module_name, false);
+        std::set<std::string> symbols;
+        for (const auto &entry : exports.functions)
+            symbols.insert(entry.first);
+        for (const auto &entry : exports.globals)
+            symbols.insert(entry.first);
+        for (const auto &entry : exports.composites)
+            symbols.insert(entry.first);
+        module_symbols[module_name] = std::move(symbols);
+    }
+
+    for (const std::string &module_name : ordered_modules) {
+        const ParsedSourceUnit &unit = units.at(module_name);
+        if (unit.preamble == nullptr)
+            continue;
+
+        std::map<std::string, std::string> alias_owners;
+        std::map<std::string, std::string> unqualified_owners;
+        for (const std::string &symbol : module_symbols[module_name])
+            unqualified_owners[symbol] = module_name;
+
+        for (const AST_IMPORT_DECLARATION &import_decl : unit.preamble->imports()) {
+            if (!import_decl.alias.empty()) {
+                auto existing_alias = alias_owners.find(import_decl.alias);
+                if (existing_alias != alias_owners.end()) {
+                    code = diag::ModuleSymbolCollision;
+                    message = "duplicate import alias `" + import_decl.alias + "` in module " +
+                              module_name + " between " + existing_alias->second + " and " +
+                              import_decl.path;
+                    return false;
+                }
+                alias_owners[import_decl.alias] = import_decl.path;
+                continue;
             }
-            owners[symbol] = module_name;
+            auto dep_it = module_symbols.find(import_decl.path);
+            if (dep_it == module_symbols.end())
+                continue;
+            for (const std::string &symbol : dep_it->second) {
+                auto existing = unqualified_owners.find(symbol);
+                if (existing != unqualified_owners.end() && existing->second != import_decl.path) {
+                    code = diag::ModuleSymbolCollision;
+                    message = "package graph symbol collision for `" + symbol + "` between " +
+                              existing->second + " and " + import_decl.path +
+                              " (use an import alias to disambiguate)";
+                    return false;
+                }
+                unqualified_owners[symbol] = import_decl.path;
+            }
         }
     }
     return true;
@@ -362,21 +425,32 @@ static bool validate_graph_symbols(const std::map<std::string, ParsedSourceUnit>
 static bool analyze_module_graph(const std::map<std::string, ParsedSourceUnit> &units,
                                  const std::map<std::string, shmod::ModuleUnitDescriptor> &descriptors,
                                  const std::vector<std::string> &ordered_modules) {
-    std::map<std::string, std::map<std::string, SemanticAnalyzer::FunctionSignature>> function_signatures;
-    for (const std::string &module_name : ordered_modules)
-        function_signatures[module_name] = SemanticAnalyzer::functionSignatures(units.at(module_name).program);
+    (void)descriptors;
+    const bool mangle_symbols = ordered_modules.size() > 1U;
+    std::map<std::string, SemanticAnalyzer::ModuleExports> all_exports;
+    for (const std::string &module_name : ordered_modules) {
+        all_exports[module_name] = SemanticAnalyzer::collectModuleExports(
+            units.at(module_name).program, module_name, mangle_symbols);
+    }
 
     bool failed = false;
     for (const std::string &module_name : ordered_modules) {
-        std::map<std::string, SemanticAnalyzer::FunctionSignature> imported;
-        for (const std::string &dependency : descriptors.at(module_name).imports) {
-            const auto &dependency_functions = function_signatures[dependency];
-            imported.insert(dependency_functions.begin(), dependency_functions.end());
+        const ParsedSourceUnit &unit = units.at(module_name);
+        std::map<std::string, std::string> alias_to_module;
+        std::vector<std::string> unaliased_imports;
+        if (unit.preamble != nullptr) {
+            for (const AST_IMPORT_DECLARATION &import_decl : unit.preamble->imports()) {
+                if (!import_decl.alias.empty())
+                    alias_to_module[import_decl.alias] = import_decl.path;
+                else
+                    unaliased_imports.push_back(import_decl.path);
+            }
         }
         SemanticAnalyzer semantic;
-        semantic.setImportedFunctions(imported, true);
-        semantic.diagnostics.setSourceFile(units.at(module_name).source_path);
-        units.at(module_name).program->accept(semantic);
+        semantic.setModuleContext(module_name, mangle_symbols, alias_to_module, unaliased_imports,
+                                  all_exports, true);
+        semantic.diagnostics.setSourceFile(unit.source_path);
+        unit.program->accept(semantic);
         if (semantic.diagnostics.hasDiagnostics()) semantic.diagnostics.print();
         if (semantic.diagnostics.hasErrors()) failed = true;
     }
@@ -425,6 +499,11 @@ int main(int argc, char *argv[])
         print_usage();
         return 1;
     }
+    if (cli_opts.aot_cost_threshold && mode != "compile-aot" && mode != "compile-hybrid") {
+        fprintf(stderr, "--aot-cost-threshold is only valid with compile-aot or compile-hybrid.\n");
+        print_usage();
+        return 1;
+    }
 
 #ifndef SHORTHAND_HAS_MLIR
     if (mode == "emit-mlir" || mode == "compile-mlir" || mode == "compile-aot" || mode == "compile-hybrid") {
@@ -438,12 +517,17 @@ int main(int argc, char *argv[])
         shorthand::parser::resetParserGuard();
         if (!validate_regular_file_size(argv[1])) return 1;
         if (shorthand::enterprise::isValueSource(argv[1])) {
+            std::cerr << "warning: [SHD9001] `shorthand.enterprise_language.v2` value mode is a "
+                         "legacy compatibility surface; use unified core `.short` composite syntax "
+                         "(`record`, `enum`, `option`, `result`, `slice`) instead.\n";
             shorthand::semantic_ir::ProgramIR program;
             std::string error;
             unsigned line = 1;
             std::ostringstream generated;
             if (!shorthand::enterprise::lowerValueSource(argv[1], program, error, line) ||
-                ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error)) ||
+                ((mode == "compile-aot" || mode == "compile-hybrid") &&
+                 !shorthand::aot::prepare(program, mode == "compile-hybrid", error,
+                                          cli_opts.aot_cost_threshold)) ||
                 !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
                 std::cerr << argv[1] << ':' << line << ":1: error: [SHD6002] " << error << '\n';
                 return 1;
@@ -452,7 +536,8 @@ int main(int argc, char *argv[])
                 std::ofstream out(cli_opts.output_path, std::ios::binary);
                 out << generated.str();
                 if (!out.good()) { std::cerr << "Could not write MLIR compilation output\n"; return 1; }
-            } else std::cout << generated.str();
+            } else
+                std::cout << generated.str();
             return 0;
         }
     }
@@ -461,6 +546,9 @@ int main(int argc, char *argv[])
     if (mode == "enterprise-check") {
         shorthand::parser::resetParserGuard();
         if (!validate_regular_file_size(argv[1])) return 1;
+        std::cerr << "warning: [SHD9001] `enterprise-check` and `shorthand.enterprise_language.v2` "
+                     "are legacy compatibility surfaces; use unified core `.short` composite "
+                     "syntax (`record`, `enum`, `option`, `result`, `slice`) instead.\n";
         shorthand::enterprise::ValidationSummary summary;
         std::string code;
         std::string message;
@@ -585,13 +673,15 @@ int main(int argc, char *argv[])
             if (cli_opts.has_output) {
                 std::ofstream out(cli_opts.output_path);
                 if (!out) {
-                    fprintf(stderr, "Could not open output file: %s\n", cli_opts.output_path.c_str());
+                    fprintf(stderr, "Could not open output file: %s\n",
+                            cli_opts.output_path.c_str());
                     return finish_with(1);
                 }
                 resolver.writePackageSbom(created_timestamp, out);
                 out << '\n';
                 if (!out.good()) {
-                    fprintf(stderr, "Could not write output file: %s\n", cli_opts.output_path.c_str());
+                    fprintf(stderr, "Could not write output file: %s\n",
+                            cli_opts.output_path.c_str());
                     return finish_with(1);
                 }
             } else {
@@ -625,16 +715,23 @@ int main(int argc, char *argv[])
         std::string error;
         std::ostringstream generated;
         if (!bridge.build(libraries, entry.program, path, program, error) ||
-            ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error)) ||
-                !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
+            ((mode == "compile-aot" || mode == "compile-hybrid") &&
+             !shorthand::aot::prepare(program, mode == "compile-hybrid", error,
+                                      cli_opts.aot_cost_threshold)) ||
+            !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
             std::cerr << path << ":1:1: error: [SHD6002] " << error << " [range 1:1-1:1]\n";
             return finish_with(1);
         }
         if (cli_opts.has_output) {
             std::ofstream out(cli_opts.output_path, std::ios::binary);
             out << generated.str();
-            if (!out.good()) { std::cerr << "Could not write MLIR compilation output: " << cli_opts.output_path << '\n'; return finish_with(1); }
-        } else std::cout << generated.str();
+            if (!out.good()) {
+                std::cerr << "Could not write MLIR compilation output: " << cli_opts.output_path
+                          << '\n';
+                return finish_with(1);
+            }
+        } else
+            std::cout << generated.str();
         return finish_with(0);
     }
 #endif
@@ -674,7 +771,8 @@ int main(int argc, char *argv[])
     else if(mode == "compile" || mode == "compile-veda")
     {
         IR_Generator c;
-        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
+        if (!configure_ir_generator(c, cli_opts))
+            return finish_with(1);
         if (mode == "compile-veda") c.enableVedaInputSpecialization();
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
@@ -688,7 +786,8 @@ int main(int argc, char *argv[])
     else if(mode == "compile-bc")
     {
         IR_Generator c;
-        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
+        if (!configure_ir_generator(c, cli_opts))
+            return finish_with(1);
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);
@@ -701,7 +800,8 @@ int main(int argc, char *argv[])
     {
         IR_Generator c;
         c.setNativeMode(true);
-        if (!configure_ir_generator(c, cli_opts)) return finish_with(1);
+        if (!configure_ir_generator(c, cli_opts))
+            return finish_with(1);
         c.setModuleName(file_without_extension);
         if (has_module_contract) add_imported_programs(c, parsed_units, ordered_modules, entry_module);
         entry.program->accept(c);

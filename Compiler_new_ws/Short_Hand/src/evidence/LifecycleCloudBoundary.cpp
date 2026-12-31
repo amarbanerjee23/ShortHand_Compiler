@@ -1,3 +1,5 @@
+#include "../util/JsonEscape.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -31,8 +33,17 @@ void require(bool ok, const std::string& message) { if (!ok) throw std::runtime_
 std::string trim(const std::string& s) { const auto b=s.find_first_not_of(" \r\n"); if(b==std::string::npos)return ""; const auto e=s.find_last_not_of(" \r\n"); return s.substr(b,e-b+1); }
 std::vector<std::string> split(const std::string& s) { std::vector<std::string> out; std::string cur; for(char c:s){if(c=='\t'){out.push_back(cur);cur.clear();}else cur+=c;} out.push_back(cur); return out; }
 double number(const std::string& s, const std::string& field, size_t line) { try { size_t used=0; double v=std::stod(s,&used); if(used!=s.size()||!std::isfinite(v)) throw std::runtime_error("bad"); return v; } catch(...) { throw std::runtime_error("line "+std::to_string(line)+": invalid numeric "+field); } }
-bool validDate(const std::string& s) { if(s.size()!=10||s[4]!='-'||s[7]!='-')return false; for(size_t i=0;i<s.size();++i)if(i!=4&&i!=7&&(s[i]<'0'||s[i]>'9'))return false; int y=std::stoi(s.substr(0,4)),m=std::stoi(s.substr(5,2)),d=std::stoi(s.substr(8,2)); static const int days[]={0,31,28,31,30,31,30,31,31,30,31,30,31}; bool leap=(y%400==0)||(y%4==0&&y%100!=0); return y>=2000&&m>=1&&m<=12&&d>=1&&d<=days[m]+(m==2&&leap); }
-std::string esc(const std::string& s) { std::string o; for(char c:s){if(c=='"')o+="\\\"";else if(c=='\\')o+="\\\\";else if(c=='\n')o+="\\n";else if(c=='\r')o+="\\r";else if(c=='\t')o+="\\t";else o+=c;} return o; }
+bool validDate(const std::string &s) {
+    if (s.size() != 10 || s[4] != '-' || s[7] != '-')
+        return false;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (i != 4 && i != 7 && (s[i] < '0' || s[i] > '9'))
+            return false;
+    int y = std::stoi(s.substr(0, 4)), m = std::stoi(s.substr(5, 2)), d = std::stoi(s.substr(8, 2));
+    static const int days[] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = (y % 400 == 0) || (y % 4 == 0 && y % 100 != 0);
+    return y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= days[m] + (m == 2 && leap);
+}
 
 std::vector<Row> load(const std::string& path) {
   std::ifstream in(path); require(static_cast<bool>(in), "cannot open input: "+path); std::string line;
@@ -57,7 +68,24 @@ void writeJson(const std::string& path, const std::vector<Row>& rows) {
   std::ofstream out(path); require(static_cast<bool>(out),"cannot open JSON output: "+path); std::vector<Derived> derived; double op=0, embodied=0, data=0, storage=0, network=0;
   for(const auto&r:rows){ Derived d; d.row=r; d.allocated_operational=r.operational*r.allocation; d.allocated_embodied=r.phase=="hardware_lifecycle"?r.embodied*(r.usage/r.lifetime)*r.allocation:0; d.total=d.allocated_operational+d.allocated_embodied; op+=d.allocated_operational;embodied+=d.allocated_embodied;data+=r.data_bytes*r.allocation;storage+=r.storage*r.allocation;network+=r.network*r.allocation;derived.push_back(d); }
   out<<std::setprecision(12)<<"{\n  \"schema\":\""<<kSchema<<"\",\n  \"boundary_status\":\"candidate_evidence_complete_for_declared_scope\",\n  \"official_certification_granted\":false,\n  \"comparative_energy_claim\":false,\n  \"production_claim\":false,\n  \"allocation_policy\":\"shared_resource_id allocations must sum to <=1.0\",\n  \"totals\":{\"allocated_operational_carbon_kgco2e\":"<<op<<",\"allocated_embodied_carbon_kgco2e\":"<<embodied<<",\"total_carbon_kgco2e\":"<<op+embodied<<",\"allocated_data_bytes\":"<<data<<",\"allocated_storage_gb_hours\":"<<storage<<",\"allocated_network_gb\":"<<network<<"},\n  \"records\":[";
-  for(size_t i=0;i<derived.size();++i){if(i)out<<',';const auto&d=derived[i];const auto&r=d.row;out<<"\n    {\"record_id\":\""<<esc(r.id)<<"\",\"lifecycle_phase\":\""<<esc(r.phase)<<"\",\"shared_resource_id\":\""<<esc(r.resource)<<"\",\"allocation_fraction\":"<<r.allocation<<",\"energy_workbook_ref\":\""<<esc(r.workbook)<<"\",\"cloud_region\":\""<<esc(r.region)<<"\",\"factor_source\":\""<<esc(r.factor_source)<<"\",\"factor_date\":\""<<esc(r.factor_date)<<"\",\"allocated_operational_carbon_kgco2e\":"<<d.allocated_operational<<",\"allocated_embodied_carbon_kgco2e\":"<<d.allocated_embodied<<",\"total_carbon_kgco2e\":"<<d.total<<",\"evidence_ref\":\""<<esc(r.evidence)<<"\"}";}
+  for (size_t i = 0; i < derived.size(); ++i) {
+      if (i)
+          out << ',';
+      const auto &d = derived[i];
+      const auto &r = d.row;
+      out << "\n    {\"record_id\":\"" << shorthand::util::jsonEscape(r.id)
+          << "\",\"lifecycle_phase\":\"" << shorthand::util::jsonEscape(r.phase)
+          << "\",\"shared_resource_id\":\"" << shorthand::util::jsonEscape(r.resource)
+          << "\",\"allocation_fraction\":" << r.allocation << ",\"energy_workbook_ref\":\""
+          << shorthand::util::jsonEscape(r.workbook) << "\",\"cloud_region\":\""
+          << shorthand::util::jsonEscape(r.region) << "\",\"factor_source\":\""
+          << shorthand::util::jsonEscape(r.factor_source) << "\",\"factor_date\":\""
+          << shorthand::util::jsonEscape(r.factor_date)
+          << "\",\"allocated_operational_carbon_kgco2e\":" << d.allocated_operational
+          << ",\"allocated_embodied_carbon_kgco2e\":" << d.allocated_embodied
+          << ",\"total_carbon_kgco2e\":" << d.total << ",\"evidence_ref\":\""
+          << shorthand::util::jsonEscape(r.evidence) << "\"}";
+  }
   out<<"\n  ],\n  \"claim_safe_text\":\"Declared-boundary accounting evidence only; this report does not grant certification or establish comparative energy superiority.\"\n}\n";
 }
 }

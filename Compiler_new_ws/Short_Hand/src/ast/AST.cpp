@@ -40,11 +40,26 @@ void AST_DATA_DECLARATION_BLOCK::push_back(AST_DATA_DECLARATION_BLOCK * decl_blo
     array_ints.insert(array_ints.end(), decl_block->array_ints.begin(), decl_block->array_ints.end());
     typed_scalars.insert(typed_scalars.end(), decl_block->typed_scalars.begin(), decl_block->typed_scalars.end());
     typed_arrays.insert(typed_arrays.end(), decl_block->typed_arrays.begin(), decl_block->typed_arrays.end());
+    composite_types.insert(composite_types.end(), decl_block->composite_types.begin(),
+                           decl_block->composite_types.end());
+}
+void AST_DATA_DECLARATION_BLOCK::push_back(const AST_COMPOSITE_TYPE_DECLARATION &composite_decl) {
+    composite_types.push_back(composite_decl);
 }
 void AST_DATA_DECLARATION_BLOCK::setType(ShortType type)
 {
     for (auto &entry : typed_scalars) entry.type = type;
     for (auto &entry : typed_arrays) entry.type = type;
+}
+void AST_DATA_DECLARATION_BLOCK::setCompositeType(const string &composite_name) {
+    for (auto &entry : typed_scalars) {
+        entry.type = ShortType::Composite;
+        entry.composite_type_name = composite_name;
+    }
+    for (auto &entry : typed_arrays) {
+        entry.type = ShortType::Composite;
+        entry.composite_type_name = composite_name;
+    }
 }
 int AST_DATA_DECLARATION_BLOCK::accept(Visitor & v) { return v.visit(this); }
 
@@ -54,6 +69,15 @@ int AST_FUNCTION_LIST_RULE::accept(Visitor & v) { return v.visit(this); }
 AST_FUNCTION_RULE::AST_FUNCTION_RULE(ShortType type,char * functionName, AST_DATA_DECLARATION_BLOCK * parameters, AST_STATEMENTS_BLOCK * block_statement)
 {
     this->type = type;
+    this->function_name = functionName;
+    this->block_statement = block_statement;
+    this->parameters = parameters;
+}
+AST_FUNCTION_RULE::AST_FUNCTION_RULE(string return_composite_name, char *functionName,
+                                     AST_DATA_DECLARATION_BLOCK *parameters,
+                                     AST_STATEMENTS_BLOCK *block_statement) {
+    this->type = ShortType::Composite;
+    this->return_composite_name = return_composite_name;
     this->function_name = functionName;
     this->block_statement = block_statement;
     this->parameters = parameters;
@@ -176,6 +200,11 @@ AST_AI_INFER_RULE::AST_AI_INFER_RULE(string model_path, string shape_csv, string
 }
 int AST_AI_INFER_RULE::accept(Visitor & v) { return v.visit(this); }
 
+AST_LOAD_TENSOR_STATEMENT::AST_LOAD_TENSOR_STATEMENT(std::string name, AST_EXPRESSION_RULE *path,
+                                                     AST_EXPRESSION_RULE *format)
+    : tensor_name(std::move(name)), path_expr(path), format_expr(format) {}
+int AST_LOAD_TENSOR_STATEMENT::accept(Visitor &v) { return v.visit(this); }
+
 AST_BINARY_EXPRESSION_RULE::AST_BINARY_EXPRESSION_RULE(AST_EXPRESSION_RULE * left, AST_EXPRESSION_RULE * right, string op)
 {
     this->left = left;
@@ -218,7 +247,21 @@ AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, AST_EXPRESSION_RULE * 
     this->array_name = array_name;
     this->index = index;
 }
+AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string qualifier, string array_name,
+                                       AST_EXPRESSION_RULE *index) {
+    this->type = "array";
+    this->qualifier = qualifier;
+    this->array_name = array_name;
+    this->index = index;
+}
 int AST_ARRAY_VARIABLE::accept(Visitor & v) { return v.visit(this); }
+
+AST_MEMBER_VARIABLE::AST_MEMBER_VARIABLE(string base_name, string member_name) {
+    this->type = "member";
+    this->base_name = base_name;
+    this->member_name = member_name;
+}
+int AST_MEMBER_VARIABLE::accept(Visitor &v) { return v.visit(this); }
 
 AST_LITERAL::AST_LITERAL(int int_literal) { this->int_literal = int_literal; }
 int AST_LITERAL::accept(Visitor & v) { return v.visit(this); }
@@ -265,7 +308,20 @@ const char *c3EcoValueKindName(C3EcoValueKind kind) {
 }
 AST_C3ECO_DECLARATION::AST_C3ECO_DECLARATION(const C3EcoDeclarationData &data){ this->data = data; }
 int AST_C3ECO_DECLARATION::accept(Visitor & v){ return v.visit(this); }
-AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m,string i,string o){ model_name=m; input_name=i; output_name=o; }
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m, string i, string o) {
+    model_name = m;
+    input_name = i;
+    output_name = o;
+    input_names = {i};
+    output_names = {o};
+}
+AST_INFER_STATEMENT::AST_INFER_STATEMENT(string m, vector<string> inputs, vector<string> outputs) {
+    model_name = std::move(m);
+    input_names = std::move(inputs);
+    output_names = std::move(outputs);
+    input_name = input_names.empty() ? string() : input_names.front();
+    output_name = output_names.empty() ? string() : output_names.front();
+}
 int AST_INFER_STATEMENT::accept(Visitor & v){ return v.visit(this); }
 AST_BOOL_LITERAL::AST_BOOL_LITERAL(bool value){ this->value = value; }
 int AST_BOOL_LITERAL::accept(Visitor & v){ return v.visit(this); }
@@ -273,3 +329,10 @@ AST_FLOAT_LITERAL::AST_FLOAT_LITERAL(double value){ this->value = value; }
 int AST_FLOAT_LITERAL::accept(Visitor & v){ return v.visit(this); }
 AST_FUNCTION_CALL_EXPRESSION::AST_FUNCTION_CALL_EXPRESSION(string name, vector<AST_EXPRESSION_RULE*> args){ function_name=name; arguments=args; }
 int AST_FUNCTION_CALL_EXPRESSION::accept(Visitor & v){ return v.visit(this); }
+AST_MEMBER_CALL_EXPRESSION::AST_MEMBER_CALL_EXPRESSION(string qualifier, string member_name,
+                                                       vector<AST_EXPRESSION_RULE *> args) {
+    this->qualifier = qualifier;
+    this->member_name = member_name;
+    this->arguments = args;
+}
+int AST_MEMBER_CALL_EXPRESSION::accept(Visitor &v) { return v.visit(this); }

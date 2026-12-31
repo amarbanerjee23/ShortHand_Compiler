@@ -1,24 +1,48 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ## Current PR evidence
 
-### CLI target ISA flags, `-O3` native default, TTI SIMD widths, FMA, and IR aliasing metadata
+### Preserve strict IEEE-754 FP64 parity by default in `compile-native` (PR #169)
 
-This PR extends `short_hand` (`Compiler_new_ws/Short_Hand/src/main.cpp`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp`) with:
+This PR extends `short_hand` (`Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp`) on top of `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`) to preserve strict unfused IEEE-754 FP64 rounding parity by default in `compile-native`:
 
-- CLI flags `-O0`, `-O1`, `-O2`, `-O3`, `-mcpu=<native|cpu>`, `-mattr=<features>`, and `-ffp-contract=<fast|on|off>` validated upfront against LLVM's `MCSubtargetInfo` before codegen or `llc` invocation.
-- Default `-O3` optimization and host CPU/feature detection (`sys::getHostCPUName()` / `sys::getHostCPUFeatures()`) in `compile-native`, while preserving `SHORTHAND_OPT_LEVEL` overrides when no CLI `-O*` flag is passed and enabling `optimizeModuleForNative()` in `compile`, `compile-veda`, and `compile-bc` when `-O1`..`-O3` is explicitly requested.
-- `noalias` and `readonly` parameter attributes on eligible immutable string pointer parameters, a ShortHand `!tbaa` metadata hierarchy on scalar and array loads/stores, `!llvm.loop` (`llvm.loop.vectorize.enable = true`) metadata on counted `for` loop latches, opt-in `llvm.fmuladd` contraction under `-ffp-contract=on|fast` (preserving strict unfused IEEE-754 FP64 rounding by default and under `-ffp-contract=off`), and `TargetTransformInfo`-parameterized SIMD vector widths in `tryEmitUnrollAndJamReductionLoop()` and `tryEmitStep4TiledSimd()`.
-- Fixed-point pure helper function analysis (`analyzePureHelperFunctions()`) preserving `static_int_intervals` across pure helper calls so `tryEmitVersionedAffineForLoop()` can hoist affine loop bounds checks.
-
-Local verification passed on an AVX2+FMA x86-64 host:
-- `ctest --test-dir build -R "target_isa_and_metadata|language_comprehensive|language_differential_fuzzer|functions_control_error_semantics|cmake_short_hand_greenai_run"`: 5/5 passed (including 92/92 comprehensive language scenarios and 60/60 differential fuzzer seeds).
-- `python3 tests/mlir_lowering/test_step4_simd_parity.py`, `bash scripts/check_semantic_differential.sh`, `bash scripts/check_toolchain_platform_contract.sh`, `bash scripts/check_no_mandatory_test_skips.sh`, and `python3 scripts/test_pr_benchmark_report.py` passed.
-- Optdigits real test dataset (`1,797` images) preserved `1606/1797` (`89.371%`) classification accuracy, and native disassembly verified 256-bit AVX2/FMA (`vfmadd` on `%ymm`) code generation.
+- Defaults `effectiveFpContractMode()` to `Off` unless `-ffp-contract=on|fast` is explicitly requested on the CLI, keeping opt-in `llvm.fmuladd` contraction available via `-ffp-contract=on|fast` while preserving exact bit-for-bit FP64 parity with the interpreter by default.
+- Guards `attachLoopVectorizeMetadata()` with `modifiesFloatScalar()` so counted `for` loops modifying floating-point scalars are only vectorize-hinted under `-ffp-contract=fast`, avoiding strict FP64 reduction reordering by default.
+- Updates `tests/language_comprehensive/run_comprehensive_suite.sh`, `tests/mlir_lowering/test_step4_simd_parity.py`, and `tests/language_comprehensive/test_target_isa_and_metadata.sh` to verify default strict unfused IEEE-754 FP64 parity and opt-in `-ffp-contract=on|fast` 256-bit AVX2/FMA codegen.
 
 No physical watt-meter, RAPL, or dedicated bare-metal comparative wall-clock/energy benchmark claim is made in this PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+## Prior evidence from PR #193
+
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+
+### Consolidated Stitch PRs (#151–#191, excluding #163 and #192)
+
+This consolidated PR merges 40 completed feature, security, compiler, AOT, AI backend, runtime, accessibility, and CI/workflow branches against `master` (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`), superseding PRs #151, #152, #153, #154, #155, #156, #157, #158, #159, #160, #161, #162, #164, #165, #166, #167, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #178, #179, #180, #181, #182, #183, #184, #185, #186, #187, #188, #189, #190, and #191 (explicitly excluding duplicate PR #163 and failed PR #192).
+
+Key consolidated areas validated locally:
+- **Compiler, parser, composites, and qualified modules**: Regenerated Flex/Bison grammar with zero shift/reduce or reduce/reduce conflicts across short-circuit CFG lowering, checked numeric lexing, string unescaping, greenai overflow guard (#190), unified bounded composites (`record`/`enum`/`option`/`result`/`slice`), and alias-qualified modules (#191); built all CMake/Ninja targets in Release mode (`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j`) and ONNX-enabled Release mode (`-DSHORTHAND_ENABLE_ONNXRUNTIME=ON`, 122/122 targets).
+- **Runtime ABI 1.1.0, AI backends, AOT lowering, and serving hardening**: Combined non-blocking `poll` deadlines and bounded concurrency in `PrometheusScrapeAdapter` (#161), strict-FP 4-row register-tiled SIMD matmul (#187) + shape-aware AOT/ORT cost dispatch and multi-layer MLP lowering (#189), CUDA/OpenVINO live qualification and runtime energy execution plan binding (#188), typed CPU tensor I/O (`float32`/`int8`/`uint8`/`int32`/`int64`/`bool`), heap-backed large tensors (`load_tensor`), split lock domains, `FileFingerprint`-based `PreparedInferenceCache`, and `SHORTHAND_RUNTIME_NOEXCEPT` + `try/catch (...)` C FFI boundary guards.
+- **CTest and PR-specific test suites**: 26/27 CTest targets pass locally (including `ai_cpu_energy_qualification`, `runtime_production_packaging`, `prometheus_scrape_adapter`, `otlp_exporter_adapter`, `language_comprehensive`, `target_isa_and_metadata`, `language_differential_fuzzer`, and `large_tensors_and_bulk_loader`), plus `tests/ai_runtime/test_cuda_openvino_energy_plan.sh`, `scripts/check_diagnostics_coverage_matrix.sh`, and ONNX-enabled CTest runs. The only non-passing local test is `mlir_dialect`, which requires optional `libmlir-18-dev`/`mlir-18-tools` (not installed in the sandbox; verified in GitHub Actions MLIR CI jobs).
+- **CI hygiene, formatting, linting, and accessibility**: Passed `scripts/check_action_pinning.sh` (90 pinned refs), `scripts/check_ci_status_hygiene.sh` (18 tests), `scripts/check_fuzz_safety_contract.sh`, `scripts/check_production_truth.sh`, `scripts/check_cpp_format.sh`, `shellcheck`, `ruff check`, and `scripts/check_pr_benchmark_report.py`.
+
+No new physical watt-meter or RAPL joule measurements are introduced by this consolidation PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`). Physical energy measurements remain unavailable in uninstrumented sandbox environments and unchanged from the `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb` baseline.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+ctest --test-dir build --output-on-failure -E mlir_dialect
+bash scripts/check_cpp_format.sh 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb HEAD
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+bash scripts/check_ubuntu_prerequisite_parity.sh
+bash scripts/check_signed_release_contract.sh
+python3 scripts/generate_sota_comparison_graphs.py --check-a11y
+python3 -m unittest tests/tooling/test_fig6_svg_accessibility.py
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 4f87fc36c8ab8b8382a43fe953f27d3a8047fedb --head HEAD
+```
 
 ## Prior evidence from PR #150
 

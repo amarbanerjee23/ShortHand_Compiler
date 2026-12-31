@@ -6,9 +6,32 @@ SHORT="${SHORTHAND_BIN:-${ROOT_DIR}/build/short_hand}"
 RUNTIME_LIB="${SHORTHAND_RUNTIME_LIB:-${ROOT_DIR}/build/libshorthand_runtime.a}"
 
 [[ -x "${SHORT}" ]] || { echo "error: short_hand binary not found at ${SHORT}" >&2; exit 1; }
-for tool in llvm-dis objdump; do
-  command -v "${tool}" >/dev/null 2>&1 || { echo "error: missing required tool ${tool}" >&2; exit 1; }
-done
+command -v llvm-dis >/dev/null 2>&1 || { echo "error: missing required tool llvm-dis" >&2; exit 1; }
+OBJDUMP_BIN=""
+if command -v objdump >/dev/null 2>&1; then
+  OBJDUMP_BIN="objdump"
+elif command -v llvm-objdump >/dev/null 2>&1; then
+  OBJDUMP_BIN="llvm-objdump"
+else
+  echo "error: missing required tool objdump or llvm-objdump" >&2
+  exit 1
+fi
+
+HOST_ARCH="$(uname -m)"
+HAS_X86_AVX2_FMA=0
+if [[ "${HOST_ARCH}" == "x86_64" || "${HOST_ARCH}" == "amd64" ]] && \
+   [[ -r /proc/cpuinfo ]] && grep -q 'avx2' /proc/cpuinfo && grep -q 'fma' /proc/cpuinfo; then
+  HAS_X86_AVX2_FMA=1
+fi
+
+exe_path() {
+  local base="$1"
+  if [[ -x "${base}.exe" ]]; then
+    echo "${base}.exe"
+  else
+    echo "${base}"
+  fi
+}
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
@@ -107,35 +130,49 @@ grep -q '"target-cpu"=' "${WORK}/bc_o3/meta_and_pure.ll" || { echo "FAIL: missin
 grep -q '!tbaa' "${WORK}/bc_o3/meta_and_pure.ll" || { echo "FAIL: missing !tbaa in optimized bc" >&2; exit 1; }
 echo "PASS compile-bc -O3 -mcpu=native emits optimized bitcode with triple, datalayout, target-cpu, and TBAA"
 
-# 4. Verify execution parity across -O0, -O1, -O2, -O3, -mcpu=native, -mcpu=x86-64-v3, -ffp-contract=off, and SHORTHAND_OPT_LEVEL
+# 4. Verify execution parity across -O0, -O1, -O2, -O3, -mcpu, -mattr, -ffp-contract, and SHORTHAND_OPT_LEVEL
 "${SHORT}" "${META_SRC}" run < "${WORK}/meta.stdin" > "${WORK}/interp_meta.out"
-for flags in \
-  "-O0" \
-  "-O1" \
-  "-O2" \
-  "-O3" \
-  "-O3 -mcpu=native" \
-  "-O3 -mcpu=x86-64-v3 -ffp-contract=off" \
-  "-O3 -mcpu=x86-64-v3 -ffp-contract=fast" \
-  "-O3 -mattr=+avx2,+fma"; do
+PARITY_FLAGS=(
+  "-O0"
+  "-O1"
+  "-O2"
+  "-O3"
+  "-O3 -mcpu=native"
+  "-O3 -mcpu=generic -ffp-contract=off"
+  "-O3 -mcpu=generic -ffp-contract=fast"
+  "-O3 -mcpu=native -ffp-contract=off"
+  "-O3 -mcpu=native -ffp-contract=fast"
+)
+if [[ "${HAS_X86_AVX2_FMA}" -eq 1 ]]; then
+  PARITY_FLAGS+=(
+    "-O3 -mcpu=x86-64-v3 -ffp-contract=off"
+    "-O3 -mcpu=x86-64-v3 -ffp-contract=fast"
+    "-O3 -mattr=+avx2,+fma"
+  )
+elif [[ "${HOST_ARCH}" == "aarch64" || "${HOST_ARCH}" == "arm64" ]]; then
+  PARITY_FLAGS+=(
+    "-O3 -mattr=+neon"
+  )
+fi
+for flags in "${PARITY_FLAGS[@]}"; do
   run_dir="${WORK}/run_$(echo "${flags}" | tr ' =+,' '____')"
   mkdir -p "${run_dir}"
   # shellcheck disable=SC2086
-  (cd "${run_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native ${flags} >c.out 2>c.err && ./meta_and_pure < "${WORK}/meta.stdin" >out)
+  (cd "${run_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native ${flags} >c.out 2>c.err && "$(exe_path "${run_dir}/meta_and_pure")" < "${WORK}/meta.stdin" >out)
   diff -u "${WORK}/interp_meta.out" "${run_dir}/out"
 done
 
 # Verify SHORTHAND_OPT_LEVEL compatibility when no CLI -O* is passed
 mkdir -p "${WORK}/env_opt"
-(cd "${WORK}/env_opt" && SHORTHAND_OPT_LEVEL=2 SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native >c.out 2>c.err && ./meta_and_pure < "${WORK}/meta.stdin" >out)
+(cd "${WORK}/env_opt" && SHORTHAND_OPT_LEVEL=2 SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native >c.out 2>c.err && "$(exe_path "${WORK}/env_opt/meta_and_pure")" < "${WORK}/meta.stdin" >out)
 diff -u "${WORK}/interp_meta.out" "${WORK}/env_opt/out"
-echo "PASS execution parity across -O0/-O1/-O2/-O3, -mcpu=native/x86-64-v3, -mattr, -ffp-contract, and SHORTHAND_OPT_LEVEL"
+echo "PASS execution parity across -O0/-O1/-O2/-O3, -mcpu, -mattr, -ffp-contract, and SHORTHAND_OPT_LEVEL (${HOST_ARCH})"
 
 # 5. Disassembly check on AVX2+FMA kernel (both unroll-and-jam MLP and step4 tiled SIMD)
-if grep -q 'avx2' /proc/cpuinfo && grep -q 'fma' /proc/cpuinfo; then
+if [[ "${HAS_X86_AVX2_FMA}" -eq 1 ]]; then
   mkdir -p "${WORK}/avx2_mlp"
   (cd "${WORK}/avx2_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native >c.out 2>c.err)
-  objdump -d "${WORK}/avx2_mlp/29_constant_transpose_packing_and_mlp" > "${WORK}/avx2_mlp/disasm.txt"
+  "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/avx2_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/avx2_mlp/disasm.txt"
   grep -Eq '(vmov[au]pd|vbroadcastsd).*%ymm' "${WORK}/avx2_mlp/disasm.txt" || { echo "FAIL: expected 256-bit AVX2 vector load/broadcast on %ymm in default compile-native MLP disassembly" >&2; exit 1; }
   grep -Eq 'v(mul|add)pd.*%ymm' "${WORK}/avx2_mlp/disasm.txt" || { echo "FAIL: expected 256-bit AVX2 packed FP64 arithmetic on %ymm in default compile-native MLP disassembly" >&2; exit 1; }
   if grep -Eq 'vfn?m(add|sub)' "${WORK}/avx2_mlp/disasm.txt"; then
@@ -146,19 +183,19 @@ if grep -q 'avx2' /proc/cpuinfo && grep -q 'fma' /proc/cpuinfo; then
 
   mkdir -p "${WORK}/x86_64_v3_mlp"
   (cd "${WORK}/x86_64_v3_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native -O3 -mcpu=x86-64-v3 -ffp-contract=on >c.out 2>c.err)
-  objdump -d "${WORK}/x86_64_v3_mlp/29_constant_transpose_packing_and_mlp" > "${WORK}/x86_64_v3_mlp/disasm.txt"
+  "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/x86_64_v3_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/x86_64_v3_mlp/disasm.txt"
   grep -Eq 'vfmadd.*%ymm' "${WORK}/x86_64_v3_mlp/disasm.txt" || { echo "FAIL: expected 256-bit vfmadd on %ymm for -mcpu=x86-64-v3 -ffp-contract=on" >&2; exit 1; }
   echo "PASS -O3 -mcpu=x86-64-v3 -ffp-contract=on emits 256-bit AVX2 FMA instructions"
 
   mkdir -p "${WORK}/fast_fma_mlp"
   (cd "${WORK}/fast_fma_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native -O3 -mcpu=native -ffp-contract=fast >c.out 2>c.err)
-  objdump -d "${WORK}/fast_fma_mlp/29_constant_transpose_packing_and_mlp" > "${WORK}/fast_fma_mlp/disasm.txt"
+  "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/fast_fma_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/fast_fma_mlp/disasm.txt"
   grep -Eq 'vfmadd.*%ymm' "${WORK}/fast_fma_mlp/disasm.txt" || { echo "FAIL: expected 256-bit vfmadd on %ymm for -mcpu=native -ffp-contract=fast" >&2; exit 1; }
   echo "PASS -O3 -mcpu=native -ffp-contract=fast emits 256-bit AVX2 FMA instructions"
 
   mkdir -p "${WORK}/nofma_mlp"
   (cd "${WORK}/nofma_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native -O3 -mcpu=x86-64-v3 -ffp-contract=off >c.out 2>c.err)
-  objdump -d "${WORK}/nofma_mlp/29_constant_transpose_packing_and_mlp" > "${WORK}/nofma_mlp/disasm.txt"
+  "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/nofma_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/nofma_mlp/disasm.txt"
   if grep -Eq 'vfn?m(add|sub)' "${WORK}/nofma_mlp/disasm.txt"; then
     echo "FAIL: unexpected FMA instruction under -ffp-contract=off" >&2
     exit 1

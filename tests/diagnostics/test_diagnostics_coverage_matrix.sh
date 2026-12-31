@@ -63,7 +63,7 @@ expect_warning() {
 expect_failure parser SHD2001 tests/parser/invalid/missing_semicolon.short run "syntax error"
 expect_failure semantic SHD3001 tests/diagnostics/fixtures/break_outside_loop.short run "break outside loop"
 expect_warning ai SHD4007 tests/diagnostics/fixtures/ai_incompatible_backend_warning.short run "is not compatible with format onnx"
-expect_failure ai SHD4014 tests/semantic/invalid/ai_shape_mismatch.short run "infer input tensor shape"
+expect_failure ai SHD4014 tests/semantic/invalid/ai_shape_mismatch.short run "infer input tensor sample shape"
 expect_failure greenai SHD5001 tests/diagnostics/fixtures/greenai_missing_functional_unit.short run "missing functional_unit"
 expect_failure semantic SHD3023 tests/semantic/functions_control/undefined_function.short compile "undefined function: missing"
 expect_failure semantic SHD3024 tests/enterprise/invalid_enterprise_syntax.enterprise.short enterprise-check "first declaration must be"

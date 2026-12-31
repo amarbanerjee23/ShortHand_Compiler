@@ -1,6 +1,7 @@
 #ifndef _astInterpretVisitor_H
 #define _astInterpretVisitor_H
 
+#include "../ai_runtime/AI_Types.h"
 #include "../ast/AST.h"
 
 #include <cstddef>
@@ -21,6 +22,20 @@ private:
         IntValue int_value = 0;
         double float_value = 0.0;
         std::string string_value;
+        std::string composite_name;
+        CompositeTypeKind composite_kind = CompositeTypeKind::Record;
+        IntValue tag = 0;
+        std::vector<RuntimeValue> fields;
+        std::string slice_owner;
+        IntValue slice_offset = 0;
+        IntValue slice_length = 0;
+
+        static RuntimeValue makeInt(IntValue v) {
+            RuntimeValue rv;
+            rv.type = ShortType::Int;
+            rv.int_value = v;
+            return rv;
+        }
     };
 
     struct Frame {
@@ -39,9 +54,10 @@ private:
     std::vector<Frame> frames;
     std::map<std::string, AST_FUNCTION_RULE *> functions;
     std::map<AST_FUNCTION_RULE *, std::string> function_sources;
+    std::map<std::string, AST_COMPOSITE_TYPE_DECLARATION> composite_types;
     std::map<std::string, ModelDeclarationData> aiModels;
     std::map<std::string, TensorDeclarationData> aiTensors;
-    std::map<std::string, std::vector<float>> tensorValues;
+    std::map<std::string, shorthand::ai::TensorBuffer> tensorValues;
 
     std::string entry_source;
     std::string active_source;
@@ -62,6 +78,10 @@ private:
     void initializeDeclarations(AST_DATA_DECLARATION_BLOCK *decl_block);
     void registerFunctions(AST_FUNCTION_LIST_RULE *functions, const std::string &source_path);
     static RuntimeValue defaultValue(ShortType type);
+    RuntimeValue defaultCompositeValue(const std::string &composite_name) const;
+    RuntimeValue constructSlice(const void *node, const std::string &composite_name,
+                                const std::string &owner_symbol, AST_EXPRESSION_RULE *offset_expr,
+                                AST_EXPRESSION_RULE *length_expr);
     static bool truthy(const RuntimeValue &value);
     RuntimeValue evaluate(AST_EXPRESSION_RULE *expression);
     bool readScalar(const std::string &name, RuntimeValue &value) const;
@@ -109,6 +129,7 @@ public:
     int visit(AST_GREENAI_MEASUREMENT *);
     int visit(AST_C3ECO_DECLARATION *);
     int visit(AST_INFER_STATEMENT *);
+    int visit(AST_LOAD_TENSOR_STATEMENT *);
     int visit(AST_CONTINUE *);
     int visit(AST_RETURN_STATEMENT *);
 
@@ -117,11 +138,13 @@ public:
 
     int visit(AST_SIMPLE_VARIABLE * variable_single_int);
     int visit(AST_ARRAY_VARIABLE * variable_array_int);
+    int visit(AST_MEMBER_VARIABLE *member_variable);
     int visit(AST_LITERAL * int_literal);
     int visit(AST_STRING_LITERAL * string_literal);
     int visit(AST_BOOL_LITERAL *);
     int visit(AST_FLOAT_LITERAL *);
     int visit(AST_FUNCTION_CALL_EXPRESSION *);
+    int visit(AST_MEMBER_CALL_EXPRESSION *);
 };
 
 #endif
