@@ -11,6 +11,12 @@ exe_suffix = '.exe' if (platform.system() == 'Windows' or platform.system().star
 sys.path.insert(0, str(root / 'scripts'))
 from create_digit_application_fixture import create, read_split
 flags = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('SHORTHAND_MLIR_SANITIZERS') == 'ON' else []
+if exe_suffix:
+    flags.append('-fuse-ld=lld')
+elif sys.platform == 'darwin':
+    darwin_sdk = os.environ.get('SDKROOT') or subprocess.check_output(['xcrun', '--show-sdk-path'], text=True, timeout=20).strip()
+    if darwin_sdk:
+        flags.extend(['-isysroot', darwin_sdk])
 def run(*args, stdin=None):
     r = subprocess.run(list(map(str, args)), input=stdin, text=True, capture_output=True, timeout=120,
                        env=dict(os.environ, ORT_DISABLE_TELEMETRY='1'), check=False)

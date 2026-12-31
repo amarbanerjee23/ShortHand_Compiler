@@ -24,6 +24,14 @@ else:
 env["ORT_DISABLE_TELEMETRY"] = "1"
 flags = (["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
          if os.environ.get("SHORTHAND_MLIR_SANITIZERS") == "ON" else [])
+if is_windows:
+    flags.append("-fuse-ld=lld")
+elif is_darwin:
+    darwin_sdk = os.environ.get("SDKROOT") or subprocess.check_output(
+        ["xcrun", "--show-sdk-path"], text=True, timeout=20
+    ).strip()
+    if darwin_sdk:
+        flags.extend(["-isysroot", darwin_sdk])
 checks = 0
 
 

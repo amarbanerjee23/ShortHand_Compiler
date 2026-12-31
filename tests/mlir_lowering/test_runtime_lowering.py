@@ -20,6 +20,12 @@ elif is_darwin:
 else:
     env["LD_LIBRARY_PATH"]=str(sdk/"lib")+":"+env.get("LD_LIBRARY_PATH","")
 flags=["-fsanitize=address,undefined","-fno-omit-frame-pointer"] if os.environ.get("SHORTHAND_MLIR_SANITIZERS")=="ON" else []
+if is_windows:
+    flags.append("-fuse-ld=lld")
+elif is_darwin:
+    darwin_sdk=os.environ.get("SDKROOT") or subprocess.check_output(["xcrun","--show-sdk-path"],text=True,timeout=20).strip()
+    if darwin_sdk:
+        flags.extend(["-isysroot",darwin_sdk])
 def run(*args,success=True):
     r=subprocess.run(list(map(str,args)),text=True,capture_output=True,env=env,timeout=90,check=False)
     assert (r.returncode==0)==success and r.returncode>=0,(args,r.returncode,r.stderr)

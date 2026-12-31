@@ -206,7 +206,14 @@ if os.name == 'nt':
     create_link = kernel.CreateSymbolicLinkW
     create_link.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
     create_link.restype = ctypes.c_ubyte
-    assert create_link(str(path), str(good / '0-native.json'), 2), ctypes.get_last_error()
+    created = create_link(str(path), str(good / '0-native.json'), 2) or create_link(
+        str(path), str(good / '0-native.json'), 0
+    )
+    assert created, ctypes.get_last_error()
+    attributes = kernel.GetFileAttributesW
+    attributes.argtypes = [wintypes.LPCWSTR]
+    attributes.restype = wintypes.DWORD
+    assert attributes(str(path)) != 0xFFFFFFFF and (attributes(str(path)) & 0x400)
 else:
     path.symlink_to(good / '0-native.json')
 expect_failure(lambda: assess(symlink))

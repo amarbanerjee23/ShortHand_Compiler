@@ -108,6 +108,14 @@ def compile_and_run_all(work, name, code, expected="", stdin_text=None, error=No
     if sdk is not None:
         link_libs += ["-L", sdk / "lib", "-lonnxruntime"]
     link_libs += ["-pthread"]
+    if is_windows:
+        link_libs.append("-fuse-ld=lld")
+    elif is_darwin:
+        darwin_sdk = os.environ.get("SDKROOT") or subprocess.check_output(
+            ["xcrun", "--show-sdk-path"], text=True, timeout=20
+        ).strip()
+        if darwin_sdk:
+            link_libs.extend(["-isysroot", darwin_sdk])
 
     for mode, suffix in modes:
         ir = work / f"{name}{suffix}"
