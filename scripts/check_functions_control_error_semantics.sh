@@ -8,7 +8,7 @@ INVOCATION_DIR="${PWD}"
 
 anchor_invocation_path() {
   case "$1" in
-    /*) printf '%s\n' "$1" ;;
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) printf '%s\n' "$1" ;;
     *) printf '%s/%s\n' "${INVOCATION_DIR}" "$1" ;;
   esac
 }
@@ -36,13 +36,42 @@ fail_case() {
   return 1
 }
 
-for command in "${CXX_BIN}" timeout lli llc clang++ bison flex; do
+EXE_SUFFIX=""
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+esac
+
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  else
+    python3 -c '
+import subprocess, sys
+secs = int(sys.argv[1])
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=secs).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "${secs}" "$@"
+  fi
+}
+
+for command in "${CXX_BIN}" lli llc clang++ bison flex; do
   command -v "${command}" >/dev/null 2>&1 || {
     write_failure infrastructure "${command}" "required tool missing"
     echo "error: beta-0.5 control-flow gate requires ${command}" >&2
     exit 1
   }
 done
+if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  write_failure infrastructure timeout "required timeout or python3 tool missing"
+  echo "error: beta-0.5 control-flow gate requires timeout, gtimeout, or python3" >&2
+  exit 1
+fi
 
 for file in \
   "${MATRIX}" \
@@ -58,7 +87,7 @@ for file in \
   "${FIXTURE_DIR}/void_value.short" \
   "${FIXTURE_DIR}/undefined_function.short" \
   "${FIXTURE_DIR}/argument_type.short"; do
-  [[ -s "${file}" ]] || { write_failure infrastructure fixture "missing ${file#${ROOT_DIR}/}"; exit 1; }
+  [[ -s "${file}" ]] || { write_failure infrastructure fixture "missing ${file#"${ROOT_DIR}/"}"; exit 1; }
 done
 
 awk -F '\t' '
@@ -82,7 +111,7 @@ cmp -s "${WORK_DIR}/ids" "${WORK_DIR}/unique-ids" || {
   exit 1
 }
 
-while IFS=$'\t' read -r id area source anchor fixture expectation rationale; do
+while IFS=$'\t' read -r id _area source anchor fixture _expectation _rationale; do
   [[ "${id}" == "id" ]] && continue
   case "${source}" in
     parser) source_file="${SRC_DIR}/scanner_parser/parser.yy" ;;
@@ -144,7 +173,7 @@ if [[ ! -f "${RUNTIME_LIB}" ]]; then
 fi
 
 run_interpreter() {
-  timeout --signal=TERM --kill-after=2 20 "${SHORT}" "$1" run >"$2" 2>"$2.err" || {
+  run_with_timeout 20 "${SHORT}" "$1" run >"$2" 2>"$2.err" || {
     cat "$2.err" >&2 || true
     fail_case functions_control interpreter "expected successful execution"
   }
@@ -157,8 +186,8 @@ run_lli() {
   mkdir -p "${run_dir}"
   (
     cd "${run_dir}"
-    timeout --signal=TERM --kill-after=2 25 "${SHORT}" "${fixture}" compile-bc >compile.out 2>compile.err
-    timeout --signal=TERM --kill-after=2 20 lli functions_control.bc >"${output}" 2>"${output}.err"
+    run_with_timeout 25 "${SHORT}" "${fixture}" compile-bc >compile.out 2>compile.err
+    run_with_timeout 20 lli functions_control.bc >"${output}" 2>"${output}.err"
   ) || {
     cat "${run_dir}/compile.err" >&2 2>/dev/null || true
     cat "${output}.err" >&2 2>/dev/null || true
@@ -173,9 +202,9 @@ run_native() {
   mkdir -p "${run_dir}"
   (
     cd "${run_dir}"
-    SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" timeout --signal=TERM --kill-after=2 35 \
+    SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 35 \
       "${SHORT}" "${fixture}" compile-native >compile.out 2>compile.err
-    timeout --signal=TERM --kill-after=2 20 ./functions_control >"${output}" 2>"${output}.err"
+    run_with_timeout 20 "./functions_control${EXE_SUFFIX}" >"${output}" 2>"${output}.err"
   ) || {
     cat "${run_dir}/compile.err" >&2 2>/dev/null || true
     cat "${output}.err" >&2 2>/dev/null || true
@@ -204,7 +233,7 @@ expect_semantic_failure() {
   case_name="$(basename "${fixture}" .short)"
   for mode in run compile-bc compile-native; do
     local prefix="${WORK_DIR}/${case_name}.${mode}"
-    if SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" timeout --signal=TERM --kill-after=2 20 \
+    if SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 20 \
          "${SHORT}" "${fixture}" "${mode}" >"${prefix}.out" 2>"${prefix}.err"; then
       fail_case "${case_name}" "${mode}" "semantic-negative program unexpectedly succeeded"
       return 1

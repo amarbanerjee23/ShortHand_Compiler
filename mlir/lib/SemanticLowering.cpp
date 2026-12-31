@@ -92,7 +92,13 @@ struct Generator {
         case sir::ElementType::BFloat16:return b.getBF16Type();
         case sir::ElementType::Int4:return b.getIntegerType(4);
         case sir::ElementType::Int8:return b.getI8Type();
+        case sir::ElementType::UInt8:
+            return b.getI8Type();
         case sir::ElementType::Int32:return b.getI32Type();
+        case sir::ElementType::Int64:
+            return b.getI64Type();
+        case sir::ElementType::Bool:
+            return b.getI1Type();
         default:return {};
         }
     }
@@ -114,7 +120,8 @@ struct Generator {
         b.create<LLVM::ReturnOp>(c.loc,zero(t));
     }
     LLVM::LLVMFuncOp ensureStdinGetc() {
-        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_stdin_getc")) return existing;
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_stdin_getc"))
+            return existing;
         constexpr int64_t kBufSize = 65536;
         auto bufTy = LLVM::LLVMArrayType::get(b.getI8Type(), kBufSize);
         if (!module->lookupSymbol("__sh_stdin_buf")) {
@@ -124,13 +131,15 @@ struct Generator {
         }
         OpBuilder::InsertionGuard guard(b);
         b.setInsertionPointToEnd(module->getBody());
-        auto fn = b.create<LLVM::LLVMFuncOp>(
-            c.loc, "__sh_stdin_getc", LLVM::LLVMFunctionType::get(b.getI32Type(), {}, false),
-            LLVM::Linkage::Internal);
+        auto fn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_stdin_getc",
+                                             LLVM::LLVMFunctionType::get(b.getI32Type(), {}, false),
+                                             LLVM::Linkage::Internal);
         auto *entry = c.entryBlock(fn);
         auto *hit = new Block, *refill = new Block, *eof = new Block, *ok = new Block;
-        fn.getBody().push_back(hit); fn.getBody().push_back(refill);
-        fn.getBody().push_back(eof); fn.getBody().push_back(ok);
+        fn.getBody().push_back(hit);
+        fn.getBody().push_back(refill);
+        fn.getBody().push_back(eof);
+        fn.getBody().push_back(ok);
 
         auto bufGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_buf");
         auto posGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdin_pos");
@@ -141,7 +150,8 @@ struct Generator {
         Value lenPtr = b.create<LLVM::AddressOfOp>(c.loc, lenGv);
         Value pos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
         Value len = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), lenPtr);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, pos, len), hit, refill);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, pos, len), hit, refill);
 
         b.setInsertionPointToStart(hit);
         Value bufPtr = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
@@ -152,26 +162,34 @@ struct Generator {
 
         b.setInsertionPointToStart(refill);
         Value bufBase = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
-        Value nRead = c.call("read", b.getI64Type(), {c.integer(0), bufBase, c.integer(kBufSize, 64)}).getResult();
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, nRead, c.integer(0, 64)), eof, ok);
+        Value nRead =
+            c.call("read", b.getI64Type(), {c.integer(0), bufBase, c.integer(kBufSize, 64)})
+                .getResult();
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, nRead, c.integer(0, 64)),
+            eof, ok);
 
         b.setInsertionPointToStart(eof);
         b.create<LLVM::ReturnOp>(c.loc, c.integer(-1));
 
         b.setInsertionPointToStart(ok);
-        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI32Type(), nRead), lenPtr);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI32Type(), nRead),
+                                lenPtr);
         b.create<LLVM::StoreOp>(c.loc, c.integer(1), posPtr);
         Value firstCh = b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), bufBase);
-        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), firstCh)));
+        b.create<LLVM::ReturnOp>(c.loc,
+                                 Value(b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), firstCh)));
         return fn;
     }
     LLVM::LLVMFuncOp ensureFastReadI32() {
-        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_read_i32")) return existing;
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_read_i32"))
+            return existing;
         auto getcFn = ensureStdinGetc();
         OpBuilder::InsertionGuard guard(b);
         b.setInsertionPointToEnd(module->getBody());
         auto fn = b.create<LLVM::LLVMFuncOp>(
-            c.loc, "__sh_read_i32", LLVM::LLVMFunctionType::get(b.getI32Type(), {b.getI32Type()}, false),
+            c.loc, "__sh_read_i32",
+            LLVM::LLVMFunctionType::get(b.getI32Type(), {b.getI32Type()}, false),
             LLVM::Linkage::Internal);
         auto *entry = c.entryBlock(fn);
         Value defArg = entry->getArgument(0);
@@ -194,21 +212,27 @@ struct Generator {
         b.setInsertionPointToStart(wsLoop);
         Value chWs = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
         b.create<LLVM::StoreOp>(c.loc, chWs, cSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, chWs, c.integer(0)), eof, wsCheck);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, chWs, c.integer(0)), eof,
+            wsCheck);
 
         b.setInsertionPointToStart(eof);
         b.create<LLVM::ReturnOp>(c.loc, defArg);
 
         b.setInsertionPointToStart(wsCheck);
         Value chChk = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chChk, c.integer(32)), wsLoop, signCheck);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chChk, c.integer(32)),
+            wsLoop, signCheck);
 
         b.setInsertionPointToStart(signCheck);
         Value chSgn = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
-        Value isMinus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(45));
+        Value isMinus =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(45));
         Value isPlus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(43));
         b.create<LLVM::StoreOp>(c.loc, isMinus, negSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::OrOp>(c.loc, isMinus, isPlus), signAdv, digLoop);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::OrOp>(c.loc, isMinus, isPlus), signAdv,
+                                 digLoop);
 
         b.setInsertionPointToStart(signAdv);
         Value chAfter = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
@@ -218,11 +242,14 @@ struct Generator {
         b.setInsertionPointToStart(digLoop);
         Value chCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
         Value dig = b.create<LLVM::SubOp>(c.loc, chCur, c.integer(48));
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, dig, c.integer(10)), digBody, done);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, dig, c.integer(10)),
+            digBody, done);
 
         b.setInsertionPointToStart(digBody);
         Value accCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), accSlot);
-        Value accNext = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, accCur, c.integer(10)), dig);
+        Value accNext =
+            b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, accCur, c.integer(10)), dig);
         b.create<LLVM::StoreOp>(c.loc, accNext, accSlot);
         Value cntCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cntSlot);
         b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, cntCur, c.integer(1)), cntSlot);
@@ -232,16 +259,19 @@ struct Generator {
 
         b.setInsertionPointToStart(done);
         Value cntFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cntSlot);
-        Value hasDigs = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, cntFin, c.integer(0));
+        Value hasDigs =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, cntFin, c.integer(0));
         Value accFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), accSlot);
         Value isNegFin = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), negSlot);
         Value negAcc = b.create<LLVM::SubOp>(c.loc, c.integer(0), accFin);
         Value signedVal = b.create<LLVM::SelectOp>(c.loc, isNegFin, negAcc, accFin);
-        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::SelectOp>(c.loc, hasDigs, signedVal, defArg)));
+        b.create<LLVM::ReturnOp>(
+            c.loc, Value(b.create<LLVM::SelectOp>(c.loc, hasDigs, signedVal, defArg)));
         return fn;
     }
     LLVM::LLVMFuncOp ensureFastReadF64() {
-        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_read_f64")) return existing;
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_read_f64"))
+            return existing;
         auto getcFn = ensureStdinGetc();
         OpBuilder::InsertionGuard guard(b);
         auto pow10Ty = LLVM::LLVMArrayType::get(b.getF64Type(), 10);
@@ -249,13 +279,16 @@ struct Generator {
         if (!pow10Gv) {
             b.setInsertionPointToEnd(module->getBody());
             SmallVector<double> p10{1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9};
-            auto dense = DenseElementsAttr::get(RankedTensorType::get({10}, b.getF64Type()), ArrayRef<double>(p10));
-            pow10Gv = b.create<LLVM::GlobalOp>(c.loc, pow10Ty, true, LLVM::Linkage::Private, "__sh_pow10_table", dense);
+            auto dense = DenseElementsAttr::get(RankedTensorType::get({10}, b.getF64Type()),
+                                                ArrayRef<double>(p10));
+            pow10Gv = b.create<LLVM::GlobalOp>(c.loc, pow10Ty, true, LLVM::Linkage::Private,
+                                               "__sh_pow10_table", dense);
         }
 
         b.setInsertionPointToEnd(module->getBody());
         auto fnType = LLVM::LLVMFunctionType::get(b.getF64Type(), {b.getF64Type()}, false);
-        auto slowFn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_read_f64_slow", fnType, LLVM::Linkage::Internal);
+        auto slowFn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_read_f64_slow", fnType,
+                                                 LLVM::Linkage::Internal);
         auto *entry = c.entryBlock(slowFn);
         Value defArg = entry->getArgument(0);
         auto *wsLoop = new Block, *wsCheck = new Block, *eof = new Block;
@@ -264,9 +297,9 @@ struct Generator {
         auto *digitBb = new Block, *fracInc = new Block, *nonDigit = new Block;
         auto *dotBb = new Block, *otherChar = new Block, *nextChar = new Block;
         auto *finishCheck = new Block, *fastPath = new Block, *strtodBb = new Block;
-        for (Block *bb : {wsLoop, wsCheck, eof, signCheck, signAdv, parseLoop, bufStore, bufOverflow,
-                          charDispatch, digitBb, fracInc, nonDigit, dotBb, otherChar, nextChar,
-                          finishCheck, fastPath, strtodBb})
+        for (Block *bb : {wsLoop, wsCheck, eof, signCheck, signAdv, parseLoop, bufStore,
+                          bufOverflow, charDispatch, digitBb, fracInc, nonDigit, dotBb, otherChar,
+                          nextChar, finishCheck, fastPath, strtodBb})
             slowFn.getBody().push_back(bb);
 
         auto bufArrTy = LLVM::LLVMArrayType::get(b.getI8Type(), 64);
@@ -277,7 +310,8 @@ struct Generator {
         Value sigSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
         Value totSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
         Value fracSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
-        Value inFracSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
+        Value inFracSlot =
+            b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
         Value fbSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI1Type(), c.integer(1, 64));
         Value lenSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
         Value bufSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), bufArrTy, c.integer(1, 64));
@@ -294,21 +328,27 @@ struct Generator {
         b.setInsertionPointToStart(wsLoop);
         Value chWs = b.create<LLVM::CallOp>(c.loc, getcFn, ValueRange{}).getResult();
         b.create<LLVM::StoreOp>(c.loc, chWs, cSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, chWs, c.integer(0)), eof, wsCheck);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, chWs, c.integer(0)), eof,
+            wsCheck);
 
         b.setInsertionPointToStart(eof);
         b.create<LLVM::ReturnOp>(c.loc, defArg);
 
         b.setInsertionPointToStart(wsCheck);
         Value chChk = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chChk, c.integer(32)), wsLoop, signCheck);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chChk, c.integer(32)),
+            wsLoop, signCheck);
 
         b.setInsertionPointToStart(signCheck);
         Value chSgn = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
-        Value isMinus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(45));
+        Value isMinus =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(45));
         Value isPlus = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chSgn, c.integer(43));
         b.create<LLVM::StoreOp>(c.loc, isMinus, negSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::OrOp>(c.loc, isMinus, isPlus), signAdv, parseLoop);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::OrOp>(c.loc, isMinus, isPlus), signAdv,
+                                 parseLoop);
 
         b.setInsertionPointToStart(signAdv);
         b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), chSgn),
@@ -320,12 +360,15 @@ struct Generator {
 
         b.setInsertionPointToStart(parseLoop);
         Value chCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), cSlot);
-        Value isDelim = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chCur, c.integer(32));
+        Value isDelim =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, chCur, c.integer(32));
         Value lenCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), lenSlot);
         b.create<LLVM::CondBrOp>(c.loc, isDelim, finishCheck, bufStore);
 
         b.setInsertionPointToStart(bufStore);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, lenCur, c.integer(62)), charDispatch, bufOverflow);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, lenCur, c.integer(62)),
+            charDispatch, bufOverflow);
 
         b.setInsertionPointToStart(bufOverflow);
         b.create<LLVM::StoreOp>(c.loc, c.integer(1, 1), fbSlot);
@@ -336,7 +379,9 @@ struct Generator {
                                 c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, lenCur}));
         b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, lenCur, c.integer(1)), lenSlot);
         Value dig = b.create<LLVM::SubOp>(c.loc, chCur, c.integer(48));
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, dig, c.integer(10)), digitBb, nonDigit);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, dig, c.integer(10)),
+            digitBb, nonDigit);
 
         b.setInsertionPointToStart(digitBb);
         Value totCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), totSlot);
@@ -344,27 +389,34 @@ struct Generator {
         Value d64 = b.create<LLVM::ZExtOp>(c.loc, b.getI64Type(), dig);
         Value mantCur = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), mantSlot);
         Value sigCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sigSlot);
-        Value incSig = b.create<LLVM::OrOp>(c.loc,
+        Value incSig = b.create<LLVM::OrOp>(
+            c.loc,
             b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, mantCur, c.integer(0, 64)),
             b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, d64, c.integer(0, 64)));
-        Value sigNext = b.create<LLVM::SelectOp>(c.loc, incSig, b.create<LLVM::AddOp>(c.loc, sigCur, c.integer(1)), sigCur);
+        Value sigNext = b.create<LLVM::SelectOp>(
+            c.loc, incSig, b.create<LLVM::AddOp>(c.loc, sigCur, c.integer(1)), sigCur);
         b.create<LLVM::StoreOp>(c.loc, sigNext, sigSlot);
-        Value sigFits = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, sigNext, c.integer(18));
-        Value mantMul = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, mantCur, c.integer(10, 64)), d64);
-        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::SelectOp>(c.loc, sigFits, mantMul, mantCur), mantSlot);
+        Value sigFits =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, sigNext, c.integer(18));
+        Value mantMul = b.create<LLVM::AddOp>(
+            c.loc, b.create<LLVM::MulOp>(c.loc, mantCur, c.integer(10, 64)), d64);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::SelectOp>(c.loc, sigFits, mantMul, mantCur),
+                                mantSlot);
         Value inFrac = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), inFracSlot);
         b.create<LLVM::CondBrOp>(c.loc, inFrac, fracInc, nextChar);
 
         b.setInsertionPointToStart(fracInc);
         Value fracCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), fracSlot);
-        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, fracCur, c.integer(1)), fracSlot);
+        b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, fracCur, c.integer(1)),
+                                fracSlot);
         b.create<LLVM::BrOp>(c.loc, ValueRange{}, nextChar);
 
         b.setInsertionPointToStart(nonDigit);
         Value isDot = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, chCur, c.integer(46));
         Value alreadyFrac = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), inFracSlot);
         Value notFrac = b.create<LLVM::XOrOp>(c.loc, alreadyFrac, c.integer(1, 1));
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::AndOp>(c.loc, isDot, notFrac), dotBb, otherChar);
+        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::AndOp>(c.loc, isDot, notFrac), dotBb,
+                                 otherChar);
 
         b.setInsertionPointToStart(dotBb);
         b.create<LLVM::StoreOp>(c.loc, c.integer(1, 1), inFracSlot);
@@ -385,9 +437,11 @@ struct Generator {
         Value totFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), totSlot);
         Value sigFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sigSlot);
         Value fracFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), fracSlot);
-        Value ok1 = b.create<LLVM::AndOp>(c.loc, notFb, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, totFin, c.integer(0)));
-        Value ok2 = b.create<LLVM::AndOp>(c.loc,
-            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, sigFin, c.integer(15)),
+        Value ok1 = b.create<LLVM::AndOp>(
+            c.loc, notFb,
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, totFin, c.integer(0)));
+        Value ok2 = b.create<LLVM::AndOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, sigFin, c.integer(15)),
             b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sle, fracFin, c.integer(9)));
         b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::AndOp>(c.loc, ok1, ok2), fastPath, strtodBb);
 
@@ -395,23 +449,29 @@ struct Generator {
         Value mantFin = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), mantSlot);
         Value fpMant = b.create<LLVM::UIToFPOp>(c.loc, b.getF64Type(), mantFin);
         Value p10Addr = b.create<LLVM::AddressOfOp>(c.loc, pow10Gv);
-        Value scale = b.create<LLVM::LoadOp>(c.loc, b.getF64Type(), c.gep(pow10Ty, p10Addr, ArrayRef<LLVM::GEPArg>{0, fracFin}));
+        Value scale = b.create<LLVM::LoadOp>(
+            c.loc, b.getF64Type(), c.gep(pow10Ty, p10Addr, ArrayRef<LLVM::GEPArg>{0, fracFin}));
         Value scaled = b.create<LLVM::FDivOp>(c.loc, fpMant, scale);
         Value negFin = b.create<LLVM::LoadOp>(c.loc, b.getI1Type(), negSlot);
         Value negScaled = b.create<LLVM::FNegOp>(c.loc, scaled);
-        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::SelectOp>(c.loc, negFin, negScaled, scaled)));
+        b.create<LLVM::ReturnOp>(c.loc,
+                                 Value(b.create<LLVM::SelectOp>(c.loc, negFin, negScaled, scaled)));
 
         b.setInsertionPointToStart(strtodBb);
         Value lenFin = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), lenSlot);
-        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 8), c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, lenFin}));
+        b.create<LLVM::StoreOp>(c.loc, c.integer(0, 8),
+                                c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, lenFin}));
         Value bufBase = c.gep(bufArrTy, bufSlot, ArrayRef<LLVM::GEPArg>{0, 0});
         Value strtodRes = c.call("strtod", b.getF64Type(), {bufBase, zero(c.ptr())}).getResult();
-        Value hasAny = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, lenFin, c.integer(0));
-        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::SelectOp>(c.loc, hasAny, strtodRes, defArg)));
+        Value hasAny =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, lenFin, c.integer(0));
+        b.create<LLVM::ReturnOp>(c.loc,
+                                 Value(b.create<LLVM::SelectOp>(c.loc, hasAny, strtodRes, defArg)));
 
         // Fast inline wrapper for 1- or 2-digit non-negative integers in stdin buffer.
         b.setInsertionPointToEnd(module->getBody());
-        auto readerFn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_read_f64", fnType, LLVM::Linkage::Internal);
+        auto readerFn =
+            b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_read_f64", fnType, LLVM::Linkage::Internal);
         auto *fEntry = c.entryBlock(readerFn);
         Value fDef = fEntry->getArgument(0);
         auto *fDig0 = new Block, *fDig1 = new Block, *fDig2 = new Block;
@@ -431,21 +491,28 @@ struct Generator {
         Value pos0 = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sPosPtr);
         Value end0 = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), sLenPtr);
         Value avail = b.create<LLVM::SubOp>(c.loc, end0, pos0);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sge, avail, c.integer(3)), fDig0, fSlow);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sge, avail, c.integer(3)),
+            fDig0, fSlow);
 
         auto loadByte = [&](Value idx) -> Value {
             Value p = c.gep(stdinBufTy, sBufPtr, ArrayRef<LLVM::GEPArg>{0, idx});
-            return b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), p));
+            return b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(),
+                                          b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), p));
         };
 
         b.setInsertionPointToStart(fDig0);
         Value b0 = loadByte(pos0);
         Value d0 = b.create<LLVM::SubOp>(c.loc, b0, c.integer('0'));
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, d0, c.integer(10)), fDig1, fSlow);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, d0, c.integer(10)),
+            fDig1, fSlow);
 
         b.setInsertionPointToStart(fDig1);
         Value b1 = loadByte(b.create<LLVM::AddOp>(c.loc, pos0, c.integer(1)));
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ule, b1, c.integer(32)), fAcc1, fDig2);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ule, b1, c.integer(32)),
+            fAcc1, fDig2);
 
         b.setInsertionPointToStart(fAcc1);
         b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, pos0, c.integer(2)), sPosPtr);
@@ -454,15 +521,17 @@ struct Generator {
         b.setInsertionPointToStart(fDig2);
         Value d1 = b.create<LLVM::SubOp>(c.loc, b1, c.integer('0'));
         Value b2 = loadByte(b.create<LLVM::AddOp>(c.loc, pos0, c.integer(2)));
-        Value okTwo = b.create<LLVM::AndOp>(c.loc,
-            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, d1, c.integer(10)),
+        Value okTwo = b.create<LLVM::AndOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ult, d1, c.integer(10)),
             b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ule, b2, c.integer(32)));
         b.create<LLVM::CondBrOp>(c.loc, okTwo, fAcc2, fSlow);
 
         b.setInsertionPointToStart(fAcc2);
-        Value val2 = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, d0, c.integer(10)), d1);
+        Value val2 =
+            b.create<LLVM::AddOp>(c.loc, b.create<LLVM::MulOp>(c.loc, d0, c.integer(10)), d1);
         b.create<LLVM::StoreOp>(c.loc, b.create<LLVM::AddOp>(c.loc, pos0, c.integer(3)), sPosPtr);
-        b.create<LLVM::ReturnOp>(c.loc, Value(b.create<LLVM::UIToFPOp>(c.loc, b.getF64Type(), val2)));
+        b.create<LLVM::ReturnOp>(c.loc,
+                                 Value(b.create<LLVM::UIToFPOp>(c.loc, b.getF64Type(), val2)));
 
         b.setInsertionPointToStart(fSlow);
         Value slowVal = b.create<LLVM::CallOp>(c.loc, slowFn, ValueRange{fDef}).getResult();
@@ -470,7 +539,8 @@ struct Generator {
         return readerFn;
     }
     LLVM::LLVMFuncOp ensureFlushStdout() {
-        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_flush_stdout")) return existing;
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_flush_stdout"))
+            return existing;
         constexpr int64_t kStdoutBufSize = 4096;
         auto bufTy = LLVM::LLVMArrayType::get(b.getI8Type(), kStdoutBufSize);
         if (!module->lookupSymbol("__sh_stdout_buf")) {
@@ -479,9 +549,9 @@ struct Generator {
         }
         OpBuilder::InsertionGuard guard(b);
         b.setInsertionPointToEnd(module->getBody());
-        auto fn = b.create<LLVM::LLVMFuncOp>(
-            c.loc, "__sh_flush_stdout", LLVM::LLVMFunctionType::get(c.voidTy(), {}, false),
-            LLVM::Linkage::Internal);
+        auto fn = b.create<LLVM::LLVMFuncOp>(c.loc, "__sh_flush_stdout",
+                                             LLVM::LLVMFunctionType::get(c.voidTy(), {}, false),
+                                             LLVM::Linkage::Internal);
         auto *entry = c.entryBlock(fn);
         auto *flushBody = new Block, *loopCond = new Block, *loopBody = new Block;
         auto *loopDone = new Block, *done = new Block;
@@ -492,10 +562,13 @@ struct Generator {
         auto posGv = module->lookupSymbol<LLVM::GlobalOp>("__sh_stdout_pos");
 
         b.setInsertionPointToStart(entry);
-        Value writtenSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI64Type(), c.integer(1, 64));
+        Value writtenSlot =
+            b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI64Type(), c.integer(1, 64));
         Value posPtr = b.create<LLVM::AddressOfOp>(c.loc, posGv);
         Value pos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, pos, c.integer(0)), flushBody, done);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, pos, c.integer(0)),
+            flushBody, done);
 
         b.setInsertionPointToStart(flushBody);
         c.call("fflush", b.getI32Type(), {zero(c.ptr())});
@@ -506,7 +579,9 @@ struct Generator {
         b.setInsertionPointToStart(loopCond);
         Value written = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), writtenSlot);
         Value rem = b.create<LLVM::SubOp>(c.loc, pos64, written);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, rem, c.integer(0, 64)), loopBody, loopDone);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, rem, c.integer(0, 64)),
+            loopBody, loopDone);
 
         b.setInsertionPointToStart(loopBody);
         Value bufPtr = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
@@ -514,7 +589,9 @@ struct Generator {
         Value nw = c.call("write", b.getI64Type(), {c.integer(1), ptr, rem}).getResult();
         Value nextWritten = b.create<LLVM::AddOp>(c.loc, written, nw);
         b.create<LLVM::StoreOp>(c.loc, nextWritten, writtenSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, nw, c.integer(0, 64)), loopCond, loopDone);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, nw, c.integer(0, 64)),
+            loopCond, loopDone);
 
         b.setInsertionPointToStart(loopDone);
         b.create<LLVM::StoreOp>(c.loc, c.integer(0), posPtr);
@@ -525,7 +602,8 @@ struct Generator {
         return fn;
     }
     LLVM::LLVMFuncOp ensureFastPrintI32() {
-        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_print_i32")) return existing;
+        if (auto existing = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_print_i32"))
+            return existing;
         auto flushFn = ensureFlushStdout();
         OpBuilder::InsertionGuard guard(b);
         b.setInsertionPointToEnd(module->getBody());
@@ -549,10 +627,13 @@ struct Generator {
         Value tmp = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), tmpTy, c.integer(1, 64));
         Value magSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI64Type(), c.integer(1, 64));
         Value dlenSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
-        Value outPosSlot = b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
+        Value outPosSlot =
+            b.create<LLVM::AllocaOp>(c.loc, c.ptr(), b.getI32Type(), c.integer(1, 64));
         Value posPtr = b.create<LLVM::AddressOfOp>(c.loc, posGv);
         Value pos0 = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, pos0, c.integer(4060)), doFlush, afterFlush);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, pos0, c.integer(4060)),
+            doFlush, afterFlush);
 
         b.setInsertionPointToStart(doFlush);
         b.create<LLVM::CallOp>(c.loc, flushFn, ValueRange{});
@@ -562,11 +643,14 @@ struct Generator {
         Value posCur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), posPtr);
         Value bufPtr = b.create<LLVM::AddressOfOp>(c.loc, bufGv);
         Value val64 = b.create<LLVM::SExtOp>(c.loc, b.getI64Type(), valArg);
-        Value isNeg = b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, val64, c.integer(0, 64));
+        Value isNeg =
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::slt, val64, c.integer(0, 64));
         Value negV = b.create<LLVM::SubOp>(c.loc, c.integer(0, 64), val64);
         Value mag0 = b.create<LLVM::SelectOp>(c.loc, isNeg, negV, val64);
-        b.create<LLVM::StoreOp>(c.loc, c.integer(45, 8), c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, posCur}));
-        Value startPos = b.create<LLVM::AddOp>(c.loc, posCur, b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), isNeg));
+        b.create<LLVM::StoreOp>(c.loc, c.integer(45, 8),
+                                c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, posCur}));
+        Value startPos = b.create<LLVM::AddOp>(
+            c.loc, posCur, b.create<LLVM::ZExtOp>(c.loc, b.getI32Type(), isNeg));
         b.create<LLVM::StoreOp>(c.loc, mag0, magSlot);
         b.create<LLVM::StoreOp>(c.loc, c.integer(0), dlenSlot);
         b.create<LLVM::StoreOp>(c.loc, startPos, outPosSlot);
@@ -576,24 +660,32 @@ struct Generator {
         Value mag = b.create<LLVM::LoadOp>(c.loc, b.getI64Type(), magSlot);
         Value dlen = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), dlenSlot);
         Value rem10 = b.create<LLVM::URemOp>(c.loc, mag, c.integer(10, 64));
-        Value chDig = b.create<LLVM::AddOp>(c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), rem10), c.integer(48, 8));
+        Value chDig = b.create<LLVM::AddOp>(
+            c.loc, b.create<LLVM::TruncOp>(c.loc, b.getI8Type(), rem10), c.integer(48, 8));
         b.create<LLVM::StoreOp>(c.loc, chDig, c.gep(tmpTy, tmp, ArrayRef<LLVM::GEPArg>{0, dlen}));
         Value magNext = b.create<LLVM::UDivOp>(c.loc, mag, c.integer(10, 64));
         Value dlenNext = b.create<LLVM::AddOp>(c.loc, dlen, c.integer(1));
         b.create<LLVM::StoreOp>(c.loc, magNext, magSlot);
         b.create<LLVM::StoreOp>(c.loc, dlenNext, dlenSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, magNext, c.integer(0, 64)), digLoop, copyLoop);
+        b.create<LLVM::CondBrOp>(
+            c.loc,
+            b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::ne, magNext, c.integer(0, 64)),
+            digLoop, copyLoop);
 
         b.setInsertionPointToStart(copyLoop);
         Value remIdx = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), dlenSlot);
         Value revIdx = b.create<LLVM::SubOp>(c.loc, remIdx, c.integer(1));
         Value outPos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), outPosSlot);
-        Value dch = b.create<LLVM::LoadOp>(c.loc, b.getI8Type(), c.gep(tmpTy, tmp, ArrayRef<LLVM::GEPArg>{0, revIdx}));
-        b.create<LLVM::StoreOp>(c.loc, dch, c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, outPos}));
+        Value dch = b.create<LLVM::LoadOp>(c.loc, b.getI8Type(),
+                                           c.gep(tmpTy, tmp, ArrayRef<LLVM::GEPArg>{0, revIdx}));
+        b.create<LLVM::StoreOp>(c.loc, dch,
+                                c.gep(bufTy, bufPtr, ArrayRef<LLVM::GEPArg>{0, outPos}));
         Value outNext = b.create<LLVM::AddOp>(c.loc, outPos, c.integer(1));
         b.create<LLVM::StoreOp>(c.loc, revIdx, dlenSlot);
         b.create<LLVM::StoreOp>(c.loc, outNext, outPosSlot);
-        b.create<LLVM::CondBrOp>(c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, revIdx, c.integer(0)), copyLoop, done);
+        b.create<LLVM::CondBrOp>(
+            c.loc, b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::sgt, revIdx, c.integer(0)),
+            copyLoop, done);
 
         b.setInsertionPointToStart(done);
         Value finPos = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), outPosSlot);
@@ -626,11 +718,26 @@ struct Generator {
         auto ready=b.create<LLVM::LoadOp>(c.loc,b.getI1Type(),ptr);
         failureIf(b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::eq,ready,zero(b.getI1Type())),"SHD7004","tensor declaration has not executed");
     }
+    bool isHeapTensor(const std::string &name) const {
+        auto it = tensors.find(name);
+        return it != tensors.end() && it->second.getNumElements() > 65536;
+    }
+    Value tensorDataPtr(const std::string &name) {
+        auto addr = b.create<LLVM::AddressOfOp>(
+            c.loc, module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_" + name));
+        if (isHeapTensor(name))
+            return b.create<LLVM::LoadOp>(c.loc, c.ptr(), addr);
+        return addr;
+    }
     Value pointer(const E &e) {
         if(e.kind==E::Kind::TensorIndex) {
             auto index=expr(e.operands[0]); auto tensor=tensors.at(e.name);
             tensorReady(e.name);
             failureIf(b.create<LLVM::ICmpOp>(c.loc,LLVM::ICmpPredicate::uge,index,c.integer(tensor.getNumElements())),"SHD7002","tensor index is outside bounds");
+            if (isHeapTensor(e.name)) {
+                auto base = tensorDataPtr(e.name);
+                return c.gep(b.getF32Type(), base, ArrayRef<LLVM::GEPArg>{index});
+            }
             auto ptr=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+e.name));
             return c.gep(tensorStorage(tensor),ptr,ArrayRef<LLVM::GEPArg>{0,index});
         }
@@ -704,7 +811,16 @@ struct Generator {
         }
         case E::Kind::Project: {
             const auto &source=e.operands[0]; auto loaded=expr(source);
-            auto value=b.create<UnrealizedConversionCastOp>(c.loc,TypeRange{composites.at(source.composite)},ValueRange{loaded}).getResult(0);
+            auto ct = composites.at(source.composite);
+            auto value =
+                b.create<UnrealizedConversionCastOp>(c.loc, TypeRange{ct}, ValueRange{loaded})
+                    .getResult(0);
+            if (ct.getKind() == "slice" && e.integer == 1) {
+                auto len64 = op<ir::ProjectOp>(TypeRange{b.getI64Type()}, ValueRange{value},
+                                               {attr("index", b.getI64IntegerAttr(1))})
+                                 .getResult();
+                return b.create<LLVM::TruncOp>(c.loc, b.getI32Type(), len64);
+            }
             return op<ir::ProjectOp>(TypeRange{type(e.type)},ValueRange{value},{attr("index",b.getI64IntegerAttr(e.integer))}).getResult();
         }
         case E::Kind::Slice: {
@@ -777,16 +893,52 @@ struct Generator {
             const bool windows = targetTriple(*module).isOSWindows();
             for (const auto &e : s.expressions) {
                 auto target = pointer(e);
-                if (!windows && e.type == T::Float64) {
+                if (e.kind == E::Kind::TensorIndex) {
+                    Value value;
+                    if (!windows) {
+                        auto cur = b.create<LLVM::FPExtOp>(
+                            c.loc, b.getF64Type(),
+                            b.create<LLVM::LoadOp>(c.loc, b.getF32Type(), target));
+                        value = b.create<LLVM::CallOp>(c.loc, ensureFastReadF64(), ValueRange{cur})
+                                    .getResult();
+                    } else {
+                        auto tmp = c.slot(b.getF64Type());
+                        auto cur = b.create<LLVM::FPExtOp>(
+                            c.loc, b.getF64Type(),
+                            b.create<LLVM::LoadOp>(c.loc, b.getF32Type(), target));
+                        b.create<LLVM::StoreOp>(c.loc, cur, tmp);
+                        c.call("scanf", b.getI32Type(), {c.string("%lf"), tmp}, true);
+                        value = b.create<LLVM::LoadOp>(c.loc, b.getF64Type(), tmp);
+                    }
+                    auto maximum = b.create<LLVM::ConstantOp>(
+                        c.loc, b.getF64Type(),
+                        b.getF64FloatAttr(std::numeric_limits<float>::max()));
+                    auto minimum = b.create<LLVM::ConstantOp>(
+                        c.loc, b.getF64Type(),
+                        b.getF64FloatAttr(-std::numeric_limits<float>::max()));
+                    auto high =
+                        b.create<LLVM::FCmpOp>(c.loc, LLVM::FCmpPredicate::ugt, value, maximum);
+                    auto low =
+                        b.create<LLVM::FCmpOp>(c.loc, LLVM::FCmpPredicate::ult, value, minimum);
+                    failureIf(b.create<LLVM::OrOp>(c.loc, high, low), "SHD7004",
+                              "tensor store is outside the finite FP32 range");
+                    b.create<LLVM::StoreOp>(
+                        c.loc, b.create<LLVM::FPTruncOp>(c.loc, b.getF32Type(), value), target);
+                } else if (!windows && e.type == T::Float64) {
                     auto cur = b.create<LLVM::LoadOp>(c.loc, b.getF64Type(), target);
-                    auto parsed = b.create<LLVM::CallOp>(c.loc, ensureFastReadF64(), ValueRange{cur}).getResult();
+                    auto parsed =
+                        b.create<LLVM::CallOp>(c.loc, ensureFastReadF64(), ValueRange{cur})
+                            .getResult();
                     b.create<LLVM::StoreOp>(c.loc, parsed, target);
                 } else if (!windows && (e.type == T::Int32 || e.type == T::Bool)) {
                     auto cur = b.create<LLVM::LoadOp>(c.loc, b.getI32Type(), target);
-                    auto parsed = b.create<LLVM::CallOp>(c.loc, ensureFastReadI32(), ValueRange{cur}).getResult();
+                    auto parsed =
+                        b.create<LLVM::CallOp>(c.loc, ensureFastReadI32(), ValueRange{cur})
+                            .getResult();
                     b.create<LLVM::StoreOp>(c.loc, parsed, target);
                 } else {
-                    c.call("scanf", b.getI32Type(), {c.string(e.type == T::Float64 ? "%lf" : "%d"), target}, true);
+                    c.call("scanf", b.getI32Type(),
+                           {c.string(e.type == T::Float64 ? "%lf" : "%d"), target}, true);
                 }
             }
             break;
@@ -798,13 +950,17 @@ struct Generator {
                 auto value = expr(e);
                 const char *sep = (i + 1 == s.expressions.size()) ? "\n" : " ";
                 if (!windows && (e.type == T::Int32 || e.type == T::Bool)) {
-                    b.create<LLVM::CallOp>(c.loc, ensureFastPrintI32(),
-                                           ValueRange{value, c.integer(static_cast<unsigned char>(sep[0]))});
+                    b.create<LLVM::CallOp>(
+                        c.loc, ensureFastPrintI32(),
+                        ValueRange{value, c.integer(static_cast<unsigned char>(sep[0]))});
                     continue;
                 }
                 flushStdoutIfBuffered();
-                if (e.type == T::String) value = safeString(value);
-                std::string fmt = (e.type == T::Float64 ? "%.17g" : e.type == T::String ? "%s" : "%d");
+                if (e.type == T::String)
+                    value = safeString(value);
+                std::string fmt = (e.type == T::Float64  ? "%.17g"
+                                   : e.type == T::String ? "%s"
+                                                         : "%d");
                 fmt += sep;
                 c.call("printf", b.getI32Type(), {c.string(fmt), value}, true);
             }
@@ -849,37 +1005,97 @@ struct Generator {
         case S::Kind::Label:branch(labels.back().at(s.name));b.setInsertionPointToStart(labels.back().at(s.name));break;
         case S::Kind::Model:case S::Kind::Contract:break; // resolved static declarations
         case S::Kind::Tensor: {
-            const auto &t=p.tensors[s.declaration]; auto tensor=tensors.at(t.name); auto elem=tensor.getElementType(); SmallVector<Attribute> values;
-            for(double v:t.values) values.push_back(isa<FloatType>(elem)?Attribute(b.getFloatAttr(elem,v)):Attribute(b.getIntegerAttr(elem,static_cast<int64_t>(v))));
-            if(values.empty()) values.push_back(isa<FloatType>(elem)?Attribute(b.getFloatAttr(elem,0.0)):Attribute(b.getIntegerAttr(elem,0)));
-            auto dense=DenseElementsAttr::get(tensor,values).reshape(RankedTensorType::get({tensor.getNumElements()},elem));
-            LLVM::GlobalOp initial;
-            {
-                OpBuilder::InsertionGuard guard(b); b.setInsertionPointToEnd(module->getBody());
-                initial=b.create<LLVM::GlobalOp>(c.loc,tensorStorage(tensor),true,LLVM::Linkage::Private,"__sh_tensor_initial_"+t.name,Attribute());
-                auto *entry=new Block; initial.getInitializerRegion().push_back(entry); b.setInsertionPointToStart(entry);
-                auto value=b.create<LLVM::ConstantOp>(c.loc,tensorStorage(tensor),dense);
-                b.create<LLVM::ReturnOp>(c.loc,value.getResult());
+            const auto &t = p.tensors[s.declaration];
+            auto tensor = tensors.at(t.name);
+            auto elem = tensor.getElementType();
+            const int64_t elemBytes = (elem.getIntOrFloatBitWidth() + 7) / 8;
+            if (isHeapTensor(t.name)) {
+                auto slot = b.create<LLVM::AddressOfOp>(
+                    c.loc, module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_" + t.name));
+                auto cur = b.create<LLVM::LoadOp>(c.loc, c.ptr(), slot);
+                auto isNull =
+                    b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, cur, zero(c.ptr()));
+                auto *allocB = block(), *resetB = block(), *doneB = block();
+                b.create<LLVM::CondBrOp>(c.loc, isNull, allocB, resetB);
+                b.setInsertionPointToStart(allocB);
+                auto allocated =
+                    c.call("calloc", c.ptr(),
+                           {c.integer(tensor.getNumElements(), 64), c.integer(elemBytes, 64)})
+                        .getResult();
+                failureIf(b.create<LLVM::ICmpOp>(c.loc, LLVM::ICmpPredicate::eq, allocated,
+                                                 zero(c.ptr())),
+                          "SHD7004", "tensor heap allocation failed");
+                b.create<LLVM::StoreOp>(c.loc, allocated, slot);
+                branch(doneB);
+                b.setInsertionPointToStart(resetB);
+                b.create<LLVM::MemsetOp>(
+                    c.loc, cur,
+                    b.create<LLVM::ConstantOp>(c.loc, b.getI8Type(), b.getI8IntegerAttr(0)),
+                    c.integer(tensor.getNumElements() * elemBytes, 64), false);
+                branch(doneB);
+                b.setInsertionPointToStart(doneB);
+            } else {
+                SmallVector<Attribute> values;
+                for (double v : t.values)
+                    values.push_back(isa<FloatType>(elem) ? Attribute(b.getFloatAttr(elem, v))
+                                                          : Attribute(b.getIntegerAttr(
+                                                                elem, static_cast<int64_t>(v))));
+                if (values.empty())
+                    values.push_back(isa<FloatType>(elem) ? Attribute(b.getFloatAttr(elem, 0.0))
+                                                          : Attribute(b.getIntegerAttr(elem, 0)));
+                auto dense = DenseElementsAttr::get(tensor, values)
+                                 .reshape(RankedTensorType::get({tensor.getNumElements()}, elem));
+                LLVM::GlobalOp initial;
+                {
+                    OpBuilder::InsertionGuard guard(b);
+                    b.setInsertionPointToEnd(module->getBody());
+                    initial = b.create<LLVM::GlobalOp>(
+                        c.loc, tensorStorage(tensor), true, LLVM::Linkage::Private,
+                        "__sh_tensor_initial_" + t.name, Attribute());
+                    auto *entry = new Block;
+                    initial.getInitializerRegion().push_back(entry);
+                    b.setInsertionPointToStart(entry);
+                    auto value = b.create<LLVM::ConstantOp>(c.loc, tensorStorage(tensor), dense);
+                    b.create<LLVM::ReturnOp>(c.loc, value.getResult());
+                }
+                auto target = b.create<LLVM::AddressOfOp>(
+                    c.loc, module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_" + t.name));
+                auto source = b.create<LLVM::AddressOfOp>(c.loc, initial);
+                // Storage copies keep O0 codegen bounded and reinitialize each execution.
+                b.create<LLVM::MemcpyOp>(c.loc, target, source,
+                                         c.integer(tensor.getNumElements() * elemBytes, 64), false);
             }
-            auto target=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+t.name));
-            auto source=b.create<LLVM::AddressOfOp>(c.loc,initial);
-            // Storage copies keep O0 codegen bounded and reinitialize each execution.
-            b.create<LLVM::MemcpyOp>(c.loc,target,source,c.integer(tensor.getNumElements()*((elem.getIntOrFloatBitWidth()+7)/8),64),false);
             b.create<LLVM::StoreOp>(c.loc,c.integer(1,1),b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_ready_"+t.name)));
             break;
         }
         case S::Kind::Infer: {
             const auto &i=p.inferences[s.declaration];
             tensorReady(i.input_tensor_name); tensorReady(i.output_tensor_name);
-            auto input=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+i.input_tensor_name));
-            auto output=b.create<LLVM::AddressOfOp>(c.loc,module->lookupSymbol<LLVM::GlobalOp>("__sh_tensor_"+i.output_tensor_name));
+            auto input = tensorDataPtr(i.input_tensor_name);
+            auto output = tensorDataPtr(i.output_tensor_name);
             auto aot=aotModels.find(i.model_name);
             if(aot!=aotModels.end()) {
                 const auto &a=*aot->second;
-                auto status=c.call(aotSymbol(a),b.getI32Type(),{input,c.integer(a.batch*a.inputs,64),output,c.integer(a.batch*a.outputs,64),aotWorkspace,c.integer(a.batch*a.outputs,64)}).getResult();
+                auto status = c.call(aotSymbol(a), b.getI32Type(),
+                                     {input, c.integer(a.inputElements(), 64), output,
+                                      c.integer(a.outputElements(), 64), aotWorkspace,
+                                      c.integer(a.workspaceElements(), 64)})
+                                  .getResult();
                 failureIf(boolValue(status),"SHD7030","AOT inference rejected buffers, data, CPU policy or FP environment");
             } else inferTensorBuffers(c,models.at(i.model_name),input,output,
                 [&](Value bad,StringRef reason){failureIf(bad,"SHD7030",reason);});
+            break;
+        }
+        case S::Kind::LoadTensor: {
+            tensorReady(s.name);
+            auto path = safeString(expr(s.expressions[0]));
+            auto fmt = s.expressions.size() > 1 ? safeString(expr(s.expressions[1])) : c.string("");
+            auto dst = tensorDataPtr(s.name);
+            auto count = c.integer(tensors.at(s.name).getNumElements());
+            auto status =
+                c.call("shorthand_tensor_load_f32", b.getI32Type(), {path, fmt, dst, count})
+                    .getResult();
+            failureIf(boolValue(status), "SHD7004", "tensor bulk load failed");
             break;
         }
         case S::Kind::Measurement: {
@@ -930,11 +1146,64 @@ struct Generator {
                 models[m.name]->setAttr("shorthand.execution",b.getStringAttr("experimental_aot_f32_v1"));
                 models[m.name]->setAttr("shorthand.snapshot_sha256",b.getStringAttr(m.aot->sha256));
                 models[m.name]->setAttr("shorthand.artifact_symbol",b.getStringAttr(aotSymbol(*m.aot)));
-                models[m.name]->setAttr("shorthand.workspace_elements",b.getI64IntegerAttr(m.aot->batch*m.aot->outputs));
+                models[m.name]->setAttr("shorthand.workspace_elements",
+                                        b.getI64IntegerAttr(m.aot->workspaceElements()));
+                models[m.name]->setAttr(
+                    "shorthand.aot_layers",
+                    b.getI64IntegerAttr(m.aot->layers.empty() ? 1 : m.aot->layers.size()));
+                if (m.aot_dispatch) {
+                    models[m.name]->setAttr("shorthand.dispatch_backend",
+                                            b.getStringAttr(m.aot_dispatch->backend));
+                    models[m.name]->setAttr("shorthand.dispatch_reason",
+                                            b.getStringAttr(m.aot_dispatch->reason));
+                    if (m.aot_dispatch->has_cost_estimate) {
+                        models[m.name]->setAttr(
+                            "shorthand.estimated_aot_us",
+                            b.getF64FloatAttr(m.aot_dispatch->estimated_aot_us));
+                        models[m.name]->setAttr(
+                            "shorthand.estimated_ort_us",
+                            b.getF64FloatAttr(m.aot_dispatch->estimated_ort_us));
+                        models[m.name]->setAttr("shorthand.cost_threshold",
+                                                b.getF64FloatAttr(m.aot_dispatch->cost_threshold));
+                    }
+                }
                 emitAffineKernel(c,*m.aot);
-            } else if(p.aot_mode==sir::AotMode::Hybrid) models[m.name]->setAttr("shorthand.execution",b.getStringAttr("requires_real_backend_validation"));
+            } else if (p.aot_mode == sir::AotMode::Hybrid) {
+                if (m.aot_dispatch) {
+                    models[m.name]->setAttr(
+                        "shorthand.execution",
+                        b.getStringAttr(m.aot_dispatch->has_cost_estimate
+                                            ? "onnxruntime_cpu_cost_dispatch"
+                                            : "requires_real_backend_validation"));
+                    models[m.name]->setAttr("shorthand.dispatch_backend",
+                                            b.getStringAttr(m.aot_dispatch->backend));
+                    models[m.name]->setAttr("shorthand.dispatch_reason",
+                                            b.getStringAttr(m.aot_dispatch->reason));
+                    if (m.aot_dispatch->has_cost_estimate) {
+                        models[m.name]->setAttr(
+                            "shorthand.estimated_aot_us",
+                            b.getF64FloatAttr(m.aot_dispatch->estimated_aot_us));
+                        models[m.name]->setAttr(
+                            "shorthand.estimated_ort_us",
+                            b.getF64FloatAttr(m.aot_dispatch->estimated_ort_us));
+                        models[m.name]->setAttr("shorthand.cost_threshold",
+                                                b.getF64FloatAttr(m.aot_dispatch->cost_threshold));
+                    }
+                } else {
+                    models[m.name]->setAttr("shorthand.execution",
+                                            b.getStringAttr("requires_real_backend_validation"));
+                }
+            }
         }
-        for(const auto &t:p.tensors) { auto ty=tensorType(t.shape,t.element_type); if(!ty) return failure(); tensors[t.name]=ty; global("__sh_tensor_"+t.name,tensorStorage(ty)); global("__sh_tensor_ready_"+t.name,b.getI1Type()); }
+        for (const auto &t : p.tensors) {
+            auto ty = tensorType(t.shape, t.element_type);
+            if (!ty)
+                return failure();
+            tensors[t.name] = ty;
+            global("__sh_tensor_" + t.name,
+                   ty.getNumElements() > 65536 ? Type(c.ptr()) : tensorStorage(ty));
+            global("__sh_tensor_ready_" + t.name, b.getI1Type());
+        }
         for(const auto &d:p.contracts) {
             c.loc=location(d.source_range);
             auto evidence=ir::EvidenceAttr::getChecked([&]{return emitError(c.loc);},b.getContext(),StringRef(d.measurement_quality),StringRef(d.data_quality),StringRef(d.claims_mode));
@@ -973,7 +1242,8 @@ struct Generator {
                 std::size_t size=0;
                 if(s.kind==S::Kind::Infer) {
                     auto a=aotModels.find(p.inferences[s.declaration].model_name);
-                    if(a!=aotModels.end()) size=a->second->batch*a->second->outputs;
+                    if (a != aotModels.end())
+                        size = a->second->workspaceElements();
                 }
                 for(const auto &v:s.body) size=std::max(size,workspaceSize(v));
                 for(const auto &v:s.alternative) size=std::max(size,workspaceSize(v));
@@ -988,8 +1258,8 @@ struct Generator {
                 else if(isa<LLVM::LLVMVoidType>(fn.getFunctionType().getReturnType())) b.create<LLVM::ReturnOp>(c.loc,ValueRange{});
                 else c.failureBody("SHD7004","non-void function completed without returning a value");
             }
-            if(main) {
-                if(auto flushFn=module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_flush_stdout")) {
+            if (main) {
+                if (auto flushFn = module->lookupSymbol<LLVM::LLVMFuncOp>("__sh_flush_stdout")) {
                     fn.walk([&](LLVM::ReturnOp retOp) {
                         OpBuilder::InsertionGuard guard(b);
                         b.setInsertionPoint(retOp);

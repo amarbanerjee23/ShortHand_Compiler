@@ -1,6 +1,8 @@
 #pragma once
+#include "AI_Telemetry.h"
 #include "AI_Types.h"
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,9 +20,24 @@ private:
 struct InferenceConfiguration {
     unsigned threads=1;
     std::size_t maximum_tensor_elements=16U*1024U*1024U;
+    GraphOptimizationPolicy graph_optimization = GraphOptimizationPolicy::Basic;
+    TelemetryMode telemetry_mode = TelemetryMode::Disabled;
+    std::uint64_t telemetry_sample_every = 1;
+    std::string graph_optimization_level = "basic";
+    std::string target_device = "cpu";
     // Optional immutable, self-contained ONNX snapshot. Session construction
     // consumes these exact bytes; it must not reopen a potentially changed path.
     std::vector<unsigned char> model_bytes;
+};
+// Caller-owned opaque binding workspace for reusing backend tensor wrappers
+// across repeated fixed-shape invocations. Never shared concurrently across
+// threads; automatically rebinds when input/output addresses or sizes change.
+class PreparedInferenceBinding {
+  public:
+    virtual ~PreparedInferenceBinding() = default;
+    virtual void reset() noexcept = 0;
+    virtual std::uint64_t bindCount() const noexcept { return 0; }
+    virtual const void *ownerTag() const noexcept { return nullptr; }
 };
 // Opt-in diagnostics. These clocks never authorize latency or energy claims.
 struct PreparedInferenceProfile {
@@ -31,7 +48,16 @@ struct PreparedInferenceProfile {
 class PreparedInference {
 public:
     virtual ~PreparedInference() = default;
+    virtual std::unique_ptr<PreparedInferenceBinding> createBinding() { return nullptr; }
     virtual InferenceResult run(const TensorBuffer &) = 0;
+    virtual InferenceResult runMulti(const std::vector<TensorBuffer> &inputs) {
+        if (inputs.size() == 1)
+            return run(inputs.front());
+        InferenceResult result;
+        result.status = InferenceStatus::RuntimeError;
+        result.reason = "prepared_multi_io_unavailable";
+        return result;
+    }
     virtual InferenceResult runProfiled(const TensorBuffer &,PreparedInferenceProfile &profile) {
         profile={};
         // This header is also included by the exception-disabled compiler.
@@ -75,9 +101,41 @@ public:
     }
     // Zero-allocation steady-state handle fast path. Retains finite-value and
     // shape/size checks while avoiding per-call string/JSON allocations.
-    virtual InferenceStatus runIntoFast(const float *,std::size_t,float *,std::size_t,const char **reason_out) {
-        if (reason_out) *reason_out="fast_path_unsupported";
+    virtual InferenceStatus runIntoFast(const float *, std::size_t, float *, std::size_t,
+                                        const char **reason_out) {
+        if (reason_out)
+            *reason_out = "fast_path_unsupported";
         return InferenceStatus::BackendUnavailable;
+    }
+
+    // Generic pre-bound output path returning lightweight status without
+    // per-call InferenceResult/TelemetryTimer string churn. Retains all public
+    // input validation performed by runInto().
+    virtual CompactExecutionStatus runBound(const TensorBuffer &input, float *output,
+                                            std::size_t output_elements,
+                                            PreparedInferenceBinding *binding,
+                                            std::string *error_detail = nullptr,
+                                            SampledTelemetry *telemetry = nullptr) {
+        (void)binding;
+        if (error_detail)
+            error_detail->clear();
+        const auto result = runInto(input, output, output_elements);
+        CompactExecutionStatus status;
+        status.status = result.status;
+        status.backend = result.backend;
+        status.reason_code =
+            result.status == InferenceStatus::Success ? "executed" : "runtime_error";
+        status.input_elements = input.f32Size();
+        status.output_elements = result.output_f32.empty() ? result.output_elements : 0;
+        status.latency_ns = result.latency_ns;
+        status.latency_sampled = result.latency_ns > 0;
+        if (result.status != InferenceStatus::Success && error_detail)
+            *error_detail = result.reason;
+        if (telemetry) {
+            telemetry->record(status.status == InferenceStatus::Success, status.input_elements,
+                              status.output_elements, status.latency_ns, status.latency_sampled);
+        }
+        return status;
     }
 
     virtual InferenceResult runApplicationValidated(const TensorBuffer &input,const ApplicationValidatedInput &) {
@@ -126,11 +184,76 @@ public:
         result.output_elements=output_elements;
         return result;
     }
+    virtual CompactExecutionStatus runApplicationValidatedBound(
+        const TensorBuffer &input, const ApplicationValidatedInput &validated, float *output,
+        std::size_t output_elements, PreparedInferenceBinding *binding,
+        std::string *error_detail = nullptr, SampledTelemetry *telemetry = nullptr) {
+        (void)binding;
+        if (error_detail)
+            error_detail->clear();
+        const auto result = runApplicationValidatedInto(input, validated, output, output_elements);
+        CompactExecutionStatus status;
+        status.status = result.status;
+        status.backend = result.backend;
+        status.reason_code =
+            result.status == InferenceStatus::Success ? "executed" : "runtime_error";
+        status.input_elements = input.f32Size();
+        status.output_elements = result.output_f32.empty() ? result.output_elements : 0;
+        status.latency_ns = result.latency_ns;
+        status.latency_sampled = result.latency_ns > 0;
+        if (result.status != InferenceStatus::Success && error_detail)
+            *error_detail = result.reason;
+        if (telemetry) {
+            telemetry->record(status.status == InferenceStatus::Success, status.input_elements,
+                              status.output_elements, status.latency_ns, status.latency_sampled);
+        }
+        return status;
+    }
+    virtual CompactExecutionStatus runApplicationValidatedBoundProfiled(
+        const TensorBuffer &input, const ApplicationValidatedInput &validated, float *output,
+        std::size_t output_elements, PreparedInferenceBinding *binding,
+        PreparedInferenceProfile &profile, std::string *error_detail = nullptr,
+        SampledTelemetry *telemetry = nullptr) {
+        (void)binding;
+        if (error_detail)
+            error_detail->clear();
+        const auto result =
+            runApplicationValidatedIntoProfiled(input, validated, output, output_elements, profile);
+        CompactExecutionStatus status;
+        status.status = result.status;
+        status.backend = result.backend;
+        status.reason_code =
+            result.status == InferenceStatus::Success ? "executed" : "runtime_error";
+        status.input_elements = input.f32Size();
+        status.output_elements = result.output_f32.empty() ? result.output_elements : 0;
+        status.latency_ns = result.latency_ns;
+        status.latency_sampled = result.latency_ns > 0;
+        if (result.status != InferenceStatus::Success && error_detail)
+            *error_detail = result.reason;
+        if (telemetry) {
+            telemetry->record(status.status == InferenceStatus::Success, status.input_elements,
+                              status.output_elements, status.latency_ns, status.latency_sampled);
+        }
+        return status;
+    }
     virtual TensorSpec inputSpec() const = 0;
     virtual TensorSpec outputSpec() const = 0;
+    virtual std::vector<TensorSpec> inputSpecs() const { return {inputSpec()}; }
+    virtual std::vector<TensorSpec> outputSpecs() const { return {outputSpec()}; }
     virtual std::string runtimeVersion() const = 0;
 };
 class AIBackend { public: virtual ~AIBackend() = default; virtual BackendKind kind() const = 0; virtual std::string name() const = 0; virtual BackendCapabilities capabilities() const = 0; virtual bool canLoad(const ModelSpec &model) const = 0; virtual InferenceResult infer(const ModelSpec &model, const TensorBuffer &input) = 0;
+    virtual InferenceResult inferMulti(const ModelSpec &model,
+                                       const std::vector<TensorBuffer> &inputs) {
+        if (inputs.size() == 1)
+            return infer(model, inputs.front());
+        InferenceResult result;
+        result.status = InferenceStatus::InvalidInput;
+        result.backend = kind();
+        result.backend_name = name();
+        result.reason = "multi_io_not_supported_by_backend";
+        return result;
+    }
     virtual std::unique_ptr<PreparedInference> prepare(const ModelSpec &,const InferenceConfiguration &,std::string &error) {
         error="prepared_execution_unavailable"; return nullptr;
     }
