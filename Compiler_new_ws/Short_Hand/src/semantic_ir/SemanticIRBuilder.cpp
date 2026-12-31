@@ -39,7 +39,8 @@ sir::ElementType element(const std::string &s) {
     // Tensor/model `float` is the runtime's FP32 spelling. Scalar language
     // floats remain Float64; this mapping applies only to AI tensor elements.
     if (s == "float" || s == "float32" || s == "f32" || s == "fp32") return sir::ElementType::Float32;
-    if (s == "float64" || s == "f64" || s == "fp64" || s == "double") return sir::ElementType::Float64;
+    if (s == "float64" || s == "f64" || s == "fp64" || s == "double")
+        return sir::ElementType::Float64;
     if (s == "float16" || s == "f16" || s == "fp16") return sir::ElementType::Float16;
     if (s == "bfloat16" || s == "bf16") return sir::ElementType::BFloat16;
     if (s == "int8" || s == "i8") return sir::ElementType::Int8;

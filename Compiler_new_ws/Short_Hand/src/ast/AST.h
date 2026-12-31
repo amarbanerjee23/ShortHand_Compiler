@@ -466,7 +466,14 @@ struct ModelDeclarationData {
     bool has_quality_guardrail = false;
     QualityGuardrail quality_guardrail;
 };
-struct TensorDeclarationData { std::string name, element_type, shape_csv; bool dynamic=false, initialized=false, accessed=false; int rank=0; long long total_elements=0; std::vector<double> values; std::vector<AST_EXPRESSION_RULE*> dynamic_dims; };
+struct TensorDeclarationData {
+    std::string name, element_type, shape_csv;
+    bool dynamic = false, initialized = false, accessed = false;
+    int rank = 0;
+    long long total_elements = 0;
+    std::vector<double> values;
+    std::vector<AST_EXPRESSION_RULE *> dynamic_dims;
+};
 struct GreenAIContractData { std::string name, functional_unit, success_criteria, measurement_quality, data_quality, carbon_factor_scope, evidence_retention, claims_mode; std::vector<std::string> boundary; double carbon_factor=0, energy_budget_j=0, carbon_budget_gco2e=0; bool has_functional_unit=false, has_success_criteria=false, has_boundary=false, has_mq=false, has_dq=false, has_carbon_factor=false, has_quality_guardrail=false; QualityGuardrail quality_guardrail; };
 struct GreenAIMeasurementData { std::string workload, backend; int inferences=0; double watts=0, seconds=0; };
 
@@ -620,7 +627,8 @@ public:
     static const int NOT = 2;
     static const int TO_INT = 3;
     static const int TO_FLOAT = 4;
-private:
+
+  private:
     friend class Interpreter; friend class IR_Generator;
     friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder;
     AST_EXPRESSION_RULE * expression;
@@ -659,7 +667,7 @@ private:
     string array_name;
     string resolved_symbol;
     AST_EXPRESSION_RULE* index;
-    vector<AST_EXPRESSION_RULE*> indices;
+    vector<AST_EXPRESSION_RULE *> indices;
     bool tensor_element=false;
     string tensor_element_type;
     bool slice_element = false;

@@ -27,32 +27,34 @@ using std::endl;
 using std::string;
 using std::vector;
 
-static std::uint16_t float32ToFloat16(float value)
-{
+static std::uint16_t float32ToFloat16(float value) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
     const std::uint32_t sign = (bits >> 16) & 0x8000u;
     std::int32_t exp = static_cast<std::int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
     std::uint32_t mant = bits & 0x007FFFFFu;
     if (exp <= 0) {
-        if (exp < -10) return static_cast<std::uint16_t>(sign);
+        if (exp < -10)
+            return static_cast<std::uint16_t>(sign);
         mant |= 0x00800000u;
         const std::uint32_t shift = static_cast<std::uint32_t>(14 - exp);
         std::uint32_t half_mant = mant >> shift;
-        if ((mant >> (shift - 1)) & 1u) half_mant += 1u;
+        if ((mant >> (shift - 1)) & 1u)
+            half_mant += 1u;
         return static_cast<std::uint16_t>(sign | half_mant);
     }
     if (exp >= 31) {
-        if (exp == 143 && mant != 0) return static_cast<std::uint16_t>(sign | 0x7E00u);
+        if (exp == 143 && mant != 0)
+            return static_cast<std::uint16_t>(sign | 0x7E00u);
         return static_cast<std::uint16_t>(sign | 0x7C00u);
     }
     std::uint32_t half = sign | (static_cast<std::uint32_t>(exp) << 10) | (mant >> 13);
-    if (mant & 0x00001000u) half += 1u;
+    if (mant & 0x00001000u)
+        half += 1u;
     return static_cast<std::uint16_t>(half);
 }
 
-static float float16ToFloat32(std::uint16_t h)
-{
+static float float16ToFloat32(std::uint16_t h) {
     const std::uint32_t sign = (static_cast<std::uint32_t>(h & 0x8000u)) << 16;
     const std::uint32_t exp = (h >> 10) & 0x1Fu;
     std::uint32_t mant = h & 0x03FFu;
@@ -79,48 +81,60 @@ static float float16ToFloat32(std::uint16_t h)
     return out;
 }
 
-static bool checkedTensorProduct(const std::vector<std::int64_t> &dims,
-                                 std::size_t elem_bytes,
-                                 std::int64_t &total_elements)
-{
-    if (dims.empty()) return false;
+static bool checkedTensorProduct(const std::vector<std::int64_t> &dims, std::size_t elem_bytes,
+                                 std::int64_t &total_elements) {
+    if (dims.empty())
+        return false;
     std::uint64_t prod = 1;
     constexpr std::uint64_t kMaxBytes = 1ULL << 30;
     for (std::int64_t d : dims) {
-        if (d <= 0) return false;
+        if (d <= 0)
+            return false;
         const std::uint64_t ud = static_cast<std::uint64_t>(d);
-        if (prod > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) / ud) return false;
+        if (prod > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) / ud)
+            return false;
         prod *= ud;
-        if (elem_bytes > 0 && prod > kMaxBytes / elem_bytes) return false;
+        if (elem_bytes > 0 && prod > kMaxBytes / elem_bytes)
+            return false;
     }
     total_elements = static_cast<std::int64_t>(prod);
     return true;
 }
 
-static std::size_t elementByteWidth(shorthand::ai::ElementType dtype)
-{
+static std::size_t elementByteWidth(shorthand::ai::ElementType dtype) {
     switch (dtype) {
-        case shorthand::ai::ElementType::Float64:
-        case shorthand::ai::ElementType::Int64: return 8;
-        case shorthand::ai::ElementType::Float32: return 4;
-        case shorthand::ai::ElementType::Float16: return 2;
-        case shorthand::ai::ElementType::Int32: return 4;
-        case shorthand::ai::ElementType::Int8:
-        case shorthand::ai::ElementType::UInt8:
-        case shorthand::ai::ElementType::Bool: return 1;
-        default: return 0;
+    case shorthand::ai::ElementType::Float64:
+    case shorthand::ai::ElementType::Int64:
+        return 8;
+    case shorthand::ai::ElementType::Float32:
+        return 4;
+    case shorthand::ai::ElementType::Float16:
+        return 2;
+    case shorthand::ai::ElementType::Int32:
+        return 4;
+    case shorthand::ai::ElementType::Int8:
+    case shorthand::ai::ElementType::UInt8:
+    case shorthand::ai::ElementType::Bool:
+        return 1;
+    default:
+        return 0;
     }
 }
 
-static int32_t toRuntimeV2Dtype(shorthand::ai::ElementType dtype)
-{
+static int32_t toRuntimeV2Dtype(shorthand::ai::ElementType dtype) {
     switch (dtype) {
-        case shorthand::ai::ElementType::Float32: return SHORT_TENSOR_DTYPE_FP32;
-        case shorthand::ai::ElementType::Float64: return SHORT_TENSOR_DTYPE_FP64;
-        case shorthand::ai::ElementType::Float16: return SHORT_TENSOR_DTYPE_FP16;
-        case shorthand::ai::ElementType::Int32: return SHORT_TENSOR_DTYPE_INT32;
-        case shorthand::ai::ElementType::Int8: return SHORT_TENSOR_DTYPE_INT8;
-        default: return SHORT_TENSOR_DTYPE_UNKNOWN;
+    case shorthand::ai::ElementType::Float32:
+        return SHORT_TENSOR_DTYPE_FP32;
+    case shorthand::ai::ElementType::Float64:
+        return SHORT_TENSOR_DTYPE_FP64;
+    case shorthand::ai::ElementType::Float16:
+        return SHORT_TENSOR_DTYPE_FP16;
+    case shorthand::ai::ElementType::Int32:
+        return SHORT_TENSOR_DTYPE_INT32;
+    case shorthand::ai::ElementType::Int8:
+        return SHORT_TENSOR_DTYPE_INT8;
+    default:
+        return SHORT_TENSOR_DTYPE_UNKNOWN;
     }
 }
 
@@ -503,18 +517,17 @@ Interpreter::IntValue Interpreter::wrapMul(IntValue left, IntValue right)
     return fromUnsigned32(static_cast<std::uint32_t>(left) * static_cast<std::uint32_t>(right));
 }
 
-bool Interpreter::invokeBuiltin(const void *call_node,
-                                const std::string &name,
+bool Interpreter::invokeBuiltin(const void *call_node, const std::string &name,
                                 const std::vector<AST_EXPRESSION_RULE *> &arg_nodes,
-                                RuntimeValue &result)
-{
+                                RuntimeValue &result) {
     if (name.rfind("std.math.", 0) == 0) {
         const std::string op = name.substr(9);
         vector<RuntimeValue> args;
         args.reserve(arg_nodes.size());
         for (AST_EXPRESSION_RULE *a : arg_nodes) {
             args.push_back(evaluate(a));
-            if (runtime_failed) return true;
+            if (runtime_failed)
+                return true;
         }
         if (op == "sqrt" || op == "exp" || op == "log" || op == "sin" || op == "cos") {
             const double x = args[0].float_value;
@@ -524,11 +537,16 @@ bool Interpreter::invokeBuiltin(const void *call_node,
                 return true;
             }
             result = defaultValue(ShortType::Float);
-            if (op == "sqrt") result.float_value = std::sqrt(x);
-            else if (op == "exp") result.float_value = std::exp(x);
-            else if (op == "log") result.float_value = std::log(x);
-            else if (op == "sin") result.float_value = std::sin(x);
-            else result.float_value = std::cos(x);
+            if (op == "sqrt")
+                result.float_value = std::sqrt(x);
+            else if (op == "exp")
+                result.float_value = std::exp(x);
+            else if (op == "log")
+                result.float_value = std::log(x);
+            else if (op == "sin")
+                result.float_value = std::sin(x);
+            else
+                result.float_value = std::cos(x);
             return true;
         }
         if (op == "abs") {
@@ -540,7 +558,8 @@ bool Interpreter::invokeBuiltin(const void *call_node,
                 if (args[0].int_value == std::numeric_limits<IntValue>::min()) {
                     result.int_value = args[0].int_value;
                 } else {
-                    result.int_value = args[0].int_value < 0 ? -args[0].int_value : args[0].int_value;
+                    result.int_value =
+                        args[0].int_value < 0 ? -args[0].int_value : args[0].int_value;
                 }
             }
             return true;
@@ -549,13 +568,12 @@ bool Interpreter::invokeBuiltin(const void *call_node,
             if (args[0].type == ShortType::Float) {
                 result = defaultValue(ShortType::Float);
                 result.float_value = (op == "min")
-                    ? std::fmin(args[0].float_value, args[1].float_value)
-                    : std::fmax(args[0].float_value, args[1].float_value);
+                                         ? std::fmin(args[0].float_value, args[1].float_value)
+                                         : std::fmax(args[0].float_value, args[1].float_value);
             } else {
                 result = defaultValue(ShortType::Int);
-                result.int_value = (op == "min")
-                    ? std::min(args[0].int_value, args[1].int_value)
-                    : std::max(args[0].int_value, args[1].int_value);
+                result.int_value = (op == "min") ? std::min(args[0].int_value, args[1].int_value)
+                                                 : std::max(args[0].int_value, args[1].int_value);
             }
             return true;
         }
@@ -569,22 +587,25 @@ bool Interpreter::invokeBuiltin(const void *call_node,
         args.reserve(arg_nodes.size());
         for (AST_EXPRESSION_RULE *a : arg_nodes) {
             args.push_back(evaluate(a));
-            if (runtime_failed) return true;
+            if (runtime_failed)
+                return true;
         }
         auto makeValidatedString = [&](const std::string &raw, std::string &out) -> bool {
             short_core_string *handle = nullptr;
-            const short_core_status status = short_core_string_create(raw.data(), raw.size(), &handle);
+            const short_core_status status =
+                short_core_string_create(raw.data(), raw.size(), &handle);
             if (status != SHORT_CORE_OK || handle == nullptr) {
                 runtimeError(call_node, diag::RuntimeInvalidState,
                              name + " failed UTF-8 validation via ShorthandCore: " +
-                             std::string(short_core_status_name(status)));
+                                 std::string(short_core_status_name(status)));
                 return false;
             }
             short_core_string_view view{nullptr, 0};
             const short_core_status view_status = short_core_string_view_get(handle, &view);
             if (view_status != SHORT_CORE_OK) {
                 short_core_string_destroy(handle);
-                runtimeError(call_node, diag::RuntimeInvalidState, "ShorthandCore string view failed");
+                runtimeError(call_node, diag::RuntimeInvalidState,
+                             "ShorthandCore string view failed");
                 return false;
             }
             out.assign(view.data, view.length);
@@ -628,7 +649,8 @@ bool Interpreter::invokeBuiltin(const void *call_node,
                              "std.str.slice bounds out of range");
                 return true;
             }
-            std::string sliced = src.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(len));
+            std::string sliced =
+                src.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(len));
             result = defaultValue(ShortType::String);
             makeValidatedString(sliced, result.string_value);
             return true;
@@ -642,7 +664,8 @@ bool Interpreter::invokeBuiltin(const void *call_node,
         auto getTensor = [&](AST_EXPRESSION_RULE *node) -> RuntimeTensor * {
             auto *var = dynamic_cast<AST_SIMPLE_VARIABLE *>(node);
             if (!var) {
-                runtimeError(call_node, diag::RuntimeInvalidState, name + " expects tensor identifier");
+                runtimeError(call_node, diag::RuntimeInvalidState,
+                             name + " expects tensor identifier");
                 return nullptr;
             }
             auto it = tensorValues.find(var->variable_name);
@@ -656,23 +679,40 @@ bool Interpreter::invokeBuiltin(const void *call_node,
         auto readElemDouble = [](const RuntimeTensor &t, std::size_t idx) -> double {
             const auto dt = shorthand::ai::parseElementType(t.element_type);
             switch (dt) {
-                case shorthand::ai::ElementType::Float32: return static_cast<double>(t.f32_data[idx]);
-                case shorthand::ai::ElementType::Float64: return t.f64_data[idx];
-                case shorthand::ai::ElementType::Float16: return static_cast<double>(float16ToFloat32(t.f16_data[idx]));
-                case shorthand::ai::ElementType::Int32: return static_cast<double>(t.i32_data[idx]);
-                case shorthand::ai::ElementType::Int8: return static_cast<double>(t.i8_data[idx]);
-                default: return 0.0;
+            case shorthand::ai::ElementType::Float32:
+                return static_cast<double>(t.f32_data[idx]);
+            case shorthand::ai::ElementType::Float64:
+                return t.f64_data[idx];
+            case shorthand::ai::ElementType::Float16:
+                return static_cast<double>(float16ToFloat32(t.f16_data[idx]));
+            case shorthand::ai::ElementType::Int32:
+                return static_cast<double>(t.i32_data[idx]);
+            case shorthand::ai::ElementType::Int8:
+                return static_cast<double>(t.i8_data[idx]);
+            default:
+                return 0.0;
             }
         };
         auto writeElemDouble = [](RuntimeTensor &t, std::size_t idx, double v) {
             const auto dt = shorthand::ai::parseElementType(t.element_type);
             switch (dt) {
-                case shorthand::ai::ElementType::Float32: t.f32_data[idx] = static_cast<float>(v); break;
-                case shorthand::ai::ElementType::Float64: t.f64_data[idx] = v; break;
-                case shorthand::ai::ElementType::Float16: t.f16_data[idx] = float32ToFloat16(static_cast<float>(v)); break;
-                case shorthand::ai::ElementType::Int32: t.i32_data[idx] = static_cast<std::int32_t>(v); break;
-                case shorthand::ai::ElementType::Int8: t.i8_data[idx] = static_cast<std::int8_t>(v); break;
-                default: break;
+            case shorthand::ai::ElementType::Float32:
+                t.f32_data[idx] = static_cast<float>(v);
+                break;
+            case shorthand::ai::ElementType::Float64:
+                t.f64_data[idx] = v;
+                break;
+            case shorthand::ai::ElementType::Float16:
+                t.f16_data[idx] = float32ToFloat16(static_cast<float>(v));
+                break;
+            case shorthand::ai::ElementType::Int32:
+                t.i32_data[idx] = static_cast<std::int32_t>(v);
+                break;
+            case shorthand::ai::ElementType::Int8:
+                t.i8_data[idx] = static_cast<std::int8_t>(v);
+                break;
+            default:
+                break;
             }
         };
 
@@ -681,8 +721,10 @@ bool Interpreter::invokeBuiltin(const void *call_node,
             RuntimeTensor *a = getTensor(arg_nodes[0]);
             RuntimeTensor *b = getTensor(arg_nodes[1]);
             RuntimeTensor *out = getTensor(arg_nodes[2]);
-            if (!a || !b || !out) return true;
-            if (a->dims != b->dims || a->dims != out->dims || a->total_elements != out->total_elements) {
+            if (!a || !b || !out)
+                return true;
+            if (a->dims != b->dims || a->dims != out->dims ||
+                a->total_elements != out->total_elements) {
                 runtimeError(call_node, diag::RuntimeArrayBounds,
                              name + " runtime tensor shape mismatch");
                 return true;
@@ -693,18 +735,23 @@ bool Interpreter::invokeBuiltin(const void *call_node,
                 if (dt == shorthand::ai::ElementType::Int32) {
                     const std::int32_t av = a->i32_data[i];
                     const std::int32_t bv = b->i32_data[i];
-                    if (op == "add") out->i32_data[i] = wrapAdd(av, bv);
-                    else if (op == "sub") out->i32_data[i] = wrapSub(av, bv);
-                    else out->i32_data[i] = wrapMul(av, bv);
+                    if (op == "add")
+                        out->i32_data[i] = wrapAdd(av, bv);
+                    else if (op == "sub")
+                        out->i32_data[i] = wrapSub(av, bv);
+                    else
+                        out->i32_data[i] = wrapMul(av, bv);
                 } else if (dt == shorthand::ai::ElementType::Int8) {
                     const std::int32_t av = a->i8_data[i];
                     const std::int32_t bv = b->i8_data[i];
-                    std::int32_t r = (op == "add") ? (av + bv) : (op == "sub" ? (av - bv) : (av * bv));
+                    std::int32_t r =
+                        (op == "add") ? (av + bv) : (op == "sub" ? (av - bv) : (av * bv));
                     out->i8_data[i] = static_cast<std::int8_t>(r);
                 } else {
                     const double av = readElemDouble(*a, i);
                     const double bv = readElemDouble(*b, i);
-                    const double r = (op == "add") ? (av + bv) : (op == "sub" ? (av - bv) : (av * bv));
+                    const double r =
+                        (op == "add") ? (av + bv) : (op == "sub" ? (av - bv) : (av * bv));
                     writeElemDouble(*out, i, r);
                 }
             }
@@ -713,9 +760,11 @@ bool Interpreter::invokeBuiltin(const void *call_node,
         if (op == "scale") {
             RuntimeTensor *a = getTensor(arg_nodes[0]);
             const RuntimeValue s = evaluate(arg_nodes[1]);
-            if (runtime_failed) return true;
+            if (runtime_failed)
+                return true;
             RuntimeTensor *out = getTensor(arg_nodes[2]);
-            if (!a || !out) return true;
+            if (!a || !out)
+                return true;
             if (a->dims != out->dims || a->total_elements != out->total_elements) {
                 runtimeError(call_node, diag::RuntimeArrayBounds,
                              "std.tensor.scale runtime tensor shape mismatch");
@@ -727,7 +776,8 @@ bool Interpreter::invokeBuiltin(const void *call_node,
                 if (dt == shorthand::ai::ElementType::Int32) {
                     out->i32_data[i] = wrapMul(a->i32_data[i], s.int_value);
                 } else if (dt == shorthand::ai::ElementType::Int8) {
-                    out->i8_data[i] = static_cast<std::int8_t>(static_cast<std::int32_t>(a->i8_data[i]) * s.int_value);
+                    out->i8_data[i] = static_cast<std::int8_t>(
+                        static_cast<std::int32_t>(a->i8_data[i]) * s.int_value);
                 } else {
                     writeElemDouble(*out, i, readElemDouble(*a, i) * s.float_value);
                 }
@@ -738,9 +788,11 @@ bool Interpreter::invokeBuiltin(const void *call_node,
             RuntimeTensor *a = getTensor(arg_nodes[0]);
             RuntimeTensor *b = getTensor(arg_nodes[1]);
             RuntimeTensor *out = getTensor(arg_nodes[2]);
-            if (!a || !b || !out) return true;
+            if (!a || !b || !out)
+                return true;
             if (a->dims.size() != 2 || b->dims.size() != 2 || out->dims.size() != 2 ||
-                a->dims[1] != b->dims[0] || out->dims[0] != a->dims[0] || out->dims[1] != b->dims[1]) {
+                a->dims[1] != b->dims[0] || out->dims[0] != a->dims[0] ||
+                out->dims[1] != b->dims[1]) {
                 runtimeError(call_node, diag::RuntimeArrayBounds,
                              "std.tensor.matmul runtime shape mismatch");
                 return true;
@@ -754,7 +806,8 @@ bool Interpreter::invokeBuiltin(const void *call_node,
                     if (dt == shorthand::ai::ElementType::Int32) {
                         std::int32_t acc = 0;
                         for (std::size_t k = 0; k < K; ++k) {
-                            acc = wrapAdd(acc, wrapMul(a->i32_data[i * K + k], b->i32_data[k * N + j]));
+                            acc = wrapAdd(acc,
+                                          wrapMul(a->i32_data[i * K + k], b->i32_data[k * N + j]));
                         }
                         out->i32_data[i * N + j] = acc;
                     } else if (dt == shorthand::ai::ElementType::Int8) {
@@ -952,60 +1005,68 @@ int Interpreter::visit(AST_ASSIGNMENT_RULE *assignment_statement)
     if (auto *tensor=dynamic_cast<AST_ARRAY_VARIABLE *>(assignment_statement->variable); tensor && tensor->tensor_element) {
         auto it = tensorValues.find(str);
         if (it == tensorValues.end()) {
-            runtimeError(assignment_statement, diag::RuntimeInvalidState, "tensor declaration has not executed");
+            runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                         "tensor declaration has not executed");
             return 1;
         }
         RuntimeTensor &rt = it->second;
         const std::size_t idx = static_cast<std::size_t>(last_tensor_linear_index);
         const auto dt = shorthand::ai::parseElementType(rt.element_type);
         switch (dt) {
-            case shorthand::ai::ElementType::Float32:
-                if (!std::isfinite(value.float_value) || std::abs(value.float_value) > std::numeric_limits<float>::max()) {
-                    runtimeError(assignment_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP32 range");
-                    return 1;
-                }
-                rt.f32_data.at(idx) = static_cast<float>(value.float_value);
-                return 0;
-            case shorthand::ai::ElementType::Float64:
-                if (!std::isfinite(value.float_value)) {
-                    runtimeError(assignment_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP64 range");
-                    return 1;
-                }
-                rt.f64_data.at(idx) = value.float_value;
-                return 0;
-            case shorthand::ai::ElementType::Float16:
-                if (!std::isfinite(value.float_value) || std::abs(value.float_value) > 65504.0) {
-                    runtimeError(assignment_statement, diag::RuntimeInvalidState, "tensor store is outside the finite FP16 range");
-                    return 1;
-                }
-                rt.f16_data.at(idx) = float32ToFloat16(static_cast<float>(value.float_value));
-                return 0;
-            case shorthand::ai::ElementType::Int32:
-                rt.i32_data.at(idx) = value.int_value;
-                return 0;
-            case shorthand::ai::ElementType::Int8:
-                if (value.int_value < -128 || value.int_value > 127) {
-                    runtimeError(assignment_statement, diag::SemanticInvalidConversion, "tensor store is outside the INT8 range [-128, 127]");
-                    return 1;
-                }
-                rt.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::UInt8:
-                if (value.int_value < 0 || value.int_value > 255) {
-                    runtimeError(assignment_statement, diag::RuntimeInvalidState, "tensor store is outside the uint8 range [0, 255]");
-                    return 1;
-                }
-                rt.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::Int64:
-                rt.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
-                return 0;
-            case shorthand::ai::ElementType::Bool:
-                rt.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
-                return 0;
-            default:
-                runtimeError(assignment_statement, diag::RuntimeInvalidState, "unsupported tensor element type at runtime");
+        case shorthand::ai::ElementType::Float32:
+            if (!std::isfinite(value.float_value) ||
+                std::abs(value.float_value) > std::numeric_limits<float>::max()) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the finite FP32 range");
                 return 1;
+            }
+            rt.f32_data.at(idx) = static_cast<float>(value.float_value);
+            return 0;
+        case shorthand::ai::ElementType::Float64:
+            if (!std::isfinite(value.float_value)) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the finite FP64 range");
+                return 1;
+            }
+            rt.f64_data.at(idx) = value.float_value;
+            return 0;
+        case shorthand::ai::ElementType::Float16:
+            if (!std::isfinite(value.float_value) || std::abs(value.float_value) > 65504.0) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the finite FP16 range");
+                return 1;
+            }
+            rt.f16_data.at(idx) = float32ToFloat16(static_cast<float>(value.float_value));
+            return 0;
+        case shorthand::ai::ElementType::Int32:
+            rt.i32_data.at(idx) = value.int_value;
+            return 0;
+        case shorthand::ai::ElementType::Int8:
+            if (value.int_value < -128 || value.int_value > 127) {
+                runtimeError(assignment_statement, diag::SemanticInvalidConversion,
+                             "tensor store is outside the INT8 range [-128, 127]");
+                return 1;
+            }
+            rt.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::UInt8:
+            if (value.int_value < 0 || value.int_value > 255) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "tensor store is outside the uint8 range [0, 255]");
+                return 1;
+            }
+            rt.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::Int64:
+            rt.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
+            return 0;
+        case shorthand::ai::ElementType::Bool:
+            rt.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
+            return 0;
+        default:
+            runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                         "unsupported tensor element type at runtime");
+            return 1;
         }
     }
     if (assignment_statement->variable->type == "array") {
@@ -1466,7 +1527,8 @@ int Interpreter::visit(AST_UNARY_EXPRESSION_RULE *expression)
             current_value.int_value = converted;
             return current_value.int_value;
         }
-        runtimeError(expression, diag::SemanticInvalidConversion, "unsupported int() conversion operand");
+        runtimeError(expression, diag::SemanticInvalidConversion,
+                     "unsupported int() conversion operand");
         return 0;
     }
     if (expression->op == AST_UNARY_EXPRESSION_RULE::TO_FLOAT) {
@@ -1479,7 +1541,8 @@ int Interpreter::visit(AST_UNARY_EXPRESSION_RULE *expression)
             current_value.float_value = static_cast<double>(value.int_value);
             return 0;
         }
-        runtimeError(expression, diag::SemanticInvalidConversion, "unsupported float() conversion operand");
+        runtimeError(expression, diag::SemanticInvalidConversion,
+                     "unsupported float() conversion operand");
         return 0;
     }
     runtimeError(expression, diag::RuntimeInvalidState, "unsupported unary operator reached runtime");
@@ -1505,16 +1568,19 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
     if (variable->tensor_element) {
         auto values = tensorValues.find(array_name);
         if (values == tensorValues.end()) {
-            runtimeError(variable, diag::RuntimeInvalidState, "tensor declaration has not executed");
+            runtimeError(variable, diag::RuntimeInvalidState,
+                         "tensor declaration has not executed");
             return 0;
         }
         const RuntimeTensor &rt = values->second;
         std::vector<AST_EXPRESSION_RULE *> idx_exprs = variable->indices;
-        if (idx_exprs.empty() && variable->index != nullptr) idx_exprs.push_back(variable->index);
+        if (idx_exprs.empty() && variable->index != nullptr)
+            idx_exprs.push_back(variable->index);
         std::int64_t linear = 0;
         if (idx_exprs.size() == 1U) {
             const std::int64_t idx = evaluate(idx_exprs[0]).int_value;
-            if (runtime_failed) return 0;
+            if (runtime_failed)
+                return 0;
             if (idx < 0 || idx >= rt.total_elements) {
                 runtimeError(variable, diag::RuntimeArrayBounds, "tensor index is outside bounds");
                 return 0;
@@ -1527,9 +1593,11 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
             }
             for (std::size_t d = 0; d < idx_exprs.size(); ++d) {
                 const std::int64_t idx = evaluate(idx_exprs[d]).int_value;
-                if (runtime_failed) return 0;
+                if (runtime_failed)
+                    return 0;
                 if (idx < 0 || idx >= rt.dims[d]) {
-                    runtimeError(variable, diag::RuntimeArrayBounds, "tensor multi-dimensional index is outside bounds");
+                    runtimeError(variable, diag::RuntimeArrayBounds,
+                                 "tensor multi-dimensional index is outside bounds");
                     return 0;
                 }
                 linear = linear * rt.dims[d] + idx;
@@ -1541,46 +1609,47 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
         const std::size_t ulinear = static_cast<std::size_t>(linear);
         const auto dt = shorthand::ai::parseElementType(rt.element_type);
         switch (dt) {
-            case shorthand::ai::ElementType::Float32:
-                current_value = defaultValue(ShortType::Float);
-                current_value.float_value = static_cast<double>(rt.f32_data[ulinear]);
-                return 0;
-            case shorthand::ai::ElementType::Float64:
-                current_value = defaultValue(ShortType::Float);
-                current_value.float_value = rt.f64_data[ulinear];
-                return 0;
-            case shorthand::ai::ElementType::Float16:
-                current_value = defaultValue(ShortType::Float);
-                current_value.float_value = static_cast<double>(float16ToFloat32(rt.f16_data[ulinear]));
-                return 0;
-            case shorthand::ai::ElementType::Int32:
-                current_value = defaultValue(ShortType::Int);
-                current_value.int_value = rt.i32_data[ulinear];
-                return current_value.int_value;
-            case shorthand::ai::ElementType::Int8:
-                current_value = defaultValue(ShortType::Int);
-                current_value.int_value = static_cast<IntValue>(rt.i8_data[ulinear]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::UInt8:
-                current_value = defaultValue(ShortType::Int);
-                current_value.int_value = static_cast<IntValue>(rt.u8_data[ulinear]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::Int64:
-                current_value = defaultValue(ShortType::Int);
-                current_value.int_value = static_cast<IntValue>(rt.i64_data[ulinear]);
-                return current_value.int_value;
-            case shorthand::ai::ElementType::Bool:
-                current_value = defaultValue(ShortType::Boolean);
-                current_value.int_value = rt.bool_data[ulinear] ? 1 : 0;
-                return current_value.int_value;
-            default:
-                runtimeError(variable, diag::RuntimeInvalidState, "unsupported tensor element type");
-                return 0;
+        case shorthand::ai::ElementType::Float32:
+            current_value = defaultValue(ShortType::Float);
+            current_value.float_value = static_cast<double>(rt.f32_data[ulinear]);
+            return 0;
+        case shorthand::ai::ElementType::Float64:
+            current_value = defaultValue(ShortType::Float);
+            current_value.float_value = rt.f64_data[ulinear];
+            return 0;
+        case shorthand::ai::ElementType::Float16:
+            current_value = defaultValue(ShortType::Float);
+            current_value.float_value = static_cast<double>(float16ToFloat32(rt.f16_data[ulinear]));
+            return 0;
+        case shorthand::ai::ElementType::Int32:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = rt.i32_data[ulinear];
+            return current_value.int_value;
+        case shorthand::ai::ElementType::Int8:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(rt.i8_data[ulinear]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::UInt8:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(rt.u8_data[ulinear]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::Int64:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = static_cast<IntValue>(rt.i64_data[ulinear]);
+            return current_value.int_value;
+        case shorthand::ai::ElementType::Bool:
+            current_value = defaultValue(ShortType::Boolean);
+            current_value.int_value = rt.bool_data[ulinear] ? 1 : 0;
+            return current_value.int_value;
+        default:
+            runtimeError(variable, diag::RuntimeInvalidState, "unsupported tensor element type");
+            return 0;
         }
     }
     if (variable->slice_element) {
         const int slice_idx = evaluate(variable->index).int_value;
-        if (runtime_failed) return 0;
+        if (runtime_failed)
+            return 0;
         str = array_name;
         num = slice_idx;
         RuntimeValue slice_val;
@@ -1608,7 +1677,8 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
         return current_value.int_value;
     }
     const int idx = evaluate(variable->index).int_value;
-    if (runtime_failed) return 0;
+    if (runtime_failed)
+        return 0;
     str = array_name;
     num = idx;
     RuntimeValue value;
@@ -1757,7 +1827,8 @@ int Interpreter::visit(AST_FUNCTION_CALL_EXPRESSION *call)
 {
     RuntimeValue result = defaultValue(ShortType::Void);
     if (invokeBuiltin(call, call->function_name, call->arguments, result)) {
-        if (runtime_failed) return 0;
+        if (runtime_failed)
+            return 0;
         current_value = result;
         return result.int_value;
     }
@@ -1863,14 +1934,16 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
     const auto &d = n->data;
     const auto dt = shorthand::ai::parseElementType(d.element_type);
     const std::size_t elem_bytes = elementByteWidth(dt);
-    if (elem_bytes == 0) return 0;
+    if (elem_bytes == 0)
+        return 0;
 
     std::vector<std::int64_t> dims;
     if (!d.dynamic_dims.empty()) {
         dims.reserve(d.dynamic_dims.size());
         for (AST_EXPRESSION_RULE *dim_expr : d.dynamic_dims) {
             const IntValue dim_val = evaluate(dim_expr).int_value;
-            if (runtime_failed) return 1;
+            if (runtime_failed)
+                return 1;
             if (dim_val <= 0) {
                 runtimeError(n, diag::SemanticStorageOverflow,
                              "dynamic tensor dimension must be positive for `" + d.name + "`");
@@ -1887,7 +1960,8 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
     std::int64_t total = 0;
     if (!checkedTensorProduct(dims, elem_bytes, total)) {
         runtimeError(n, diag::SemanticStorageOverflow,
-                     "tensor shape multiplication overflow or exceeds memory limit for `" + d.name + "`");
+                     "tensor shape multiplication overflow or exceeds memory limit for `" + d.name +
+                         "`");
         return 1;
     }
 
@@ -1901,48 +1975,48 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
     rt.total_elements = total;
     const std::size_t count = static_cast<std::size_t>(total);
     switch (dt) {
-        case shorthand::ai::ElementType::Float32:
-            rt.f32_data.assign(count, 0.0f);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.f32_data[i] = static_cast<float>(d.values[i]);
-            break;
-        case shorthand::ai::ElementType::Float64:
-            rt.f64_data.assign(count, 0.0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.f64_data[i] = d.values[i];
-            break;
-        case shorthand::ai::ElementType::Float16:
-            rt.f16_data.assign(count, 0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.f16_data[i] = float32ToFloat16(static_cast<float>(d.values[i]));
-            break;
-        case shorthand::ai::ElementType::Int32:
-            rt.i32_data.assign(count, 0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.i32_data[i] = static_cast<std::int32_t>(d.values[i]);
-            break;
-        case shorthand::ai::ElementType::Int8:
-            rt.i8_data.assign(count, 0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.i8_data[i] = static_cast<std::int8_t>(d.values[i]);
-            break;
-        case shorthand::ai::ElementType::UInt8:
-            rt.u8_data.assign(count, 0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.u8_data[i] = static_cast<std::uint8_t>(d.values[i]);
-            break;
-        case shorthand::ai::ElementType::Int64:
-            rt.i64_data.assign(count, 0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.i64_data[i] = static_cast<std::int64_t>(d.values[i]);
-            break;
-        case shorthand::ai::ElementType::Bool:
-            rt.bool_data.assign(count, 0);
-            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
-                rt.bool_data[i] = static_cast<std::uint8_t>(d.values[i] != 0.0 ? 1 : 0);
-            break;
-        default:
-            break;
+    case shorthand::ai::ElementType::Float32:
+        rt.f32_data.assign(count, 0.0f);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.f32_data[i] = static_cast<float>(d.values[i]);
+        break;
+    case shorthand::ai::ElementType::Float64:
+        rt.f64_data.assign(count, 0.0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.f64_data[i] = d.values[i];
+        break;
+    case shorthand::ai::ElementType::Float16:
+        rt.f16_data.assign(count, 0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.f16_data[i] = float32ToFloat16(static_cast<float>(d.values[i]));
+        break;
+    case shorthand::ai::ElementType::Int32:
+        rt.i32_data.assign(count, 0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.i32_data[i] = static_cast<std::int32_t>(d.values[i]);
+        break;
+    case shorthand::ai::ElementType::Int8:
+        rt.i8_data.assign(count, 0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.i8_data[i] = static_cast<std::int8_t>(d.values[i]);
+        break;
+    case shorthand::ai::ElementType::UInt8:
+        rt.u8_data.assign(count, 0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.u8_data[i] = static_cast<std::uint8_t>(d.values[i]);
+        break;
+    case shorthand::ai::ElementType::Int64:
+        rt.i64_data.assign(count, 0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.i64_data[i] = static_cast<std::int64_t>(d.values[i]);
+        break;
+    case shorthand::ai::ElementType::Bool:
+        rt.bool_data.assign(count, 0);
+        for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+            rt.bool_data[i] = static_cast<std::uint8_t>(d.values[i] != 0.0 ? 1 : 0);
+        break;
+    default:
+        break;
     }
     tensorValues[d.name] = std::move(rt);
     return 0;
@@ -2028,32 +2102,44 @@ int Interpreter::visit(AST_INFER_STATEMENT *n)
                 desc.rank = static_cast<int32_t>(rt.dims.size());
                 desc.element_count = rt.total_elements;
                 switch (dt) {
-                    case shorthand::ai::ElementType::Float32: desc.data = rt.f32_data.data(); break;
-                    case shorthand::ai::ElementType::Float64: desc.data = rt.f64_data.data(); break;
-                    case shorthand::ai::ElementType::Float16: desc.data = rt.f16_data.data(); break;
-                    case shorthand::ai::ElementType::Int32: desc.data = rt.i32_data.data(); break;
-                    case shorthand::ai::ElementType::Int8: desc.data = rt.i8_data.data(); break;
-                    default: desc.data = nullptr; break;
+                case shorthand::ai::ElementType::Float32:
+                    desc.data = rt.f32_data.data();
+                    break;
+                case shorthand::ai::ElementType::Float64:
+                    desc.data = rt.f64_data.data();
+                    break;
+                case shorthand::ai::ElementType::Float16:
+                    desc.data = rt.f16_data.data();
+                    break;
+                case shorthand::ai::ElementType::Int32:
+                    desc.data = rt.i32_data.data();
+                    break;
+                case shorthand::ai::ElementType::Int8:
+                    desc.data = rt.i8_data.data();
+                    break;
+                default:
+                    desc.data = nullptr;
+                    break;
                 }
                 return desc;
             };
             std::vector<short_tensor_desc_v2> in_descs, out_descs;
             in_descs.reserve(in_names.size());
             out_descs.reserve(out_names.size());
-            for (const auto &nm : in_names) in_descs.push_back(makeDesc(nm));
-            for (const auto &nm : out_names) out_descs.push_back(makeDesc(nm));
+            for (const auto &nm : in_names)
+                in_descs.push_back(makeDesc(nm));
+            for (const auto &nm : out_names)
+                out_descs.push_back(makeDesc(nm));
             std::string backend_pref;
             for (std::size_t i = 0; i < modelIt->second.backend_preference.size(); ++i) {
-                if (i != 0) backend_pref += ",";
+                if (i != 0)
+                    backend_pref += ",";
                 backend_pref += modelIt->second.backend_preference[i];
             }
-            const int status = short_ai_infer_v2(
-                modelIt->second.path.c_str(),
-                backend_pref.c_str(),
-                in_descs.data(),
-                static_cast<int32_t>(in_descs.size()),
-                out_descs.data(),
-                static_cast<int32_t>(out_descs.size()));
+            const int status =
+                short_ai_infer_v2(modelIt->second.path.c_str(), backend_pref.c_str(),
+                                  in_descs.data(), static_cast<int32_t>(in_descs.size()),
+                                  out_descs.data(), static_cast<int32_t>(out_descs.size()));
             if (status != 0) {
                 runtimeError(n, diag::RuntimeInferenceFailure,
                              "typed v2 inference failed with status " + std::to_string(status));

@@ -105,10 +105,8 @@ private:
     bool readArray(const std::string &name, int index, RuntimeValue &value) const;
     bool writeArray(const std::string &name, int index, const RuntimeValue &value);
     void runtimeError(const void *node, const char *code, const std::string &message);
-    bool invokeBuiltin(const void *call_node,
-                       const std::string &name,
-                       const std::vector<AST_EXPRESSION_RULE *> &arg_nodes,
-                       RuntimeValue &result);
+    bool invokeBuiltin(const void *call_node, const std::string &name,
+                       const std::vector<AST_EXPRESSION_RULE *> &arg_nodes, RuntimeValue &result);
     int invokeFunction(const void *call_node,
                        const std::string &name,
                        const std::vector<RuntimeValue> &arguments,

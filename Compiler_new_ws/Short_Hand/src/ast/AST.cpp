@@ -230,9 +230,12 @@ AST_UNARY_EXPRESSION_RULE::AST_UNARY_EXPRESSION_RULE(AST_EXPRESSION_RULE * expre
 {
     this->expression = expression;
     if(op == "-") this->op = UMINUS;
-    else if(op == "!") this->op = NOT;
-    else if(op == "int") this->op = TO_INT;
-    else if(op == "float") this->op = TO_FLOAT;
+    else if (op == "!")
+        this->op = NOT;
+    else if (op == "int")
+        this->op = TO_INT;
+    else if (op == "float")
+        this->op = TO_FLOAT;
     else this->op = ERROR;
 }
 int AST_UNARY_EXPRESSION_RULE::accept(Visitor & v) { return v.visit(this); }
@@ -249,10 +252,10 @@ AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, AST_EXPRESSION_RULE * 
     this->type = "array";
     this->array_name = array_name;
     this->index = index;
-    if (index != nullptr) this->indices.push_back(index);
+    if (index != nullptr)
+        this->indices.push_back(index);
 }
-AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, vector<AST_EXPRESSION_RULE *> indices)
-{
+AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, vector<AST_EXPRESSION_RULE *> indices) {
     this->type = "array";
     this->array_name = array_name;
     this->indices = std::move(indices);

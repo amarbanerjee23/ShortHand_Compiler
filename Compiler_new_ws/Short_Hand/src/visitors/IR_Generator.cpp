@@ -378,15 +378,15 @@ static std::string resolveShortHandRuntimeLibrary() {
 
 static std::string resolveShortHandRuntimeV2Library() {
     const char *env = std::getenv("SHORTHAND_RUNTIME_V2_LIB");
-    if (env && *env) return std::string(env);
+    if (env && *env)
+        return std::string(env);
 
     const std::vector<std::string> candidates = {
         "Compiler_new_ws/Short_Hand/build/libshorthand_runtime_v2.a",
-        "../build/libshorthand_runtime_v2.a",
-        "build/libshorthand_runtime_v2.a"
-    };
+        "../build/libshorthand_runtime_v2.a", "build/libshorthand_runtime_v2.a"};
     for (const auto &candidate : candidates) {
-        if (fileExists(candidate)) return candidate;
+        if (fileExists(candidate))
+            return candidate;
     }
     return "";
 }
@@ -4422,7 +4422,8 @@ int IR_Generator::visit(AST_PROGRAM *program) {
             for (BasicBlock &bb : *trap_fn) {
                 for (Instruction &inst : bb) {
                     if (auto *ci = dyn_cast<CallInst>(&inst)) {
-                        if (ci->getCalledFunction() && ci->getCalledFunction()->getName() == "exit") {
+                        if (ci->getCalledFunction() &&
+                            ci->getCalledFunction()->getName() == "exit") {
                             IRBuilder<> rb(ci);
                             rb.CreateCall(cleanup_fn, {});
                             break;
@@ -5814,12 +5815,13 @@ int IR_Generator::visit(AST_UNARY_EXPRESSION_RULE *unary_operator_expression) {
         ret_type = ShortType::Boolean;
     } else if (unary_operator_expression->op == TO_INT) {
         if (ret_type == ShortType::Float) {
-            Value *lo = ConstantFP::get(f64Ty(), static_cast<double>(std::numeric_limits<std::int32_t>::min()));
-            Value *hi = ConstantFP::get(f64Ty(), static_cast<double>(std::numeric_limits<std::int32_t>::max()));
-            Value *bad = Builder.CreateOr(
-                Builder.CreateFCmpULT(R, lo, "f2i_low_or_nan"),
-                Builder.CreateFCmpUGT(R, hi, "f2i_high_or_nan"),
-                "f2i_invalid");
+            Value *lo = ConstantFP::get(
+                f64Ty(), static_cast<double>(std::numeric_limits<std::int32_t>::min()));
+            Value *hi = ConstantFP::get(
+                f64Ty(), static_cast<double>(std::numeric_limits<std::int32_t>::max()));
+            Value *bad =
+                Builder.CreateOr(Builder.CreateFCmpULT(R, lo, "f2i_low_or_nan"),
+                                 Builder.CreateFCmpUGT(R, hi, "f2i_high_or_nan"), "f2i_invalid");
             emitRuntimeFailureIf(bad, diag::SemanticInvalidConversion,
                                  "cannot convert NaN, infinity, or out-of-range float64 to int32");
             ret = Builder.CreateFPToSI(R, i32Ty(), "f2i");
@@ -6186,46 +6188,61 @@ int IR_Generator::visit(AST_MODEL_DECLARATION *n){
 
 llvm::Type *IR_Generator::tensorElemLLVMType(const std::string &dtype) {
     switch (shorthand::ai::parseElementType(dtype)) {
-        case shorthand::ai::ElementType::Float64: return f64Ty();
-        case shorthand::ai::ElementType::Float32: return Type::getFloatTy(ShortGlobalContext);
-        case shorthand::ai::ElementType::Float16: return Type::getHalfTy(ShortGlobalContext);
-        case shorthand::ai::ElementType::Int32: return i32Ty();
-        case shorthand::ai::ElementType::Int64: return i64Ty();
-        case shorthand::ai::ElementType::Int8:
-        case shorthand::ai::ElementType::UInt8:
-        case shorthand::ai::ElementType::Bool:
-            return Type::getInt8Ty(ShortGlobalContext);
-        default: return Type::getFloatTy(ShortGlobalContext);
+    case shorthand::ai::ElementType::Float64:
+        return f64Ty();
+    case shorthand::ai::ElementType::Float32:
+        return Type::getFloatTy(ShortGlobalContext);
+    case shorthand::ai::ElementType::Float16:
+        return Type::getHalfTy(ShortGlobalContext);
+    case shorthand::ai::ElementType::Int32:
+        return i32Ty();
+    case shorthand::ai::ElementType::Int64:
+        return i64Ty();
+    case shorthand::ai::ElementType::Int8:
+    case shorthand::ai::ElementType::UInt8:
+    case shorthand::ai::ElementType::Bool:
+        return Type::getInt8Ty(ShortGlobalContext);
+    default:
+        return Type::getFloatTy(ShortGlobalContext);
     }
 }
 
 std::size_t IR_Generator::tensorElemByteWidth(const std::string &dtype) {
     switch (shorthand::ai::parseElementType(dtype)) {
-        case shorthand::ai::ElementType::Float64: return 8;
-        case shorthand::ai::ElementType::Float32: return 4;
-        case shorthand::ai::ElementType::Float16: return 2;
-        case shorthand::ai::ElementType::Int32: return 4;
-        case shorthand::ai::ElementType::Int64: return 8;
-        case shorthand::ai::ElementType::Int8:
-        case shorthand::ai::ElementType::UInt8:
-        case shorthand::ai::ElementType::Bool:
-            return 1;
-        default: return 0;
+    case shorthand::ai::ElementType::Float64:
+        return 8;
+    case shorthand::ai::ElementType::Float32:
+        return 4;
+    case shorthand::ai::ElementType::Float16:
+        return 2;
+    case shorthand::ai::ElementType::Int32:
+        return 4;
+    case shorthand::ai::ElementType::Int64:
+        return 8;
+    case shorthand::ai::ElementType::Int8:
+    case shorthand::ai::ElementType::UInt8:
+    case shorthand::ai::ElementType::Bool:
+        return 1;
+    default:
+        return 0;
     }
 }
 
 Function *IR_Generator::ensureTrackStringAlloc() {
-    if (Function *existing = module->getFunction("__sh_track_str")) return existing;
+    if (Function *existing = module->getFunction("__sh_track_str"))
+        return existing;
     GlobalVariable *head = module->getNamedGlobal("__sh_str_head");
     if (!head) {
         head = new GlobalVariable(*module, i8PtrTy(), false, GlobalValue::InternalLinkage,
                                   ConstantPointerNull::get(i8PtrTy()), "__sh_str_head");
     }
-    StructType *node_ty = StructType::create(ShortGlobalContext, {i8PtrTy(), i8PtrTy()}, "__sh_str_node");
+    StructType *node_ty =
+        StructType::create(ShortGlobalContext, {i8PtrTy(), i8PtrTy()}, "__sh_str_node");
     Function *fn = Function::Create(FunctionType::get(voidTy(), {i8PtrTy()}, false),
                                     GlobalValue::InternalLinkage, "__sh_track_str", module);
     IRBuilder<> b(BasicBlock::Create(ShortGlobalContext, "entry", fn));
-    FunctionCallee malloc_fn = module->getOrInsertFunction("malloc", FunctionType::get(i8PtrTy(), {i64Ty()}, false));
+    FunctionCallee malloc_fn =
+        module->getOrInsertFunction("malloc", FunctionType::get(i8PtrTy(), {i64Ty()}, false));
     Value *node = b.CreateCall(malloc_fn, {ConstantInt::get(i64Ty(), 16)});
     Value *is_null = b.CreateICmpEQ(node, ConstantPointerNull::get(i8PtrTy()));
     BasicBlock *ok_bb = BasicBlock::Create(ShortGlobalContext, "ok", fn);
@@ -6244,14 +6261,17 @@ Function *IR_Generator::ensureTrackStringAlloc() {
 }
 
 Function *IR_Generator::ensureCleanupAll() {
-    if (Function *existing = module->getFunction("__sh_cleanup_all")) return existing;
+    if (Function *existing = module->getFunction("__sh_cleanup_all"))
+        return existing;
     Function *fn = Function::Create(FunctionType::get(voidTy(), {}, false),
                                     GlobalValue::InternalLinkage, "__sh_cleanup_all", module);
     IRBuilder<> b(BasicBlock::Create(ShortGlobalContext, "entry", fn));
-    FunctionCallee free_fn = module->getOrInsertFunction("free", FunctionType::get(voidTy(), {i8PtrTy()}, false));
+    FunctionCallee free_fn =
+        module->getOrInsertFunction("free", FunctionType::get(voidTy(), {i8PtrTy()}, false));
 
     for (const auto &kv : tensor_ir_info) {
-        if (!kv.second.data_ptr_global) continue;
+        if (!kv.second.data_ptr_global)
+            continue;
         Value *ptr = b.CreateLoad(i8PtrTy(), kv.second.data_ptr_global);
         b.CreateCall(free_fn, {ptr});
         b.CreateStore(ConstantPointerNull::get(i8PtrTy()), kv.second.data_ptr_global);
@@ -6259,7 +6279,9 @@ Function *IR_Generator::ensureCleanupAll() {
 
     if (GlobalVariable *head = module->getNamedGlobal("__sh_str_head")) {
         StructType *node_ty = StructType::getTypeByName(ShortGlobalContext, "__sh_str_node");
-        if (!node_ty) node_ty = StructType::create(ShortGlobalContext, {i8PtrTy(), i8PtrTy()}, "__sh_str_node");
+        if (!node_ty)
+            node_ty =
+                StructType::create(ShortGlobalContext, {i8PtrTy(), i8PtrTy()}, "__sh_str_node");
         Value *cur_slot = b.CreateAlloca(i8PtrTy());
         b.CreateStore(b.CreateLoad(i8PtrTy(), head), cur_slot);
         b.CreateStore(ConstantPointerNull::get(i8PtrTy()), head);
@@ -6285,7 +6307,8 @@ Function *IR_Generator::ensureCleanupAll() {
 }
 
 Function *IR_Generator::ensureUtf8ValidateHelper() {
-    if (Function *existing = module->getFunction("__sh_validate_utf8")) return existing;
+    if (Function *existing = module->getFunction("__sh_validate_utf8"))
+        return existing;
     Function *fn = Function::Create(FunctionType::get(i1Ty(), {i8PtrTy(), i64Ty()}, false),
                                     GlobalValue::InternalLinkage, "__sh_validate_utf8", module);
     BasicBlock *entry_bb = BasicBlock::Create(ShortGlobalContext, "entry", fn);
@@ -6330,8 +6353,12 @@ Function *IR_Generator::ensureUtf8ValidateHelper() {
     BasicBlock *c2_load = BasicBlock::Create(ShortGlobalContext, "c2_load", fn);
     b.CreateCondBr(rem2, c2_load, fail);
     b.SetInsertPoint(c2_load);
-    Value *b1_2 = b.CreateZExt(b.CreateLoad(i8ty, b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 1)))), i32Ty());
-    Value *ok2 = b.CreateICmpEQ(b.CreateAnd(b1_2, ConstantInt::get(i32Ty(), 0xC0)), ConstantInt::get(i32Ty(), 0x80));
+    Value *b1_2 = b.CreateZExt(
+        b.CreateLoad(i8ty,
+                     b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 1)))),
+        i32Ty());
+    Value *ok2 = b.CreateICmpEQ(b.CreateAnd(b1_2, ConstantInt::get(i32Ty(), 0xC0)),
+                                ConstantInt::get(i32Ty(), 0x80));
     BasicBlock *c2_adv = BasicBlock::Create(ShortGlobalContext, "c2_adv", fn);
     b.CreateCondBr(ok2, c2_adv, fail);
     b.SetInsertPoint(c2_adv);
@@ -6349,11 +6376,18 @@ Function *IR_Generator::ensureUtf8ValidateHelper() {
     BasicBlock *c3_load = BasicBlock::Create(ShortGlobalContext, "c3_load", fn);
     b.CreateCondBr(rem3, c3_load, fail);
     b.SetInsertPoint(c3_load);
-    Value *b1_3 = b.CreateZExt(b.CreateLoad(i8ty, b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 1)))), i32Ty());
-    Value *b2_3 = b.CreateZExt(b.CreateLoad(i8ty, b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 2)))), i32Ty());
-    Value *ok3 = b.CreateAnd(
-        b.CreateICmpEQ(b.CreateAnd(b1_3, ConstantInt::get(i32Ty(), 0xC0)), ConstantInt::get(i32Ty(), 0x80)),
-        b.CreateICmpEQ(b.CreateAnd(b2_3, ConstantInt::get(i32Ty(), 0xC0)), ConstantInt::get(i32Ty(), 0x80)));
+    Value *b1_3 = b.CreateZExt(
+        b.CreateLoad(i8ty,
+                     b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 1)))),
+        i32Ty());
+    Value *b2_3 = b.CreateZExt(
+        b.CreateLoad(i8ty,
+                     b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 2)))),
+        i32Ty());
+    Value *ok3 = b.CreateAnd(b.CreateICmpEQ(b.CreateAnd(b1_3, ConstantInt::get(i32Ty(), 0xC0)),
+                                            ConstantInt::get(i32Ty(), 0x80)),
+                             b.CreateICmpEQ(b.CreateAnd(b2_3, ConstantInt::get(i32Ty(), 0xC0)),
+                                            ConstantInt::get(i32Ty(), 0x80)));
     Value *bad_overlong3 = b.CreateAnd(b.CreateICmpEQ(b0, ConstantInt::get(i32Ty(), 0xE0)),
                                        b.CreateICmpULT(b1_3, ConstantInt::get(i32Ty(), 0xA0)));
     Value *bad_surr = b.CreateAnd(b.CreateICmpEQ(b0, ConstantInt::get(i32Ty(), 0xED)),
@@ -6375,14 +6409,25 @@ Function *IR_Generator::ensureUtf8ValidateHelper() {
     BasicBlock *c4_load = BasicBlock::Create(ShortGlobalContext, "c4_load", fn);
     b.CreateCondBr(rem4, c4_load, fail);
     b.SetInsertPoint(c4_load);
-    Value *b1_4 = b.CreateZExt(b.CreateLoad(i8ty, b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 1)))), i32Ty());
-    Value *b2_4 = b.CreateZExt(b.CreateLoad(i8ty, b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 2)))), i32Ty());
-    Value *b3_4 = b.CreateZExt(b.CreateLoad(i8ty, b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 3)))), i32Ty());
-    Value *ok4 = b.CreateAnd(
-        b.CreateICmpEQ(b.CreateAnd(b1_4, ConstantInt::get(i32Ty(), 0xC0)), ConstantInt::get(i32Ty(), 0x80)),
-        b.CreateAnd(
-            b.CreateICmpEQ(b.CreateAnd(b2_4, ConstantInt::get(i32Ty(), 0xC0)), ConstantInt::get(i32Ty(), 0x80)),
-            b.CreateICmpEQ(b.CreateAnd(b3_4, ConstantInt::get(i32Ty(), 0xC0)), ConstantInt::get(i32Ty(), 0x80))));
+    Value *b1_4 = b.CreateZExt(
+        b.CreateLoad(i8ty,
+                     b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 1)))),
+        i32Ty());
+    Value *b2_4 = b.CreateZExt(
+        b.CreateLoad(i8ty,
+                     b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 2)))),
+        i32Ty());
+    Value *b3_4 = b.CreateZExt(
+        b.CreateLoad(i8ty,
+                     b.CreateInBoundsGEP(i8ty, ptr, b.CreateAdd(i, ConstantInt::get(i64Ty(), 3)))),
+        i32Ty());
+    Value *ok4 =
+        b.CreateAnd(b.CreateICmpEQ(b.CreateAnd(b1_4, ConstantInt::get(i32Ty(), 0xC0)),
+                                   ConstantInt::get(i32Ty(), 0x80)),
+                    b.CreateAnd(b.CreateICmpEQ(b.CreateAnd(b2_4, ConstantInt::get(i32Ty(), 0xC0)),
+                                               ConstantInt::get(i32Ty(), 0x80)),
+                                b.CreateICmpEQ(b.CreateAnd(b3_4, ConstantInt::get(i32Ty(), 0xC0)),
+                                               ConstantInt::get(i32Ty(), 0x80))));
     Value *bad_overlong4 = b.CreateAnd(b.CreateICmpEQ(b0, ConstantInt::get(i32Ty(), 0xF0)),
                                        b.CreateICmpULT(b1_4, ConstantInt::get(i32Ty(), 0x90)));
     Value *bad_max4 = b.CreateAnd(b.CreateICmpEQ(b0, ConstantInt::get(i32Ty(), 0xF4)),
@@ -6436,16 +6481,17 @@ int IR_Generator::visit(AST_TENSOR_DECLARATION *n){
                 *module, i8PtrTy(), false, GlobalValue::InternalLinkage,
                 ConstantPointerNull::get(i8PtrTy()), "__sh.tensor.data." + d.name);
         }
-        ArrayType *dims_arr_ty = ArrayType::get(i64Ty(), static_cast<uint64_t>(std::max(info.rank, 1)));
+        ArrayType *dims_arr_ty =
+            ArrayType::get(i64Ty(), static_cast<uint64_t>(std::max(info.rank, 1)));
         if (!info.dims_global) {
             info.dims_global = new GlobalVariable(
                 *module, dims_arr_ty, false, GlobalValue::InternalLinkage,
                 ConstantAggregateZero::get(dims_arr_ty), "__sh.tensor.dims." + d.name);
         }
         if (!info.total_elems_global) {
-            info.total_elems_global = new GlobalVariable(
-                *module, i64Ty(), false, GlobalValue::InternalLinkage,
-                ConstantInt::get(i64Ty(), 0), "__sh.tensor.total." + d.name);
+            info.total_elems_global =
+                new GlobalVariable(*module, i64Ty(), false, GlobalValue::InternalLinkage,
+                                   ConstantInt::get(i64Ty(), 0), "__sh.tensor.total." + d.name);
         }
         if (!info.ready_global) {
             info.ready_global = new GlobalVariable(
@@ -6454,7 +6500,8 @@ int IR_Generator::visit(AST_TENSOR_DECLARATION *n){
         }
 
         // Free previous heap buffer if re-declared in control flow
-        FunctionCallee free_fn = module->getOrInsertFunction("free", FunctionType::get(voidTy(), {i8PtrTy()}, false));
+        FunctionCallee free_fn =
+            module->getOrInsertFunction("free", FunctionType::get(voidTy(), {i8PtrTy()}, false));
         Value *old_ptr = typedLoad(info.data_ptr_global, i8PtrTy(), "old_tdata");
         Builder.CreateCall(free_fn, {old_ptr});
         Builder.CreateStore(ConstantPointerNull::get(i8PtrTy()), info.data_ptr_global);
@@ -6467,23 +6514,27 @@ int IR_Generator::visit(AST_TENSOR_DECLARATION *n){
             for (std::size_t i = 0; i < d.dynamic_dims.size(); ++i) {
                 d.dynamic_dims[i]->accept(*this);
                 Value *dim32 = get_expression();
-                emitRuntimeFailureIf(Builder.CreateICmpSLE(dim32, ConstantInt::get(i32Ty(), 0, true)),
-                                     diag::SemanticStorageOverflow, "dynamic tensor dimension must be positive");
+                emitRuntimeFailureIf(
+                    Builder.CreateICmpSLE(dim32, ConstantInt::get(i32Ty(), 0, true)),
+                    diag::SemanticStorageOverflow, "dynamic tensor dimension must be positive");
                 Value *dim64 = Builder.CreateSExt(dim32, i64Ty(), "tdim64");
                 Value *dim_slot = Builder.CreateInBoundsGEP(
                     dims_arr_ty, info.dims_global,
-                    {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), static_cast<uint32_t>(i))});
+                    {ConstantInt::get(i32Ty(), 0),
+                     ConstantInt::get(i32Ty(), static_cast<uint32_t>(i))});
                 Builder.CreateStore(dim64, dim_slot);
                 Value *limit_div = Builder.CreateSDiv(ConstantInt::get(i64Ty(), max_elems), dim64);
                 emitRuntimeFailureIf(Builder.CreateICmpSGT(total_elems, limit_div),
-                                     diag::SemanticStorageOverflow, "tensor shape multiplication overflow");
+                                     diag::SemanticStorageOverflow,
+                                     "tensor shape multiplication overflow");
                 total_elems = Builder.CreateMul(total_elems, dim64);
             }
         } else {
             for (std::size_t i = 0; i < info.static_dims.size(); ++i) {
                 Value *dim_slot = Builder.CreateInBoundsGEP(
                     dims_arr_ty, info.dims_global,
-                    {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), static_cast<uint32_t>(i))});
+                    {ConstantInt::get(i32Ty(), 0),
+                     ConstantInt::get(i32Ty(), static_cast<uint32_t>(i))});
                 Builder.CreateStore(ConstantInt::get(i64Ty(), info.static_dims[i]), dim_slot);
             }
             total_elems = ConstantInt::get(i64Ty(), d.total_elements);
@@ -6492,7 +6543,8 @@ int IR_Generator::visit(AST_TENSOR_DECLARATION *n){
         Builder.CreateStore(total_elems, info.total_elems_global);
         FunctionCallee calloc_fn = module->getOrInsertFunction(
             "calloc", FunctionType::get(i8PtrTy(), {i64Ty(), i64Ty()}, false));
-        Value *buf = Builder.CreateCall(calloc_fn, {total_elems, ConstantInt::get(i64Ty(), elem_bytes)}, "tbuf");
+        Value *buf = Builder.CreateCall(
+            calloc_fn, {total_elems, ConstantInt::get(i64Ty(), elem_bytes)}, "tbuf");
         emitRuntimeFailureIf(Builder.CreateICmpEQ(buf, ConstantPointerNull::get(i8PtrTy())),
                              diag::RuntimeInvalidState, "tensor heap allocation failed");
         Builder.CreateStore(buf, info.data_ptr_global);
@@ -6683,7 +6735,8 @@ int IR_Generator::visit(AST_INFER_STATEMENT *n){
             std::vector<std::uint64_t> in_elems, out_elems;
             for (const auto &name : in_names) {
                 in_ptrs.push_back(emitTensorDataPointer(name));
-                in_elems.push_back(static_cast<std::uint64_t>(tensor_ir_info.at(name).static_total));
+                in_elems.push_back(
+                    static_cast<std::uint64_t>(tensor_ir_info.at(name).static_total));
             }
             for (const auto &name : out_names) {
                 out_ptrs.push_back(emitTensorDataPointer(name));
@@ -6773,12 +6826,13 @@ int IR_Generator::visit(AST_INFER_STATEMENT *n){
             // Struct layout matches short_tensor_desc_v2:
             // { const char* name, int32_t dtype, int32_t pad, const int64_t* dims, int32_t rank,
             // int32_t pad, void* data, int64_t element_count }
-            StructType *desc_ty = StructType::getTypeByName(ShortGlobalContext, "short_tensor_desc_v2");
+            StructType *desc_ty =
+                StructType::getTypeByName(ShortGlobalContext, "short_tensor_desc_v2");
             if (!desc_ty) {
-                desc_ty = StructType::create(ShortGlobalContext,
-                                             {i8PtrTy(), i32Ty(), i8PtrTy(), i32Ty(), i8PtrTy(),
-                                              i64Ty()},
-                                             "short_tensor_desc_v2");
+                desc_ty =
+                    StructType::create(ShortGlobalContext,
+                                       {i8PtrTy(), i32Ty(), i8PtrTy(), i32Ty(), i8PtrTy(), i64Ty()},
+                                       "short_tensor_desc_v2");
             }
             auto dtypeCode = [](const std::string &et) -> int32_t {
                 switch (shorthand::ai::parseElementType(et)) {
@@ -6813,7 +6867,8 @@ int IR_Generator::visit(AST_INFER_STATEMENT *n){
                                         Builder.CreateStructGEP(desc_ty, elem, 0));
                     Builder.CreateStore(ConstantInt::get(i32Ty(), dtypeCode(info.element_type)),
                                         Builder.CreateStructGEP(desc_ty, elem, 1));
-                    Builder.CreateStore(info.dims_global, Builder.CreateStructGEP(desc_ty, elem, 2));
+                    Builder.CreateStore(info.dims_global,
+                                        Builder.CreateStructGEP(desc_ty, elem, 2));
                     Builder.CreateStore(ConstantInt::get(i32Ty(), info.rank),
                                         Builder.CreateStructGEP(desc_ty, elem, 3));
                     Builder.CreateStore(typedLoad(info.data_ptr_global, i8PtrTy()),
@@ -6915,12 +6970,15 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *x = get_expression();
             if (op == "sqrt") {
                 emitRuntimeFailureIf(Builder.CreateFCmpOLT(x, ConstantFP::get(f64Ty(), 0.0)),
-                                     diag::RuntimeArithmeticDomainError, "std.math.sqrt domain error");
+                                     diag::RuntimeArithmeticDomainError,
+                                     "std.math.sqrt domain error");
             } else if (op == "log") {
                 emitRuntimeFailureIf(Builder.CreateFCmpOLE(x, ConstantFP::get(f64Ty(), 0.0)),
-                                     diag::RuntimeArithmeticDomainError, "std.math.log domain error");
+                                     diag::RuntimeArithmeticDomainError,
+                                     "std.math.log domain error");
             }
-            FunctionCallee callee = module->getOrInsertFunction(op, FunctionType::get(f64Ty(), {f64Ty()}, false));
+            FunctionCallee callee =
+                module->getOrInsertFunction(op, FunctionType::get(f64Ty(), {f64Ty()}, false));
             ret = Builder.CreateCall(callee, {x}, op + "_res");
             ret_type = ShortType::Float;
             load_variable = 0;
@@ -6931,7 +6989,8 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             call->arguments[0]->accept(*this);
             Value *x = get_expression();
             if (ret_type == ShortType::Float) {
-                FunctionCallee callee = module->getOrInsertFunction("fabs", FunctionType::get(f64Ty(), {f64Ty()}, false));
+                FunctionCallee callee = module->getOrInsertFunction(
+                    "fabs", FunctionType::get(f64Ty(), {f64Ty()}, false));
                 ret = Builder.CreateCall(callee, {x}, "fabs_res");
                 ret_type = ShortType::Float;
             } else {
@@ -6951,11 +7010,13 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *b = get_expression();
             if (ta == ShortType::Float) {
                 const char *cname = (op == "min") ? "fmin" : "fmax";
-                FunctionCallee callee = module->getOrInsertFunction(cname, FunctionType::get(f64Ty(), {f64Ty(), f64Ty()}, false));
+                FunctionCallee callee = module->getOrInsertFunction(
+                    cname, FunctionType::get(f64Ty(), {f64Ty(), f64Ty()}, false));
                 ret = Builder.CreateCall(callee, {a, b}, std::string(cname) + "_res");
                 ret_type = ShortType::Float;
             } else {
-                Value *cmp = (op == "min") ? Builder.CreateICmpSLT(a, b) : Builder.CreateICmpSGT(a, b);
+                Value *cmp =
+                    (op == "min") ? Builder.CreateICmpSLT(a, b) : Builder.CreateICmpSGT(a, b);
                 ret = Builder.CreateSelect(cmp, a, b, op + "_res");
                 ret_type = ShortType::Int;
             }
@@ -6967,8 +7028,10 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
 
     if (fn.rfind("std.str.", 0) == 0) {
         const std::string op = fn.substr(8);
-        FunctionCallee strlen_fn = module->getOrInsertFunction("strlen", FunctionType::get(i64Ty(), {i8PtrTy()}, false));
-        FunctionCallee malloc_fn = module->getOrInsertFunction("malloc", FunctionType::get(i8PtrTy(), {i64Ty()}, false));
+        FunctionCallee strlen_fn =
+            module->getOrInsertFunction("strlen", FunctionType::get(i64Ty(), {i8PtrTy()}, false));
+        FunctionCallee malloc_fn =
+            module->getOrInsertFunction("malloc", FunctionType::get(i8PtrTy(), {i64Ty()}, false));
         Function *utf8_fn = ensureUtf8ValidateHelper();
         if (op == "length") {
             call->arguments[0]->accept(*this);
@@ -6990,10 +7053,12 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *valid = Builder.CreateCall(utf8_fn, {s, len64}, "svalid");
             emitRuntimeFailureIf(Builder.CreateNot(valid), diag::RuntimeInvalidState,
                                  fn + " failed UTF-8 validation");
-            Value *buf = Builder.CreateCall(malloc_fn, {Builder.CreateAdd(len64, ConstantInt::get(i64Ty(), 1))}, "sbuf");
+            Value *buf = Builder.CreateCall(
+                malloc_fn, {Builder.CreateAdd(len64, ConstantInt::get(i64Ty(), 1))}, "sbuf");
             emitRuntimeFailureIf(Builder.CreateICmpEQ(buf, ConstantPointerNull::get(i8PtrTy())),
                                  diag::RuntimeInvalidState, "string allocation failed");
-            Builder.CreateMemCpy(buf, MaybeAlign(1), s, MaybeAlign(1), Builder.CreateAdd(len64, ConstantInt::get(i64Ty(), 1)));
+            Builder.CreateMemCpy(buf, MaybeAlign(1), s, MaybeAlign(1),
+                                 Builder.CreateAdd(len64, ConstantInt::get(i64Ty(), 1)));
             Builder.CreateCall(ensureTrackStringAlloc(), {buf});
             ret = buf;
             ret_type = ShortType::String;
@@ -7009,7 +7074,8 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *la = Builder.CreateCall(strlen_fn, {a}, "la");
             Value *lb = Builder.CreateCall(strlen_fn, {b}, "lb");
             Value *total = Builder.CreateAdd(la, lb);
-            Value *buf = Builder.CreateCall(malloc_fn, {Builder.CreateAdd(total, ConstantInt::get(i64Ty(), 1))}, "catbuf");
+            Value *buf = Builder.CreateCall(
+                malloc_fn, {Builder.CreateAdd(total, ConstantInt::get(i64Ty(), 1))}, "catbuf");
             emitRuntimeFailureIf(Builder.CreateICmpEQ(buf, ConstantPointerNull::get(i8PtrTy())),
                                  diag::RuntimeInvalidState, "string concat allocation failed");
             Builder.CreateMemCpy(buf, MaybeAlign(1), a, MaybeAlign(1), la);
@@ -7042,11 +7108,14 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *end64 = Builder.CreateAdd(start64, len64);
             Value *oob = Builder.CreateOr(Builder.CreateOr(neg_start, neg_len),
                                           Builder.CreateICmpUGT(end64, slen));
-            emitRuntimeFailureIf(oob, diag::RuntimeArrayBounds, "std.str.slice bounds out of range");
-            Value *buf = Builder.CreateCall(malloc_fn, {Builder.CreateAdd(len64, ConstantInt::get(i64Ty(), 1))}, "slicebuf");
+            emitRuntimeFailureIf(oob, diag::RuntimeArrayBounds,
+                                 "std.str.slice bounds out of range");
+            Value *buf = Builder.CreateCall(
+                malloc_fn, {Builder.CreateAdd(len64, ConstantInt::get(i64Ty(), 1))}, "slicebuf");
             emitRuntimeFailureIf(Builder.CreateICmpEQ(buf, ConstantPointerNull::get(i8PtrTy())),
                                  diag::RuntimeInvalidState, "string slice allocation failed");
-            Value *src_off = Builder.CreateInBoundsGEP(Type::getInt8Ty(ShortGlobalContext), s, start64);
+            Value *src_off =
+                Builder.CreateInBoundsGEP(Type::getInt8Ty(ShortGlobalContext), s, start64);
             Builder.CreateMemCpy(buf, MaybeAlign(1), src_off, MaybeAlign(1), len64);
             Value *nul = Builder.CreateInBoundsGEP(Type::getInt8Ty(ShortGlobalContext), buf, len64);
             Builder.CreateStore(ConstantInt::get(Type::getInt8Ty(ShortGlobalContext), 0), nul);
@@ -7066,9 +7135,11 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
         const std::string op = fn.substr(11);
         auto getInfo = [&](AST_EXPRESSION_RULE *arg) -> const TensorIRInfo * {
             auto *var = dynamic_cast<AST_SIMPLE_VARIABLE *>(arg);
-            if (!var) return nullptr;
+            if (!var)
+                return nullptr;
             auto it = tensor_ir_info.find(var->variable_name);
-            if (it == tensor_ir_info.end()) return nullptr;
+            if (it == tensor_ir_info.end())
+                return nullptr;
             emitRuntimeFailureIf(Builder.CreateNot(typedLoad(it->second.ready_global, i1Ty())),
                                  diag::RuntimeInvalidState, "tensor declaration has not executed");
             return &it->second;
@@ -7089,17 +7160,20 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             }
             Value *na = typedLoad(a->total_elems_global, i64Ty());
             Value *no = typedLoad(out->total_elems_global, i64Ty());
-            emitRuntimeFailureIf(Builder.CreateICmpNE(na, no), diag::RuntimeArrayBounds, fn + " tensor size mismatch");
+            emitRuntimeFailureIf(Builder.CreateICmpNE(na, no), diag::RuntimeArrayBounds,
+                                 fn + " tensor size mismatch");
             if (b) {
                 Value *nb = typedLoad(b->total_elems_global, i64Ty());
-                emitRuntimeFailureIf(Builder.CreateICmpNE(na, nb), diag::RuntimeArrayBounds, fn + " tensor size mismatch");
+                emitRuntimeFailureIf(Builder.CreateICmpNE(na, nb), diag::RuntimeArrayBounds,
+                                     fn + " tensor size mismatch");
             }
             Value *pa = typedLoad(a->data_ptr_global, i8PtrTy());
             Value *pb = b ? typedLoad(b->data_ptr_global, i8PtrTy()) : nullptr;
             Value *po = typedLoad(out->data_ptr_global, i8PtrTy());
             Type *elem_ty = tensorElemLLVMType(a->element_type);
             const auto dt = shorthand::ai::parseElementType(a->element_type);
-            const bool is_int = (dt == shorthand::ai::ElementType::Int32 || dt == shorthand::ai::ElementType::Int8);
+            const bool is_int =
+                (dt == shorthand::ai::ElementType::Int32 || dt == shorthand::ai::ElementType::Int8);
             Value *idx_slot = createEntryBlockAlloca(cur_fn, i64Ty(), "tew_i");
             Builder.CreateStore(ConstantInt::get(i64Ty(), 0), idx_slot);
             BasicBlock *cond_bb = BasicBlock::Create(ShortGlobalContext, "tew_cond", cur_fn);
@@ -7114,15 +7188,21 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *res = nullptr;
             if (op == "scale") {
                 Value *sv = scalar_val;
-                if (dt == shorthand::ai::ElementType::Float32) sv = Builder.CreateFPTrunc(sv, elem_ty);
-                else if (dt == shorthand::ai::ElementType::Float16) sv = Builder.CreateFPTrunc(sv, elem_ty);
-                else if (dt == shorthand::ai::ElementType::Int8) sv = Builder.CreateTrunc(sv, elem_ty);
+                if (dt == shorthand::ai::ElementType::Float32)
+                    sv = Builder.CreateFPTrunc(sv, elem_ty);
+                else if (dt == shorthand::ai::ElementType::Float16)
+                    sv = Builder.CreateFPTrunc(sv, elem_ty);
+                else if (dt == shorthand::ai::ElementType::Int8)
+                    sv = Builder.CreateTrunc(sv, elem_ty);
                 res = is_int ? Builder.CreateMul(va, sv) : Builder.CreateFMul(va, sv);
             } else {
                 Value *vb = typedLoad(Builder.CreateInBoundsGEP(elem_ty, pb, idx), elem_ty);
-                if (op == "add") res = is_int ? Builder.CreateAdd(va, vb) : Builder.CreateFAdd(va, vb);
-                else if (op == "sub") res = is_int ? Builder.CreateSub(va, vb) : Builder.CreateFSub(va, vb);
-                else res = is_int ? Builder.CreateMul(va, vb) : Builder.CreateFMul(va, vb);
+                if (op == "add")
+                    res = is_int ? Builder.CreateAdd(va, vb) : Builder.CreateFAdd(va, vb);
+                else if (op == "sub")
+                    res = is_int ? Builder.CreateSub(va, vb) : Builder.CreateFSub(va, vb);
+                else
+                    res = is_int ? Builder.CreateMul(va, vb) : Builder.CreateFMul(va, vb);
             }
             Builder.CreateStore(res, Builder.CreateInBoundsGEP(elem_ty, po, idx));
             Builder.CreateStore(Builder.CreateAdd(idx, ConstantInt::get(i64Ty(), 1)), idx_slot);
@@ -7143,22 +7223,43 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
                 return true;
             }
             ArrayType *d2 = ArrayType::get(i64Ty(), 2);
-            Value *M = typedLoad(Builder.CreateInBoundsGEP(d2, a->dims_global, {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 0)}), i64Ty());
-            Value *K = typedLoad(Builder.CreateInBoundsGEP(d2, a->dims_global, {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 1)}), i64Ty());
-            Value *Kb = typedLoad(Builder.CreateInBoundsGEP(d2, b->dims_global, {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 0)}), i64Ty());
-            Value *N = typedLoad(Builder.CreateInBoundsGEP(d2, b->dims_global, {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 1)}), i64Ty());
-            Value *Mo = typedLoad(Builder.CreateInBoundsGEP(d2, out->dims_global, {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 0)}), i64Ty());
-            Value *No = typedLoad(Builder.CreateInBoundsGEP(d2, out->dims_global, {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 1)}), i64Ty());
-            Value *bad_shape = Builder.CreateOr(Builder.CreateICmpNE(K, Kb),
-                                                Builder.CreateOr(Builder.CreateICmpNE(M, Mo), Builder.CreateICmpNE(N, No)));
-            emitRuntimeFailureIf(bad_shape, diag::RuntimeArrayBounds, "std.tensor.matmul runtime shape mismatch");
+            Value *M = typedLoad(Builder.CreateInBoundsGEP(
+                                     d2, a->dims_global,
+                                     {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 0)}),
+                                 i64Ty());
+            Value *K = typedLoad(Builder.CreateInBoundsGEP(
+                                     d2, a->dims_global,
+                                     {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 1)}),
+                                 i64Ty());
+            Value *Kb = typedLoad(Builder.CreateInBoundsGEP(
+                                      d2, b->dims_global,
+                                      {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 0)}),
+                                  i64Ty());
+            Value *N = typedLoad(Builder.CreateInBoundsGEP(
+                                     d2, b->dims_global,
+                                     {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 1)}),
+                                 i64Ty());
+            Value *Mo = typedLoad(Builder.CreateInBoundsGEP(
+                                      d2, out->dims_global,
+                                      {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 0)}),
+                                  i64Ty());
+            Value *No = typedLoad(Builder.CreateInBoundsGEP(
+                                      d2, out->dims_global,
+                                      {ConstantInt::get(i32Ty(), 0), ConstantInt::get(i32Ty(), 1)}),
+                                  i64Ty());
+            Value *bad_shape = Builder.CreateOr(
+                Builder.CreateICmpNE(K, Kb),
+                Builder.CreateOr(Builder.CreateICmpNE(M, Mo), Builder.CreateICmpNE(N, No)));
+            emitRuntimeFailureIf(bad_shape, diag::RuntimeArrayBounds,
+                                 "std.tensor.matmul runtime shape mismatch");
 
             Value *pa = typedLoad(a->data_ptr_global, i8PtrTy());
             Value *pb = typedLoad(b->data_ptr_global, i8PtrTy());
             Value *po = typedLoad(out->data_ptr_global, i8PtrTy());
             Type *elem_ty = tensorElemLLVMType(a->element_type);
             const auto dt = shorthand::ai::parseElementType(a->element_type);
-            const bool is_int = (dt == shorthand::ai::ElementType::Int32 || dt == shorthand::ai::ElementType::Int8);
+            const bool is_int =
+                (dt == shorthand::ai::ElementType::Int32 || dt == shorthand::ai::ElementType::Int8);
             Type *acc_ty = is_int ? i32Ty() : f64Ty();
             Value *i_slot = createEntryBlockAlloca(cur_fn, i64Ty(), "mm_i");
             Value *j_slot = createEntryBlockAlloca(cur_fn, i64Ty(), "mm_j");
@@ -7192,7 +7293,8 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
 
             Builder.SetInsertPoint(j_body);
             Builder.CreateStore(is_int ? static_cast<Value *>(ConstantInt::get(i32Ty(), 0))
-                                       : static_cast<Value *>(ConstantFP::get(f64Ty(), 0.0)), acc_slot);
+                                       : static_cast<Value *>(ConstantFP::get(f64Ty(), 0.0)),
+                                acc_slot);
             Builder.CreateStore(ConstantInt::get(i64Ty(), 0), k_slot);
             Builder.CreateBr(k_cond);
 
@@ -7207,13 +7309,21 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Value *bv = typedLoad(Builder.CreateInBoundsGEP(elem_ty, pb, b_idx), elem_ty);
             Value *acc = typedLoad(acc_slot, acc_ty);
             if (is_int) {
-                Value *av32 = (dt == shorthand::ai::ElementType::Int8) ? Builder.CreateSExt(av, i32Ty()) : av;
-                Value *bv32 = (dt == shorthand::ai::ElementType::Int8) ? Builder.CreateSExt(bv, i32Ty()) : bv;
-                Builder.CreateStore(Builder.CreateAdd(acc, Builder.CreateMul(av32, bv32)), acc_slot);
+                Value *av32 =
+                    (dt == shorthand::ai::ElementType::Int8) ? Builder.CreateSExt(av, i32Ty()) : av;
+                Value *bv32 =
+                    (dt == shorthand::ai::ElementType::Int8) ? Builder.CreateSExt(bv, i32Ty()) : bv;
+                Builder.CreateStore(Builder.CreateAdd(acc, Builder.CreateMul(av32, bv32)),
+                                    acc_slot);
             } else {
-                Value *av64 = (dt == shorthand::ai::ElementType::Float64) ? av : Builder.CreateFPExt(av, f64Ty());
-                Value *bv64 = (dt == shorthand::ai::ElementType::Float64) ? bv : Builder.CreateFPExt(bv, f64Ty());
-                Builder.CreateStore(Builder.CreateFAdd(acc, Builder.CreateFMul(av64, bv64)), acc_slot);
+                Value *av64 = (dt == shorthand::ai::ElementType::Float64)
+                                  ? av
+                                  : Builder.CreateFPExt(av, f64Ty());
+                Value *bv64 = (dt == shorthand::ai::ElementType::Float64)
+                                  ? bv
+                                  : Builder.CreateFPExt(bv, f64Ty());
+                Builder.CreateStore(Builder.CreateFAdd(acc, Builder.CreateFMul(av64, bv64)),
+                                    acc_slot);
             }
             Builder.CreateStore(Builder.CreateAdd(kv, ConstantInt::get(i64Ty(), 1)), k_slot);
             Builder.CreateBr(k_cond);
@@ -7221,7 +7331,8 @@ bool IR_Generator::emitBuiltinCall(AST_FUNCTION_CALL_EXPRESSION *call) {
             Builder.SetInsertPoint(k_exit);
             Value *final_acc = typedLoad(acc_slot, acc_ty);
             Value *stored = final_acc;
-            if (dt == shorthand::ai::ElementType::Float32 || dt == shorthand::ai::ElementType::Float16)
+            if (dt == shorthand::ai::ElementType::Float32 ||
+                dt == shorthand::ai::ElementType::Float16)
                 stored = Builder.CreateFPTrunc(final_acc, elem_ty);
             else if (dt == shorthand::ai::ElementType::Int8)
                 stored = Builder.CreateTrunc(final_acc, elem_ty);
