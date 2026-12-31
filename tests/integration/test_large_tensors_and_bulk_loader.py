@@ -1,6 +1,8 @@
 """End-to-end tests for 16M tensor cap, heap allocation, bulk loader, and direct tensor read."""
 from pathlib import Path
 import os
+import platform
+import shutil
 import struct
 import subprocess
 import sys
@@ -10,15 +12,23 @@ root = Path(sys.argv[1]).resolve()
 build = Path(sys.argv[2]).resolve()
 sdk = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 
-compiler = build / "short_hand"
+sys_name = platform.system()
+is_windows = sys_name == "Windows" or sys_name.startswith(("MINGW", "MSYS", "CYGWIN"))
+is_darwin = sys_name == "Darwin"
+exe_suffix = ".exe" if is_windows else ""
+
+compiler = build / ("short_hand" + exe_suffix)
 clang = os.environ.get("SHORTHAND_LLVM_CLANG", "clang++")
-llvm_dis = os.environ.get("SHORTHAND_LLVM_DIS", "llvm-dis-18")
-if not subprocess.run(["which", llvm_dis], capture_output=True).returncode == 0:
-    llvm_dis = "llvm-dis"
+llvm_dis = os.environ.get("SHORTHAND_LLVM_DIS") or shutil.which("llvm-dis-18") or shutil.which("llvm-dis") or "llvm-dis"
 
 env = dict(os.environ)
 if sdk is not None:
-    env["LD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
+    if is_windows:
+        env["PATH"] = str(sdk / "lib") + os.pathsep + str(sdk / "bin") + os.pathsep + env.get("PATH", "")
+    elif is_darwin:
+        env["DYLD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("DYLD_LIBRARY_PATH", "")
+    else:
+        env["LD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
 env["ORT_DISABLE_TELEMETRY"] = "1"
 
 checks = 0
@@ -62,14 +72,14 @@ def has_mlir_backend(work):
     probe = work / "mlir_probe.short"
     probe.write_text("int ok; ok = 1; print ok;\n")
     r = subprocess.run([str(compiler), str(probe), "compile-mlir", "--output", str(work / "mlir_probe.ll")],
-                       cwd=work, env=env, text=True, capture_output=True)
+                       cwd=work, env=env, text=True, capture_output=True, check=False)
     return r.returncode == 0
 
 
 def run(work, *args, stdin_text=None, success=True):
     global checks
     result = subprocess.run(list(map(str, args)), cwd=work, env=env,
-                            input=stdin_text, text=True, capture_output=True, timeout=90)
+                            input=stdin_text, text=True, capture_output=True, timeout=90, check=False)
     checks += 1
     assert result.returncode >= 0 and (result.returncode == 0) == success, (
         args, result.returncode, result.stdout, result.stderr)
@@ -98,6 +108,14 @@ def compile_and_run_all(work, name, code, expected="", stdin_text=None, error=No
     if sdk is not None:
         link_libs += ["-L", sdk / "lib", "-lonnxruntime"]
     link_libs += ["-pthread"]
+    if is_windows:
+        link_libs.append("-fuse-ld=lld")
+    elif is_darwin:
+        darwin_sdk = os.environ.get("SDKROOT") or subprocess.check_output(
+            ["xcrun", "--show-sdk-path"], text=True, timeout=20
+        ).strip()
+        if darwin_sdk:
+            link_libs.extend(["-isysroot", darwin_sdk])
 
     for mode, suffix in modes:
         ir = work / f"{name}{suffix}"
@@ -111,7 +129,7 @@ def compile_and_run_all(work, name, code, expected="", stdin_text=None, error=No
                 f"Expected heap allocation, found static global {check_no_static_array} in {mode} IR"
             )
         for opt in ("-O0", "-O2"):
-            exe = work / f"{name}{suffix}{opt}"
+            exe = work / f"{name}{suffix}{opt}{exe_suffix}"
             run(work, clang, ir, opt, *link_libs, "-o", exe)
             r = run(work, exe, stdin_text=stdin_text, success=error is None)
             if error:
@@ -139,7 +157,7 @@ with tempfile.TemporaryDirectory(prefix="shorthand-16m-test-") as tmp:
         imagenet_onnx.write_bytes(build_identity_onnx([1, 3, 224, 224]))
         imagenet_code = f'''
 model imagenet_id {{
-  format onnx; path "{imagenet_onnx}"; task "identity"; precision float;
+  format onnx; path "{imagenet_onnx.as_posix()}"; task "identity"; precision float;
   input_shape "1,3,224,224"; output_shape "1,3,224,224";
   backend_preference onnxruntime_cpu; compact false;
   quality_guardrail accuracy >= 1;
@@ -176,8 +194,8 @@ print out[0], out[75264], out[150527];
     bulk_and_read_code = f'''
 tensor ds_csv fp32 "115008";
 tensor ds_bin fp32 "115008";
-load_tensor(ds_csv, "{csv_path}");
-load_tensor ds_bin, "{bin_path}", "bin";
+load_tensor(ds_csv, "{csv_path.as_posix()}");
+load_tensor ds_bin, "{bin_path.as_posix()}", "bin";
 print ds_csv[0], ds_csv[100], ds_csv[115007];
 print ds_bin[0], ds_bin[100], ds_bin[115007];
 read ds_csv[0];
@@ -216,7 +234,7 @@ print ds_csv[0], ds_bin[115007];
     compile_and_run_all(
         work,
         "load_wrong_count",
-        f'tensor t fp32 "3"; load_tensor(t, "{short_csv}");',
+        f'tensor t fp32 "3"; load_tensor(t, "{short_csv.as_posix()}");',
         error="SHD7004",
     )
 
@@ -225,7 +243,7 @@ print ds_csv[0], ds_bin[115007];
     compile_and_run_all(
         work,
         "load_nan",
-        f'tensor t fp32 "3"; load_tensor(t, "{nan_csv}");',
+        f'tensor t fp32 "3"; load_tensor(t, "{nan_csv.as_posix()}");',
         error="SHD7004",
     )
 
@@ -234,28 +252,28 @@ print ds_csv[0], ds_bin[115007];
     compile_and_run_all(
         work,
         "load_bad_bin_size",
-        f'tensor t fp32 "3"; load_tensor(t, "{bad_bin}", "bin");',
+        f'tensor t fp32 "3"; load_tensor(t, "{bad_bin.as_posix()}", "bin");',
         error="SHD7004",
     )
 
     compile_and_run_all(
         work,
         "load_missing_file",
-        f'tensor t fp32 "2"; load_tensor(t, "{work / "does_not_exist.csv"}");',
+        f'tensor t fp32 "2"; load_tensor(t, "{(work / "does_not_exist.csv").as_posix()}");',
         error="SHD7004",
     )
 
     compile_and_run_all(
         work,
         "bad_load_format",
-        f'tensor t fp32 "2"; load_tensor(t, "{short_csv}", "json");',
+        f'tensor t fp32 "2"; load_tensor(t, "{short_csv.as_posix()}", "json");',
         error="SHD7004",
     )
 
     # Compile-time cap checks: > 16,777,216 elements rejected when used as value tensor; inline initializer > 65,536 rejected
     reject_compile(work, "exceed_16m", 'tensor huge fp32 "16777217"; print huge[0];')
     reject_compile(work, "exceed_16m_nd", 'tensor huge fp32 "4096,4097"; print huge[0];')
-    reject_compile(work, "exceed_16m_load", f'tensor huge fp32 "16777217"; load_tensor(huge, "{short_csv}");')
+    reject_compile(work, "exceed_16m_load", f'tensor huge fp32 "16777217"; load_tensor(huge, "{short_csv.as_posix()}");')
     reject_compile(work, "exceed_inline_65k", 'tensor big fp32 "65537" = [' + ",".join(["1"] * 65537) + "];")
 
 print(f"PASS large tensors (150,528 ImageNet), heap allocation, 115,008 bulk loader, and direct tensor read ({checks} commands)")

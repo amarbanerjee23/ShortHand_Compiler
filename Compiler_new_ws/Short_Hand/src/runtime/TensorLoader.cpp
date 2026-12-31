@@ -15,9 +15,8 @@ namespace {
 
 std::string normalizeFormat(const std::string &format) {
     std::string out = format;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-    });
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return out;
 }
 
@@ -26,23 +25,25 @@ bool isDelimiter(unsigned char c) {
 }
 
 bool parseFiniteFloat32(const std::string &token, float &out) {
-    if (token.empty()) return false;
+    if (token.empty())
+        return false;
     errno = 0;
     char *end = nullptr;
     const double value = std::strtod(token.c_str(), &end);
-    if (errno == ERANGE || end == token.c_str() || *end != '\0') return false;
-    if (!std::isfinite(value) || std::fabs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
+    if (errno == ERANGE || end == token.c_str() || *end != '\0')
+        return false;
+    if (!std::isfinite(value) ||
+        std::fabs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
         return false;
     }
     const float f32 = static_cast<float>(value);
-    if (!std::isfinite(f32)) return false;
+    if (!std::isfinite(f32))
+        return false;
     out = f32;
     return true;
 }
 
-bool loadTextTensor(std::FILE *fp,
-                    std::size_t expected_elements,
-                    std::vector<float> &staging,
+bool loadTextTensor(std::FILE *fp, std::size_t expected_elements, std::vector<float> &staging,
                     std::string &error) {
     staging.clear();
     staging.reserve(expected_elements);
@@ -51,7 +52,8 @@ bool loadTextTensor(std::FILE *fp,
     token.reserve(64);
 
     auto flush_token = [&]() -> bool {
-        if (token.empty()) return true;
+        if (token.empty())
+            return true;
         if (staging.size() >= expected_elements) {
             error = "tensor bulk load text file contains more elements than tensor capacity";
             return false;
@@ -71,7 +73,8 @@ bool loadTextTensor(std::FILE *fp,
         for (std::size_t i = 0; i < n; ++i) {
             const unsigned char c = static_cast<unsigned char>(chunk[i]);
             if (isDelimiter(c)) {
-                if (!flush_token()) return false;
+                if (!flush_token())
+                    return false;
             } else {
                 if (token.size() >= 128) {
                     error = "tensor bulk load encountered excessively long numeric token";
@@ -89,7 +92,8 @@ bool loadTextTensor(std::FILE *fp,
         }
     }
 
-    if (!flush_token()) return false;
+    if (!flush_token())
+        return false;
     if (staging.size() != expected_elements) {
         error = "tensor bulk load element count mismatch: expected " +
                 std::to_string(expected_elements) + ", got " + std::to_string(staging.size());
@@ -98,9 +102,7 @@ bool loadTextTensor(std::FILE *fp,
     return true;
 }
 
-bool loadBinaryTensor(std::FILE *fp,
-                      std::size_t expected_elements,
-                      std::vector<float> &staging,
+bool loadBinaryTensor(std::FILE *fp, std::size_t expected_elements, std::vector<float> &staging,
                       std::string &error) {
     staging.resize(expected_elements);
     const std::size_t read_count = std::fread(staging.data(), sizeof(float), expected_elements, fp);
@@ -123,19 +125,19 @@ bool loadBinaryTensor(std::FILE *fp,
 
 } // namespace
 
-bool loadTensorF32File(const std::string &path,
-                       const std::string &format,
-                       float *dst,
-                       std::size_t expected_elements,
-                       std::string &error) {
-    if (path.empty() || dst == nullptr || expected_elements == 0 || expected_elements > kMaxTensorElements) {
+bool loadTensorF32File(const std::string &path, const std::string &format, float *dst,
+                       std::size_t expected_elements, std::string &error) {
+    if (path.empty() || dst == nullptr || expected_elements == 0 ||
+        expected_elements > kMaxTensorElements) {
         error = "invalid tensor bulk load arguments";
         return false;
     }
 
     const std::string fmt = normalizeFormat(format);
-    const bool is_text = fmt.empty() || fmt == "text" || fmt == "csv" || fmt == "tsv" || fmt == "whitespace";
-    const bool is_binary = fmt == "bin" || fmt == "binary" || fmt == "raw" || fmt == "f32" || fmt == "fp32" || fmt == "float32";
+    const bool is_text =
+        fmt.empty() || fmt == "text" || fmt == "csv" || fmt == "tsv" || fmt == "whitespace";
+    const bool is_binary = fmt == "bin" || fmt == "binary" || fmt == "raw" || fmt == "f32" ||
+                           fmt == "fp32" || fmt == "float32";
     if (!is_text && !is_binary) {
         error = "unsupported tensor bulk load format: " + format;
         return false;
@@ -148,11 +150,11 @@ bool loadTensorF32File(const std::string &path,
     }
 
     std::vector<float> staging;
-    const bool ok = is_binary
-        ? loadBinaryTensor(fp, expected_elements, staging, error)
-        : loadTextTensor(fp, expected_elements, staging, error);
+    const bool ok = is_binary ? loadBinaryTensor(fp, expected_elements, staging, error)
+                              : loadTextTensor(fp, expected_elements, staging, error);
     std::fclose(fp);
-    if (!ok) return false;
+    if (!ok)
+        return false;
 
     std::memcpy(dst, staging.data(), expected_elements * sizeof(float));
     error.clear();
@@ -161,17 +163,13 @@ bool loadTensorF32File(const std::string &path,
 
 } // namespace shorthand::runtime
 
-extern "C" int shorthand_tensor_load_f32(const char *path,
-                                         const char *format,
-                                         float *dst,
+extern "C" int shorthand_tensor_load_f32(const char *path, const char *format, float *dst,
                                          int expected_elements) {
-    if (!path || !dst || expected_elements <= 0) return SHORTHAND_RUNTIME_INVALID_ARGUMENT;
+    if (!path || !dst || expected_elements <= 0)
+        return SHORTHAND_RUNTIME_INVALID_ARGUMENT;
     std::string error;
     const bool ok = shorthand::runtime::loadTensorF32File(
-        std::string(path),
-        format ? std::string(format) : std::string(),
-        dst,
-        static_cast<std::size_t>(expected_elements),
-        error);
+        std::string(path), format ? std::string(format) : std::string(), dst,
+        static_cast<std::size_t>(expected_elements), error);
     return ok ? SHORTHAND_RUNTIME_OK : SHORTHAND_RUNTIME_INVALID_INPUT;
 }

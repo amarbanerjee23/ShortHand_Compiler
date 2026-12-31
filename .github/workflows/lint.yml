@@ -1,0 +1,172 @@
+name: lint
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: script-and-workflow-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+
+      - name: Install lint dependencies
+        env:
+          RUFF_VERSION: 0.17.8
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          bash scripts/install_ci_ubuntu_packages.sh shellcheck python3-venv curl
+
+          python3 -m venv /tmp/lint-venv
+          /tmp/lint-venv/bin/pip install --no-cache-dir "ruff==${RUFF_VERSION}"
+
+          mkdir -p /tmp/lint-bin
+          archive="/tmp/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            -o "${archive}"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C /tmp/lint-bin actionlint
+          rm -f "${archive}"
+
+          {
+            echo "/tmp/lint-venv/bin"
+            echo "/tmp/lint-bin"
+          } >> "${GITHUB_PATH}"
+
+      - name: Verify lint tool versions
+        run: |
+          set -euo pipefail
+          ruff --version
+          shellcheck --version
+          actionlint --version
+
+      - name: Enforce GitHub Actions immutable SHA pinning
+        run: bash scripts/check_action_pinning.sh
+
+      - name: Lint all GitHub Actions workflows (actionlint)
+        run: |
+          set -euo pipefail
+          actionlint -no-color \
+            -ignore 'unexpected key "queue" for "concurrency" section' \
+            -ignore 'shellcheck reported issue in this script: SC2129:style:' \
+            -ignore 'shellcheck reported issue in this script: SC2155:warning:' \
+            .github/workflows/*.yml
+
+      - name: Lint Python scripts (allowlisted clean paths and changed files)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          # Repo-wide clean Python allowlist. Add directories here as legacy
+          # findings are remediated incrementally.
+          RUFF_ALLOWLIST=(
+            tests/ai_benchmark
+          )
+
+          echo "Running ruff check on allowlisted clean paths: ${RUFF_ALLOWLIST[*]}"
+          ruff check "${RUFF_ALLOWLIST[@]}"
+
+          diff_range=""
+          if [[ "${EVENT_NAME}" == "pull_request" && -n "${PR_BASE_SHA}" ]]; then
+            diff_range="${PR_BASE_SHA}...HEAD"
+          elif [[ -n "${PUSH_BEFORE_SHA}" && "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] \
+            && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+            diff_range="${PUSH_BEFORE_SHA}..HEAD"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            diff_range="HEAD~1..HEAD"
+          fi
+
+          changed_py=()
+          if [[ -n "${diff_range}" ]]; then
+            while IFS= read -r -d '' path; do
+              if [[ -f "${path}" && "${path}" =~ ^(scripts|experiments|tests)/.*\.py$ ]]; then
+                changed_py+=("${path}")
+              fi
+            done < <(git diff -z --name-only --diff-filter=ACMR "${diff_range}")
+          fi
+
+          if (( ${#changed_py[@]} > 0 )); then
+            echo "Running ruff check on changed Python files (${#changed_py[@]}): ${changed_py[*]}"
+            ruff check --force-exclude "${changed_py[@]}"
+          else
+            echo "No changed Python files under scripts/, experiments/, or tests/."
+          fi
+
+      - name: Lint shell scripts (allowlisted clean paths and changed files)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          # Repo-wide clean shell allowlist (files or directories). Add paths
+          # here as legacy shell scripts are remediated incrementally.
+          SHELLCHECK_ALLOWLIST=(
+            scripts/check_action_pinning.sh
+            scripts/install_ci_ubuntu_packages.sh
+            tests/security
+          )
+
+          allowlisted_sh=()
+          for entry in "${SHELLCHECK_ALLOWLIST[@]}"; do
+            if [[ -d "${entry}" ]]; then
+              while IFS= read -r -d '' path; do
+                allowlisted_sh+=("${path}")
+              done < <(find "${entry}" -type f -name '*.sh' -print0 | LC_ALL=C sort -z)
+            elif [[ -f "${entry}" ]]; then
+              allowlisted_sh+=("${entry}")
+            else
+              echo "error: allowlisted shell path does not exist: ${entry}" >&2
+              exit 1
+            fi
+          done
+
+          if (( ${#allowlisted_sh[@]} > 0 )); then
+            echo "Running shellcheck on allowlisted clean shell scripts (${#allowlisted_sh[@]})."
+            shellcheck "${allowlisted_sh[@]}"
+          fi
+
+          diff_range=""
+          if [[ "${EVENT_NAME}" == "pull_request" && -n "${PR_BASE_SHA}" ]]; then
+            diff_range="${PR_BASE_SHA}...HEAD"
+          elif [[ -n "${PUSH_BEFORE_SHA}" && "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] \
+            && git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null; then
+            diff_range="${PUSH_BEFORE_SHA}..HEAD"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            diff_range="HEAD~1..HEAD"
+          fi
+
+          changed_sh=()
+          if [[ -n "${diff_range}" ]]; then
+            while IFS= read -r -d '' path; do
+              if [[ -f "${path}" && "${path}" == *.sh ]]; then
+                changed_sh+=("${path}")
+              fi
+            done < <(git diff -z --name-only --diff-filter=ACMR "${diff_range}")
+          fi
+
+          if (( ${#changed_sh[@]} > 0 )); then
+            echo "Running shellcheck on changed shell scripts (${#changed_sh[@]}): ${changed_sh[*]}"
+            shellcheck "${changed_sh[@]}"
+          else
+            echo "No changed shell scripts."
+          fi

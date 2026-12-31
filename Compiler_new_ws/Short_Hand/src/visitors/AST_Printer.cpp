@@ -235,9 +235,24 @@ int AST_Printer::visit(AST_GREENAI_CONTRACT * n){ cout << "greenai_contract " <<
 int AST_Printer::visit(AST_GREENAI_MEASUREMENT * n){ cout << "greenai_measure " << n->data.workload << endl; return 0; }
 int AST_Printer::visit(AST_C3ECO_DECLARATION * n){ cout << c3EcoDeclarationKindName(n->data.kind) << " " << n->data.name << " fields=" << n->data.fields.size() << endl; return 0; }
 int AST_Printer::visit(AST_INFER_STATEMENT * n){ cout << "infer " << n->model_name << endl; return 0; }
-int AST_Printer::visit(AST_LOAD_TENSOR_STATEMENT * n){ cout << "load_tensor " << n->tensor_name << endl; if(n->path_expr) n->path_expr->accept(*this); if(n->format_expr) n->format_expr->accept(*this); return 0; }
+int AST_Printer::visit(AST_LOAD_TENSOR_STATEMENT *n) {
+    cout << "load_tensor " << n->tensor_name << endl;
+    if (n->path_expr)
+        n->path_expr->accept(*this);
+    if (n->format_expr)
+        n->format_expr->accept(*this);
+    return 0;
+}
 int AST_Printer::visit(AST_CONTINUE *){ cout << "continue" << endl; return 0; }
 int AST_Printer::visit(AST_RETURN_STATEMENT * n){ cout << "return" << endl; if(n->expression) n->expression->accept(*this); return 0; }
 int AST_Printer::visit(AST_BOOL_LITERAL * n){ cout << "bool_literal : " << (n->value?"true":"false") << endl; return 0; }
 int AST_Printer::visit(AST_FLOAT_LITERAL * n){ cout << "float_literal : " << n->value << endl; return 0; }
 int AST_Printer::visit(AST_FUNCTION_CALL_EXPRESSION * n){ cout << "function_call_expression : " << n->function_name << endl; return 0; }
+int AST_Printer::visit(AST_MEMBER_VARIABLE *n) {
+    cout << "member_variable : " << n->base_name << "." << n->member_name << endl;
+    return 0;
+}
+int AST_Printer::visit(AST_MEMBER_CALL_EXPRESSION *n) {
+    cout << "member_call_expression : " << n->qualifier << "." << n->member_name << endl;
+    return 0;
+}

@@ -36,6 +36,7 @@ SHORTHAND_HAS_TENSORRT := 1
 endif
 ifneq ($(OPENVINO_ROOT),)
 SHORTHAND_HAS_OPENVINO := 1
+AI_LDLIBS += -L$(OPENVINO_ROOT)/lib -lopenvino
 endif
 ifneq ($(LIBTORCH_ROOT),)
 SHORTHAND_HAS_LIBTORCH := 1
@@ -62,6 +63,9 @@ ONNX_EXCEPTION_CXXFLAGS := -fexceptions
 endif
 ifneq ($(LIBTORCH_ROOT),)
 AI_CXXFLAGS += -I$(LIBTORCH_ROOT)/include -I$(LIBTORCH_ROOT)/include/torch/csrc/api/include
+endif
+ifneq ($(OPENVINO_ROOT),)
+AI_CXXFLAGS += -I$(OPENVINO_ROOT)/include
 endif
 
 AI_RUNTIME_CORE_SRC := ai_runtime/AI_Runtime.cpp ai_runtime/AI_Types.cpp ai_runtime/AI_Telemetry.cpp ai_runtime/AI_Backend.cpp ai_runtime/backends/FallbackBackend.cpp ai_runtime/backends/OnnxRuntimeBackend.cpp ai_runtime/backends/TensorRTBackend.cpp ai_runtime/backends/OpenVINOBackend.cpp ai_runtime/backends/LibTorchBackend.cpp ai_runtime/backends/LlamaCppBackend.cpp
@@ -118,7 +122,10 @@ RUNTIME_ABI_RENAME_DEFS := \
 	-Dshort_greenai_record_measurement=shimpl_greenai_record_measurement \
 	-Dshort_ai_infer=shimpl_ai_infer \
 	-Dshort_ai_infer_f32=shimpl_ai_infer_f32 \
-	-Dshort_ai_infer_legacy=shimpl_ai_infer_legacy
+	-Dshort_ai_prepare_handle=shimpl_ai_prepare_handle \
+	-Dshort_ai_infer_f32_handle=shimpl_ai_infer_f32_handle \
+	-Dshort_ai_infer_legacy=shimpl_ai_infer_legacy \
+	-Dshorthand_ai_infer_typed=shimpl_ai_infer_typed
 
 all: compiler
 
@@ -291,7 +298,7 @@ test-enterprise-language: short_hand
 	SHORTHAND_BIN=$(BIN) bash ../../../scripts/check_enterprise_packages_stdlib_ffi.sh
 
 test-serving: serving_worker
-	CXX=$(CXX) bash ../../../scripts/check_concurrent_serving_runtime.sh
+	CXX="$(CXX)" bash ../../../scripts/check_concurrent_serving_runtime.sh
 
 test-fuzz-sanitizers: short_hand
 	bash ../../../scripts/check_fuzz_sanitizers.sh
@@ -321,9 +328,10 @@ sanitize:
 
 format-check:
 	@if ! command -v clang-format >/dev/null 2>&1; then \
-	  echo "warning: clang-format is not installed; format check is environment-limited"; \
+	  echo "error: clang-format is not installed" >&2; \
+	  exit 1; \
 	elif [ "$${CLANG_FORMAT_STRICT:-0}" = "1" ]; then \
 	  clang-format --dry-run --Werror main.cpp ast/*.h ast/*.cpp module/*.h module/*.cpp visitors/*.h visitors/*.cpp ai_runtime/*.h ai_runtime/*.cpp green_ai/*.cpp evidence/*.cpp runtime/*.h runtime/*.cpp semantic_ir/*.h; \
 	else \
-	  echo "clang-format available; set CLANG_FORMAT_STRICT=1 to enforce full legacy formatting"; \
+	  bash ../../../scripts/check_cpp_format.sh; \
 	fi

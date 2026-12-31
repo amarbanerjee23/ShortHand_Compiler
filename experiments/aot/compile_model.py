@@ -119,17 +119,146 @@ int sh_aot_infer(const float *input, size_t input_count, float *output,
 
 def source(shape, arrays):
     m, k, n = shape
-    weights, bias = (','.join(float(v).hex() + 'f' for v in a.flat) for a in arrays)
+    vec_width = 8
+    n_pad = ((n + vec_width - 1) // vec_width) * vec_width
+    full_cols = (n // vec_width) * vec_width
+    rem_cols = n - full_cols
+    tail_width = 4 if rem_cols <= 4 else vec_width
+    w_arr, b_arr = arrays
+    padded_w = []
+    for ki in range(k):
+        row_vals = [float(v).hex() + 'f' for v in w_arr[ki]]
+        row_vals.extend(['0x0.0p+0f'] * (n_pad - n))
+        padded_w.extend(row_vals)
+    padded_b = [float(v).hex() + 'f' for v in b_arr]
+    padded_b.extend(['0x0.0p+0f'] * (n_pad - n))
+    weights = ','.join(padded_w)
+    bias = ','.join(padded_b)
+
+    def emit_row_block_4():
+        lines = []
+        if full_cols == vec_width and rem_cols > 0:
+            lines.append(f'''        {{
+            alignas(32) float acc0[16]={{}},acc1[16]={{}},acc2[16]={{}},acc3[16]={{}};
+            for(std::size_t inner=0;inner<{k};++inner) {{
+                const float x0=in0[inner],x1=in1[inner],x2=in2[inner],x3=in3[inner];
+                const float *__restrict__ w_row=weights+inner*{n_pad};
+                for(std::size_t c=0;c<16;++c) {{
+                    const float wv=w_row[c];
+                    acc0[c]+=x0*wv; acc1[c]+=x1*wv; acc2[c]+=x2*wv; acc3[c]+=x3*wv;
+                }}
+            }}
+            for(std::size_t c=0;c<16;++c) {{
+                const float bv=bias[c];
+                acc0[c]+=bv; acc1[c]+=bv; acc2[c]+=bv; acc3[c]+=bv;
+            }}
+            for(std::size_t c=0;c<{n};++c) {{
+                work[(row+0)*{n}+c]=acc0[c];
+                work[(row+1)*{n}+c]=acc1[c];
+                work[(row+2)*{n}+c]=acc2[c];
+                work[(row+3)*{n}+c]=acc3[c];
+            }}
+        }}''')
+            return '\n'.join(lines)
+        if full_cols > 0:
+            lines.append(f'''        for(std::size_t col_base=0;col_base<{full_cols};col_base+={vec_width}) {{
+            alignas(32) float acc0[{vec_width}]={{}},acc1[{vec_width}]={{}},acc2[{vec_width}]={{}},acc3[{vec_width}]={{}};
+            for(std::size_t inner=0;inner<{k};++inner) {{
+                const float x0=in0[inner],x1=in1[inner],x2=in2[inner],x3=in3[inner];
+                const float *__restrict__ w_row=weights+inner*{n_pad}+col_base;
+                for(std::size_t c=0;c<{vec_width};++c) {{
+                    const float wv=w_row[c];
+                    acc0[c]+=x0*wv; acc1[c]+=x1*wv; acc2[c]+=x2*wv; acc3[c]+=x3*wv;
+                }}
+            }}
+            const float *__restrict__ b_tile=bias+col_base;
+            for(std::size_t c=0;c<{vec_width};++c) {{
+                const float bv=b_tile[c];
+                work[(row+0)*{n}+col_base+c]=acc0[c]+bv;
+                work[(row+1)*{n}+col_base+c]=acc1[c]+bv;
+                work[(row+2)*{n}+col_base+c]=acc2[c]+bv;
+                work[(row+3)*{n}+col_base+c]=acc3[c]+bv;
+            }}
+        }}''')
+        if rem_cols > 0:
+            lines.append(f'''        {{
+            alignas(32) float acc0[{tail_width}]={{}},acc1[{tail_width}]={{}},acc2[{tail_width}]={{}},acc3[{tail_width}]={{}};
+            for(std::size_t inner=0;inner<{k};++inner) {{
+                const float x0=in0[inner],x1=in1[inner],x2=in2[inner],x3=in3[inner];
+                const float *__restrict__ w_row=weights+inner*{n_pad}+{full_cols};
+                for(std::size_t c=0;c<{tail_width};++c) {{
+                    const float wv=w_row[c];
+                    acc0[c]+=x0*wv; acc1[c]+=x1*wv; acc2[c]+=x2*wv; acc3[c]+=x3*wv;
+                }}
+            }}
+            const float *__restrict__ b_tile=bias+{full_cols};
+            for(std::size_t c=0;c<{tail_width};++c) {{
+                const float bv=b_tile[c];
+                acc0[c]+=bv; acc1[c]+=bv; acc2[c]+=bv; acc3[c]+=bv;
+            }}
+            for(std::size_t c=0;c<{rem_cols};++c) {{
+                work[(row+0)*{n}+{full_cols}+c]=acc0[c];
+                work[(row+1)*{n}+{full_cols}+c]=acc1[c];
+                work[(row+2)*{n}+{full_cols}+c]=acc2[c];
+                work[(row+3)*{n}+{full_cols}+c]=acc3[c];
+            }}
+        }}''')
+        return '\n'.join(lines)
+
+    def emit_row_block_1():
+        lines = []
+        if full_cols > 0:
+            lines.append(f'''        for(std::size_t col_base=0;col_base<{full_cols};col_base+={vec_width}) {{
+            alignas(32) float acc[{vec_width}]={{}};
+            for(std::size_t inner=0;inner<{k};++inner) {{
+                const float x0=in0[inner];
+                const float *__restrict__ w_row=weights+inner*{n_pad}+col_base;
+                for(std::size_t c=0;c<{vec_width};++c) acc[c]+=x0*w_row[c];
+            }}
+            const float *__restrict__ b_tile=bias+col_base;
+            for(std::size_t c=0;c<{vec_width};++c) work[row*{n}+col_base+c]=acc[c]+b_tile[c];
+        }}''')
+        if rem_cols > 0:
+            lines.append(f'''        {{
+            alignas(32) float acc[{tail_width}]={{}};
+            for(std::size_t inner=0;inner<{k};++inner) {{
+                const float x0=in0[inner];
+                const float *__restrict__ w_row=weights+inner*{n_pad}+{full_cols};
+                for(std::size_t c=0;c<{tail_width};++c) acc[c]+=x0*w_row[c];
+            }}
+            const float *__restrict__ b_tile=bias+{full_cols};
+            for(std::size_t c=0;c<{tail_width};++c) acc[c]+=b_tile[c];
+            for(std::size_t c=0;c<{rem_cols};++c) work[row*{n}+{full_cols}+c]=acc[c];
+        }}''')
+        return '\n'.join(lines)
+
+    m_full = (m // 4) * 4
+    kernel_body_parts = []
+    if m_full > 0:
+        kernel_body_parts.append(f'''    for(std::size_t row=0;row<{m_full};row+=4) {{
+        const float *__restrict__ in0=input+(row+0)*{k};
+        const float *__restrict__ in1=input+(row+1)*{k};
+        const float *__restrict__ in2=input+(row+2)*{k};
+        const float *__restrict__ in3=input+(row+3)*{k};
+{emit_row_block_4()}
+    }}''')
+    if m_full < m:
+        kernel_body_parts.append(f'''    for(std::size_t row={m_full};row<{m};++row) {{
+        const float *__restrict__ in0=input+row*{k};
+{emit_row_block_1()}
+    }}''')
+    kernel_body = '\n'.join(kernel_body_parts)
+
     return f'''// Generated immutable model constants; no ONNX Runtime dependency.
 #include "model.h"
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559, "IEEE FP32 required");
 namespace {{
-constexpr float weights[] = {{{weights}}};
-constexpr float bias[] = {{{bias}}};
+alignas(32) constexpr float weights[{k * n_pad}] = {{{weights}}};
+alignas(32) constexpr float bias[{n_pad}] = {{{bias}}};
 bool region(const float *p, std::size_t count) {{
     const auto start=reinterpret_cast<std::uintptr_t>(p);
     return p && start % alignof(float)==0 && count <= (UINTPTR_MAX-start)/sizeof(float);
@@ -138,26 +267,29 @@ bool overlap(const float *a,std::size_t an,const float *b,std::size_t bn) {{
     const auto x=reinterpret_cast<std::uintptr_t>(a),y=reinterpret_cast<std::uintptr_t>(b);
     return x < y+bn*sizeof(float) && y < x+an*sizeof(float);
 }}
+bool all_finite(const float *__restrict__ values,std::size_t count) {{
+    std::uint32_t bad=0;
+    for(std::size_t i=0;i<count;++i) {{
+        std::uint32_t bits;
+        std::memcpy(&bits,values+i,sizeof(bits));
+        bad|=((bits&0x7f800000U)==0x7f800000U)?~0U:0U;
+    }}
+    return bad==0;
+}}
+// Strict increasing-k FP32 reduction; input and work are proven disjoint by sh_aot_infer.
+void compute_kernel(const float *__restrict__ input,float *__restrict__ work) {{
+{kernel_body}
+}}
 }}
 extern "C" int sh_aot_infer(const float *input,std::size_t input_count,float *output,
                            std::size_t output_count,float *work,std::size_t work_count) {{
     if(input_count!={m*k} || output_count!={m*n} || work_count!={m*n} ||
        !region(input,input_count) || !region(output,output_count) || !region(work,work_count) ||
        overlap(work,work_count,input,input_count) || overlap(work,work_count,output,output_count)) return 1;
-    for(std::size_t i=0;i<input_count;++i) if(!std::isfinite(input[i])) return 2;
-    // k order is preserved. Vectorization across independent output columns
-    // is legal without reassociation or relaxed floating-point semantics.
-    for(std::size_t row=0;row<{m};++row) {{
-        for(std::size_t col=0;col<{n};++col) work[row*{n}+col]=0.0f;
-        for(std::size_t inner=0;inner<{k};++inner)
-            for(std::size_t col=0;col<{n};++col)
-                work[row*{n}+col] += input[row*{k}+inner]*weights[inner*{n}+col];
-        for(std::size_t col=0;col<{n};++col) {{
-            work[row*{n}+col] += bias[col];
-            if(!std::isfinite(work[row*{n}+col])) return 2;
-        }}
-    }}
-    std::memmove(output,work,output_count*sizeof(float));
+    if(!all_finite(input,input_count)) return 2;
+    compute_kernel(input,work);
+    if(!all_finite(work,work_count)) return 2;
+    std::memcpy(output,work,output_count*sizeof(float));
     return 0;
 }}
 '''

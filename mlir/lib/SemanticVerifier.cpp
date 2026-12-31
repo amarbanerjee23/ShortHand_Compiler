@@ -35,7 +35,9 @@ struct Verifier {
     }
     bool scalar(T t) { return t==T::Int32||t==T::Bool||t==T::Float64||t==T::String; }
     bool numeric(T t) { return t==T::Int32||t==T::Float64; }
-    bool element(sir::ElementType t) { return t>=sir::ElementType::Float32&&t<=sir::ElementType::Int32; }
+    bool element(sir::ElementType t) {
+        return t >= sir::ElementType::Float32 && t <= sir::ElementType::Bool;
+    }
     bool backend(sir::BackendKind k) { return k>=sir::BackendKind::Fallback&&k<=sir::BackendKind::LlamaCpp; }
     bool condition(T t) { return t==T::Bool||t==T::Int32; }
     bool valueType(T t,const std::string &id) { return t==T::Composite ? composites.count(id)!=0 : scalar(t)&&id.empty(); }
@@ -103,7 +105,12 @@ struct Verifier {
         case E::Kind::Project: {
             if(e.operands.size()!=1||e.operands[0].type!=T::Composite) return fail("projection requires a composite value");
             const auto &c=*composites.at(e.operands[0].composite); auto expected=fields(c);
-            return (c.kind!=sir::Composite::Kind::Slice&&e.integer>=0&&static_cast<std::size_t>(e.integer)<expected.size()&&e.type==expected[e.integer])||fail("projection index/type mismatch");
+            if (c.kind == sir::Composite::Kind::Slice)
+                return (e.integer == 1 && e.type == T::Int32) ||
+                       fail("slice projection only supports length");
+            return (e.integer >= 0 && static_cast<std::size_t>(e.integer) < expected.size() &&
+                    e.type == expected[e.integer]) ||
+                   fail("projection index/type mismatch");
         }
         case E::Kind::Slice: {
             auto v=globals.find(e.name);
@@ -151,7 +158,9 @@ struct Verifier {
         }
         case S::Kind::Expression: return count(1);
         case S::Kind::Read:
-            for(const auto &e:s.expressions) if(!expr(e,true)||!numeric(e.type)) return fail("unsupported read target");
+            for (const auto &e : s.expressions)
+                if (!expr(e, true) || !numeric(e.type))
+                    return fail("unsupported read target");
             return !s.expressions.empty()||fail("empty read");
         case S::Kind::Print:
             for(const auto &e:s.expressions) if(!scalar(e.type)) return fail("cannot print void");
@@ -172,9 +181,15 @@ struct Verifier {
         case S::Kind::Tensor: return (count(0)&&s.declaration<p.tensors.size())||fail("invalid tensor declaration index");
         case S::Kind::Infer: return (count(0)&&s.declaration<p.inferences.size())||fail("invalid inference index");
         case S::Kind::LoadTensor: {
-            if(s.expressions.empty()||s.expressions.size()>2) return fail("load_tensor requires path and optional format");
-            for(const auto &e:s.expressions) if(e.type!=T::String) return fail("load_tensor arguments must be string");
-            for(const auto &t:p.tensors) if(t.name==s.name) return t.element_type==sir::ElementType::Float32||fail("load_tensor requires f32 tensor");
+            if (s.expressions.empty() || s.expressions.size() > 2)
+                return fail("load_tensor requires path and optional format");
+            for (const auto &e : s.expressions)
+                if (e.type != T::String)
+                    return fail("load_tensor arguments must be string");
+            for (const auto &t : p.tensors)
+                if (t.name == s.name)
+                    return t.element_type == sir::ElementType::Float32 ||
+                           fail("load_tensor requires f32 tensor");
             return fail("load_tensor references unknown tensor");
         }
         case S::Kind::Contract: return (count(0)&&s.declaration<p.contracts.size())||fail("invalid contract index");
@@ -224,36 +239,128 @@ struct Verifier {
         std::map<std::string,const sir::AffineKernel *> identities;
         std::size_t constants=0;
         std::set<std::string> modelNames,tensorNames,contractNames;
-        auto tensorShape=[&](const sir::TensorShape &s) { return s.isStatic()&&s.elementCount()>0&&s.elementCount()<=16777216; };
+        auto tensorShape = [&](const sir::TensorShape &s) {
+            return s.isStatic() && s.elementCount() > 0 && s.elementCount() <= 16777216;
+        };
         for(const auto &m:p.models) {
-            if(!identifier(m.name)||!modelNames.insert(m.name).second||!tensorShape(m.input_shape)||!tensorShape(m.output_shape)||
-               !element(m.precision)||m.format<sir::ModelFormat::Onnx||m.format>sir::ModelFormat::GGUF||m.backend_preference.empty()) return fail("invalid model signature or duplicate model (maximum 16777216 tensor elements)");
+            if (!identifier(m.name) || !modelNames.insert(m.name).second ||
+                !tensorShape(m.input_shape) || !tensorShape(m.output_shape) ||
+                !element(m.precision) || m.format < sir::ModelFormat::Onnx ||
+                m.format > sir::ModelFormat::GGUF || m.backend_preference.empty())
+                return fail("invalid model signature or duplicate model (maximum 16777216 tensor "
+                            "elements)");
             for(auto k:m.backend_preference) if(!backend(k)) return fail("unknown model backend");
             if(p.aot_mode==sir::AotMode::Only && !m.aot) return fail("AOT-only model has no supported kernel");
             if(m.aot) {
                 const auto &a=*m.aot;
-                if(p.aot_mode==sir::AotMode::Runtime || m.format!=sir::ModelFormat::Onnx || m.precision!=sir::ElementType::Float32 ||
-                   m.backend_preference!=std::vector<sir::BackendKind>{sir::BackendKind::OnnxRuntimeCPU} ||
-                   a.sha256.size()!=64 || a.sha256.find_first_not_of("0123456789abcdef")!=std::string::npos ||
-                   !a.batch || !a.inputs || !a.outputs || a.batch>1024 || a.inputs>1024 || a.outputs>1024 ||
-                   a.batch*a.inputs>65536 || a.batch*a.outputs>65536 || a.weights.size()!=a.inputs*a.outputs || a.bias.size()!=a.outputs ||
-                   m.input_shape.dims!=std::vector<int64_t>{static_cast<int64_t>(a.batch),static_cast<int64_t>(a.inputs)} ||
-                   m.output_shape.dims!=std::vector<int64_t>{static_cast<int64_t>(a.batch),static_cast<int64_t>(a.outputs)}) return fail("invalid bounded AOT descriptor");
-                constants+=a.weights.size()+a.bias.size();if(constants>16*1024*1024) return fail("AOT constant limit exceeded");
-                for(float v:a.weights) if(!std::isfinite(v)) return fail("non-finite AOT weight");
-                for(float v:a.bias) if(!std::isfinite(v)) return fail("non-finite AOT bias");
+                if (p.aot_mode == sir::AotMode::Runtime || m.format != sir::ModelFormat::Onnx ||
+                    m.precision != sir::ElementType::Float32 ||
+                    m.backend_preference !=
+                        std::vector<sir::BackendKind>{sir::BackendKind::OnnxRuntimeCPU} ||
+                    a.sha256.size() != 64 ||
+                    a.sha256.find_first_not_of("0123456789abcdef") != std::string::npos)
+                    return fail("invalid bounded AOT descriptor");
+                if (a.layers.empty()) {
+                    if (!a.batch || !a.inputs || !a.outputs || a.batch > 1024 || a.inputs > 1024 ||
+                        a.outputs > 1024 || a.batch * a.inputs > 65536 ||
+                        a.batch * a.outputs > 65536 || a.weights.size() != a.inputs * a.outputs ||
+                        a.bias.size() != a.outputs ||
+                        m.input_shape.dims !=
+                            std::vector<int64_t>{static_cast<int64_t>(a.batch),
+                                                 static_cast<int64_t>(a.inputs)} ||
+                        m.output_shape.dims !=
+                            std::vector<int64_t>{static_cast<int64_t>(a.batch),
+                                                 static_cast<int64_t>(a.outputs)})
+                        return fail("invalid bounded AOT descriptor");
+                    constants += a.weights.size() + a.bias.size();
+                    if (constants > 16 * 1024 * 1024)
+                        return fail("AOT constant limit exceeded");
+                    for (float v : a.weights)
+                        if (!std::isfinite(v))
+                            return fail("non-finite AOT weight");
+                    for (float v : a.bias)
+                        if (!std::isfinite(v))
+                            return fail("non-finite AOT bias");
+                } else {
+                    if (a.layers.size() > 64)
+                        return fail("AOT layer limit exceeded");
+                    const auto &first = a.layers.front(), &last = a.layers.back();
+                    const std::vector<int64_t> expected_in = {
+                        static_cast<int64_t>(first.trans_a ? first.inputs : first.m),
+                        static_cast<int64_t>(first.trans_a ? first.m : first.inputs)};
+                    const std::vector<int64_t> expected_out = {static_cast<int64_t>(last.m),
+                                                               static_cast<int64_t>(last.outputs)};
+                    if (m.input_shape.dims != expected_in || m.output_shape.dims != expected_out)
+                        return fail("invalid bounded AOT descriptor");
+                    std::size_t max_inter = 0;
+                    for (std::size_t li = 0; li < a.layers.size(); ++li) {
+                        const auto &l = a.layers[li];
+                        if (!l.m || !l.inputs || !l.outputs || l.m > 1024 || l.inputs > 1024 ||
+                            l.outputs > 1024 || l.m * l.inputs > 65536 || l.m * l.outputs > 65536 ||
+                            l.weights.size() != l.inputs * l.outputs ||
+                            (!l.bias.empty() && l.bias.size() != l.outputs) ||
+                            !std::isfinite(l.alpha) || !std::isfinite(l.beta))
+                            return fail("invalid bounded AOT layer descriptor");
+                        if (li + 1 < a.layers.size()) {
+                            const auto &nx = a.layers[li + 1];
+                            const std::size_t nx_in_rows = nx.trans_a ? nx.inputs : nx.m;
+                            const std::size_t nx_in_cols = nx.trans_a ? nx.m : nx.inputs;
+                            if (l.m != nx_in_rows || l.outputs != nx_in_cols)
+                                return fail("AOT layer shape mismatch");
+                            max_inter = std::max(max_inter, l.m * l.outputs);
+                        }
+                        constants += l.weights.size() + l.bias.size();
+                        if (constants > 16 * 1024 * 1024)
+                            return fail("AOT constant limit exceeded");
+                        for (float v : l.weights)
+                            if (!std::isfinite(v))
+                                return fail("non-finite AOT weight");
+                        for (float v : l.bias)
+                            if (!std::isfinite(v))
+                                return fail("non-finite AOT bias");
+                    }
+                    const std::size_t out_elems = last.m * last.outputs;
+                    const std::size_t min_ws =
+                        a.layers.size() == 1
+                            ? out_elems
+                            : (out_elems + (a.layers.size() == 2 ? max_inter : 2 * max_inter));
+                    if (a.workspaceElements() < min_ws || a.workspaceElements() > 3 * 65536)
+                        return fail("invalid AOT workspace size");
+                }
                 auto previous=identities.emplace(a.sha256,&a);
                 if(!previous.second) {
                     const auto &other=*previous.first->second;
-                    if(a.batch!=other.batch || a.inputs!=other.inputs || a.outputs!=other.outputs ||
-                       std::memcmp(a.weights.data(),other.weights.data(),a.weights.size()*sizeof(float)) ||
-                       std::memcmp(a.bias.data(),other.bias.data(),a.bias.size()*sizeof(float))) return fail("conflicting AOT identity");
+                    const auto la = a.effectiveLayers(), lb = other.effectiveLayers();
+                    if (la.size() != lb.size() ||
+                        a.workspaceElements() != other.workspaceElements())
+                        return fail("conflicting AOT identity");
+                    for (std::size_t li = 0; li < la.size(); ++li) {
+                        if (la[li].m != lb[li].m || la[li].inputs != lb[li].inputs ||
+                            la[li].outputs != lb[li].outputs || la[li].alpha != lb[li].alpha ||
+                            la[li].beta != lb[li].beta || la[li].trans_a != lb[li].trans_a ||
+                            la[li].trans_b != lb[li].trans_b ||
+                            la[li].activation != lb[li].activation ||
+                            la[li].weights.size() != lb[li].weights.size() ||
+                            la[li].bias.size() != lb[li].bias.size() ||
+                            (!la[li].weights.empty() &&
+                             std::memcmp(la[li].weights.data(), lb[li].weights.data(),
+                                         la[li].weights.size() * sizeof(float))) ||
+                            (!la[li].bias.empty() &&
+                             std::memcmp(la[li].bias.data(), lb[li].bias.data(),
+                                         la[li].bias.size() * sizeof(float))))
+                            return fail("conflicting AOT identity");
+                    }
                 }
             }
         }
         for(const auto &t:p.tensors) {
-            if(!identifier(t.name)||!tensorNames.insert(t.name).second||!tensorShape(t.shape)||!element(t.element_type)||
-               (!t.values.empty()&&(t.values.size()>65536||static_cast<int64_t>(t.values.size())!=t.shape.elementCount()))) return fail("invalid tensor shape/initializer or duplicate tensor (maximum 16777216 elements)");
+            if (!identifier(t.name) || !tensorNames.insert(t.name).second ||
+                !tensorShape(t.shape) || !element(t.element_type) ||
+                (!t.values.empty() &&
+                 (t.values.size() > 65536 ||
+                  static_cast<int64_t>(t.values.size()) != t.shape.elementCount())))
+                return fail("invalid tensor shape/initializer or duplicate tensor (maximum "
+                            "16777216 elements)");
             for(double v:t.values) {
                 if(!std::isfinite(v)) return fail("non-finite tensor initializer");
                 double limit=0;
@@ -263,7 +370,20 @@ struct Verifier {
                 case sir::ElementType::BFloat16: limit=3.3895313892515355e38; break;
                 case sir::ElementType::Int4: limit=8; break;
                 case sir::ElementType::Int8: limit=128; break;
+                case sir::ElementType::UInt8:
+                    if (v < 0 || v > 255 || std::trunc(v) != v)
+                        return fail("tensor initializer is outside its exact element domain");
+                    continue;
                 case sir::ElementType::Int32: limit=2147483648.0; break;
+                case sir::ElementType::Int64:
+                    if (v < -9223372036854775808.0 || v >= 9223372036854775808.0 ||
+                        std::trunc(v) != v)
+                        return fail("tensor initializer is outside its exact element domain");
+                    continue;
+                case sir::ElementType::Bool:
+                    if (v != 0.0 && v != 1.0)
+                        return fail("tensor initializer is outside its exact element domain");
+                    continue;
                 default: return fail("unknown tensor element type");
                 }
                 bool integer=t.element_type==sir::ElementType::Int4||t.element_type==sir::ElementType::Int8||t.element_type==sir::ElementType::Int32;

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$ROOT/Compiler_new_ws/Short_Hand/src/evidence/MeasurementWorkbook.cpp"
-CXX_BIN="${CXX:-c++}"
+read -r -a CXX_CMD <<<"${CXX:-c++}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -12,7 +12,8 @@ if [[ -n "${SHORTHAND_C3ECO_MEASURE_BIN:-}" ]]; then
   [[ -x "$TOOL" ]] || { echo "measurement tool is not executable: $TOOL" >&2; exit 1; }
 else
   TOOL="$TMP/shorthand_c3eco_measure"
-  "$CXX_BIN" ${C3ECO_MEASURE_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} "$SRC" -o "$TOOL"
+  # shellcheck disable=SC2086
+  "${CXX_CMD[@]}" ${C3ECO_MEASURE_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} "$SRC" -o "$TOOL"
 fi
 
 HEADER=$'record_id\tcomponent\tsource_kind\tinstrument_id\tcalibration_id\tcalibration_date\tmeasured_at\traw_energy_j\tallocation_fraction\tpue\tcarbon_factor_gco2e_per_kwh\tfactor_source\tfactor_date\ttariff_per_kwh\ttariff_currency\ttariff_source\tuncertainty_percent\tmeasurement_quality\tdata_quality\tevidence_ref'

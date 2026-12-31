@@ -75,7 +75,7 @@ for src in "${SUITE_DIR}"/positive/*.short; do
     continue
   fi
 
-  if ! (cd "${case_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native >nat.out 2>nat.err && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >native.out 2>native.err); then
+  if ! (cd "${case_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native -ffp-contract=off >nat.out 2>nat.err && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >native.out 2>native.err); then
     record_fail "${name}" "native failed"
     continue
   fi
@@ -94,7 +94,7 @@ for src in "${SUITE_DIR}"/positive/*.short; do
   # Also verify -O0 and -O3 native codegen parity on every positive test
   opt_ok=1
   for opt in 0 3; do
-    if ! (cd "${case_dir}" && SHORTHAND_OPT_LEVEL="${opt}" SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native >"nat_o${opt}.out" 2>"nat_o${opt}.err" && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >"native_o${opt}.out" 2>"native_o${opt}.err"); then
+    if ! (cd "${case_dir}" && SHORTHAND_OPT_LEVEL="${opt}" SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native -ffp-contract=off >"nat_o${opt}.out" 2>"nat_o${opt}.err" && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >"native_o${opt}.out" 2>"native_o${opt}.err"); then
       record_fail "${name}" "native -O${opt} failed"
       opt_ok=0
       break
@@ -114,11 +114,13 @@ done
 # 2. Runtime domain/bounds error tests (must fail cleanly in all 3 modes)
 for src in "${SUITE_DIR}"/runtime_errors/*.short; do
   name="$(basename "${src}" .short)"
+  stdin_file="${SUITE_DIR}/runtime_errors/${name}.stdin"
+  [[ -f "${stdin_file}" ]] || stdin_file="/dev/null"
   case_dir="${WORK}/rt/${name}"
   mkdir -p "${case_dir}"
   ok_rt=1
 
-  if run_with_timeout 15 "${SHORT}" "${src}" run >"${case_dir}/interp.out" 2>"${case_dir}/interp.err"; then
+  if run_with_timeout 15 "${SHORT}" "${src}" run <"${stdin_file}" >"${case_dir}/interp.out" 2>"${case_dir}/interp.err"; then
     record_fail "runtime/${name}" "interpreter unexpectedly succeeded"
     ok_rt=0
   elif has_crash_or_sanitizer "${case_dir}/interp.err"; then
@@ -127,7 +129,7 @@ for src in "${SUITE_DIR}"/runtime_errors/*.short; do
   fi
 
   if [[ "${ok_rt}" -eq 1 ]]; then
-    if (cd "${case_dir}" && run_with_timeout 20 "${SHORT}" "${src}" compile-bc >bc.out 2>bc.err && run_with_timeout 15 lli "${name}.bc" >lli.out 2>lli.err); then
+    if (cd "${case_dir}" && run_with_timeout 20 "${SHORT}" "${src}" compile-bc >bc.out 2>bc.err && run_with_timeout 15 lli "${name}.bc" <"${stdin_file}" >lli.out 2>lli.err); then
       record_fail "runtime/${name}" "lli unexpectedly succeeded"
       ok_rt=0
     elif has_crash_or_sanitizer "${case_dir}/lli.err"; then
@@ -137,7 +139,7 @@ for src in "${SUITE_DIR}"/runtime_errors/*.short; do
   fi
 
   if [[ "${ok_rt}" -eq 1 ]]; then
-    if (cd "${case_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native >nat.out 2>nat.err && run_with_timeout 15 "./${name}${EXE_SUFFIX}" >native.out 2>native.err); then
+    if (cd "${case_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" run_with_timeout 30 "${SHORT}" "${src}" compile-native >nat.out 2>nat.err && run_with_timeout 15 "./${name}${EXE_SUFFIX}" <"${stdin_file}" >native.out 2>native.err); then
       record_fail "runtime/${name}" "native unexpectedly succeeded"
       ok_rt=0
     elif has_crash_or_sanitizer "${case_dir}/native.err"; then

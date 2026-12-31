@@ -1,8 +1,9 @@
 #include "EvidenceEmitter.h"
+#include "../util/JsonEscape.h"
 #include <map>
 #include <ostream>
 
-static std::string esc(const std::string &s) {
+static std::string escapeCsvCell(const std::string &s) {
     std::string o;
     for (char c : s) {
         if (c == '"' || c == '\\') { o += '\\'; o += c; }
@@ -17,7 +18,7 @@ static void writeTypedC3EcoValue(std::ostream &out, const C3EcoValueData &value)
         value.kind == C3EcoValueKind::Boolean) {
         out << value.text;
     } else {
-        out << "\"" << esc(value.text) << "\"";
+        out << "\"" << shorthand::util::jsonEscape(value.text) << "\"";
     }
 }
 
@@ -62,7 +63,7 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
     out << "{\n";
     out << "  \"schema\": \"shorthand.c3eco.candidate_report.v1\",\n";
     out << "  \"report_status\": \"candidate_assessment_only\",\n";
-    out << "  \"source_file\": \"" << esc(source) << "\",\n";
+    out << "  \"source_file\": \"" << shorthand::util::jsonEscape(source) << "\",\n";
     out << "  \"compiler_version\": \"shorthand-greenai-core\",\n";
     out << "  \"minimum_c3eco_evidence_present\": " << (minimum ? "true" : "false") << ",\n";
     out << "  \"official_certification_granted\": false,\n";
@@ -76,21 +77,21 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
     for (size_t i = 0; i < c3eco_declarations.size(); ++i) {
         if (i) out << ",";
         const auto &decl = c3eco_declarations[i];
-        out << "{\"kind\":\"" << esc(c3EcoDeclarationKindName(decl.kind))
-            << "\",\"name\":\"" << esc(decl.name) << "\",\"fields\":{";
+        out << "{\"kind\":\"" << shorthand::util::jsonEscape(c3EcoDeclarationKindName(decl.kind))
+            << "\",\"name\":\"" << shorthand::util::jsonEscape(decl.name) << "\",\"fields\":{";
         for (size_t j = 0; j < decl.fields.size(); ++j) {
             if (j) out << ",";
-            out << "\"" << esc(decl.fields[j].name) << "\":[";
+            out << "\"" << shorthand::util::jsonEscape(decl.fields[j].name) << "\":[";
             for (size_t k = 0; k < decl.fields[j].values.size(); ++k) {
                 if (k) out << ",";
-                out << "\"" << esc(decl.fields[j].values[k].text) << "\"";
+                out << "\"" << shorthand::util::jsonEscape(decl.fields[j].values[k].text) << "\"";
             }
             out << "]";
         }
         out << "},\"typed_fields\":{";
         for (size_t j = 0; j < decl.fields.size(); ++j) {
             if (j) out << ",";
-            out << "\"" << esc(decl.fields[j].name) << "\":[";
+            out << "\"" << shorthand::util::jsonEscape(decl.fields[j].name) << "\":[";
             for (size_t k = 0; k < decl.fields[j].values.size(); ++k) {
                 if (k) out << ",";
                 out << "{\"type\":\"" << c3EcoValueKindName(decl.fields[j].values[k].kind)
@@ -103,11 +104,13 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
         out << "}}";
     }
     out << "],\n";
-    out << "  \"workload\": \"" << esc(c.name) << "\",\n";
-    out << "  \"functional_unit\": \"" << esc(c.functional_unit) << "\",\n";
-    out << "  \"success_criteria\": \"" << esc(c.success_criteria) << "\",\n";
-    out << "  \"measurement_quality\": \"" << esc(c.measurement_quality) << "\",\n";
-    out << "  \"data_quality\": \"" << esc(c.data_quality) << "\",\n";
+    out << "  \"workload\": \"" << shorthand::util::jsonEscape(c.name) << "\",\n";
+    out << "  \"functional_unit\": \"" << shorthand::util::jsonEscape(c.functional_unit) << "\",\n";
+    out << "  \"success_criteria\": \"" << shorthand::util::jsonEscape(c.success_criteria)
+        << "\",\n";
+    out << "  \"measurement_quality\": \"" << shorthand::util::jsonEscape(c.measurement_quality)
+        << "\",\n";
+    out << "  \"data_quality\": \"" << shorthand::util::jsonEscape(c.data_quality) << "\",\n";
     out << "  \"carbon_factor_gco2e_per_kwh\": " << c.carbon_factor << ",\n";
     out << "  \"energy_budget_j\": " << c.energy_budget_j << ",\n";
     out << "  \"carbon_budget_gco2e\": " << c.carbon_budget_gco2e << ",\n";
@@ -122,15 +125,14 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
     out << "  \"models\": [";
     for (size_t i = 0; i < models.size(); ++i) {
         if (i) out << ",";
-        out << "{\"name\":\"" << esc(models[i].name)
-            << "\",\"format\":\"" << esc(models[i].format)
-            << "\",\"precision\":\"" << esc(models[i].precision)
-            << "\",\"input_shape\":\"" << esc(models[i].input_shape)
-            << "\",\"output_shape\":\"" << esc(models[i].output_shape)
-            << "\",\"backend_preference\":[";
+        out << "{\"name\":\"" << shorthand::util::jsonEscape(models[i].name) << "\",\"format\":\""
+            << shorthand::util::jsonEscape(models[i].format) << "\",\"precision\":\""
+            << shorthand::util::jsonEscape(models[i].precision) << "\",\"input_shape\":\""
+            << shorthand::util::jsonEscape(models[i].input_shape) << "\",\"output_shape\":\""
+            << shorthand::util::jsonEscape(models[i].output_shape) << "\",\"backend_preference\":[";
         for (size_t j = 0; j < models[i].backend_preference.size(); ++j) {
             if (j) out << ",";
-            out << "\"" << esc(models[i].backend_preference[j]) << "\"";
+            out << "\"" << shorthand::util::jsonEscape(models[i].backend_preference[j]) << "\"";
         }
         out << "]}";
     }
@@ -139,9 +141,9 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
     out << "  \"tensors\": [";
     for (size_t i = 0; i < tensors.size(); ++i) {
         if (i) out << ",";
-        out << "{\"name\":\"" << esc(tensors[i].name)
-            << "\",\"element_type\":\"" << esc(tensors[i].element_type)
-            << "\",\"shape\":\"" << esc(tensors[i].shape_csv)
+        out << "{\"name\":\"" << shorthand::util::jsonEscape(tensors[i].name)
+            << "\",\"element_type\":\"" << shorthand::util::jsonEscape(tensors[i].element_type)
+            << "\",\"shape\":\"" << shorthand::util::jsonEscape(tensors[i].shape_csv)
             << "\",\"rank\":" << tensors[i].rank
             << ",\"total_elements\":" << tensors[i].total_elements << "}";
     }
@@ -150,19 +152,19 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
     out << "  \"infer_calls\": [";
     for (size_t i = 0; i < infer_calls.size(); ++i) {
         if (i) out << ",";
-        out << "{\"model\":\"" << esc(infer_calls[i].model_name)
-            << "\",\"input\":\"" << esc(infer_calls[i].input_name)
-            << "\",\"output\":\"" << esc(infer_calls[i].output_name) << "\"}";
+        out << "{\"model\":\"" << shorthand::util::jsonEscape(infer_calls[i].model_name)
+            << "\",\"input\":\"" << shorthand::util::jsonEscape(infer_calls[i].input_name)
+            << "\",\"output\":\"" << shorthand::util::jsonEscape(infer_calls[i].output_name)
+            << "\"}";
     }
     out << "],\n";
 
     out << "  \"measurements\": [";
     for (size_t i = 0; i < measures.size(); ++i) {
         if (i) out << ",";
-        out << "{\"workload\":\"" << esc(measures[i].workload)
-            << "\",\"backend\":\"" << esc(measures[i].backend)
-            << "\",\"inferences\":" << measures[i].inferences
-            << ",\"watts\":" << measures[i].watts
+        out << "{\"workload\":\"" << shorthand::util::jsonEscape(measures[i].workload)
+            << "\",\"backend\":\"" << shorthand::util::jsonEscape(measures[i].backend)
+            << "\",\"inferences\":" << measures[i].inferences << ",\"watts\":" << measures[i].watts
             << ",\"seconds\":" << measures[i].seconds << "}";
     }
     out << "],\n";
@@ -171,7 +173,7 @@ void EvidenceEmitter::writeCandidateReport(AST_PROGRAM *p, std::ostream &out) {
     bool first = true;
     auto add_blocker = [&](const std::string &b) {
         if (!first) out << ",";
-        out << "\"" << esc(b) << "\"";
+        out << "\"" << shorthand::util::jsonEscape(b) << "\"";
         first = false;
     };
     if (contracts.empty()) add_blocker("missing_greenai_contract");
@@ -194,13 +196,18 @@ void EvidenceEmitter::writeWorkbookCsv(AST_PROGRAM *p, std::ostream &out) {
     auto c = contracts.empty() ? GreenAIContractData() : contracts.front();
     out << "component,functional_unit,activity_kwh,carbon_factor_gco2e_per_kwh,carbon_kgco2e,measurement_quality,data_quality,measurement_status,evidence_ref\n";
     if (measures.empty()) {
-        out << "compute," << esc(c.functional_unit) << ",,,," << esc(c.measurement_quality) << "," << esc(c.data_quality) << ",declared_budget_only," << esc(source) << "\n";
+        out << "compute," << escapeCsvCell(c.functional_unit) << ",,,,"
+            << escapeCsvCell(c.measurement_quality) << "," << escapeCsvCell(c.data_quality)
+            << ",declared_budget_only," << escapeCsvCell(source) << "\n";
         return;
     }
     for (const auto &m : measures) {
         double kwh = (m.watts * m.seconds) / 3600000.0;
         double kg = (kwh * c.carbon_factor) / 1000.0;
-        out << "compute," << esc(c.functional_unit) << "," << kwh << "," << c.carbon_factor << "," << kg << "," << esc(c.measurement_quality) << "," << esc(c.data_quality) << ",declared_budget_only," << esc(source) << "\n";
+        out << "compute," << escapeCsvCell(c.functional_unit) << "," << kwh << ","
+            << c.carbon_factor << "," << kg << "," << escapeCsvCell(c.measurement_quality) << ","
+            << escapeCsvCell(c.data_quality) << ",declared_budget_only," << escapeCsvCell(source)
+            << "\n";
     }
 }
 
@@ -255,7 +262,8 @@ void EvidenceEmitter::writeProfileMigration(AST_PROGRAM *p, std::ostream &out) {
         out << "\"" << references[i].first << "\":";
         const auto found = first_names.find(references[i].second);
         if (found == first_names.end()) out << "null";
-        else out << "\"" << esc(found->second) << "\"";
+        else
+            out << "\"" << shorthand::util::jsonEscape(found->second) << "\"";
     }
     out << "},\n";
     out << "  \"review_reasons\": [";
@@ -278,5 +286,38 @@ int EvidenceEmitter::visit(AST_GREENAI_MEASUREMENT *n) { measures.push_back(n->d
 int EvidenceEmitter::visit(AST_C3ECO_DECLARATION *n) { c3eco_declarations.push_back(n->data); return 0; }
 int EvidenceEmitter::visit(AST_INFER_STATEMENT *n) { infer_calls.push_back({n->model_name, n->input_name, n->output_name}); return 0; }
 
-#define ESTUB(T) int EvidenceEmitter::visit(T*){ return 0; }
-ESTUB(AST_DATA_DECLARATION_BLOCK) ESTUB(AST_FUNCTION_LIST_RULE) ESTUB(AST_EXPRESSION_STATEMENT_RULE) ESTUB(AST_FUNCTION_RULE) ESTUB(AST_FUNCTION_CALL_RULE) ESTUB(AST_ASSIGNMENT_RULE) ESTUB(AST_IF_STATEMENT) ESTUB(AST_BREAK) ESTUB(AST_IF_ELSE_STATEMENT) ESTUB(AST_FOR_LOOP_STATEMENT_RULE) ESTUB(AST_WHILE_LOOP_STATEMENT_RULE) ESTUB(AST_GOTO_STATEMENT_RULE) ESTUB(AST_READ_RULE) ESTUB(AST_PRINT_RULE) ESTUB(AST_LABEL_RULE) ESTUB(AST_GREENAI_REPORT_RULE) ESTUB(AST_AI_INFER_RULE) ESTUB(AST_LOAD_TENSOR_STATEMENT) ESTUB(AST_CONTINUE) ESTUB(AST_RETURN_STATEMENT) ESTUB(AST_BINARY_EXPRESSION_RULE) ESTUB(AST_UNARY_EXPRESSION_RULE) ESTUB(AST_SIMPLE_VARIABLE) ESTUB(AST_ARRAY_VARIABLE) ESTUB(AST_LITERAL) ESTUB(AST_STRING_LITERAL) ESTUB(AST_BOOL_LITERAL) ESTUB(AST_FLOAT_LITERAL) ESTUB(AST_FUNCTION_CALL_EXPRESSION)
+#define ESTUB(T)                                                                                   \
+    int EvidenceEmitter::visit(T *) { return 0; }
+// clang-format off
+ESTUB(AST_DATA_DECLARATION_BLOCK)
+ESTUB(AST_FUNCTION_LIST_RULE)
+ESTUB(AST_EXPRESSION_STATEMENT_RULE)
+ESTUB(AST_FUNCTION_RULE)
+ESTUB(AST_FUNCTION_CALL_RULE)
+ESTUB(AST_ASSIGNMENT_RULE)
+ESTUB(AST_IF_STATEMENT)
+ESTUB(AST_BREAK)
+ESTUB(AST_IF_ELSE_STATEMENT)
+ESTUB(AST_FOR_LOOP_STATEMENT_RULE)
+ESTUB(AST_WHILE_LOOP_STATEMENT_RULE)
+ESTUB(AST_GOTO_STATEMENT_RULE)
+ESTUB(AST_READ_RULE)
+ESTUB(AST_PRINT_RULE)
+ESTUB(AST_LABEL_RULE)
+ESTUB(AST_GREENAI_REPORT_RULE)
+ESTUB(AST_AI_INFER_RULE)
+ESTUB(AST_LOAD_TENSOR_STATEMENT)
+ESTUB(AST_CONTINUE)
+ESTUB(AST_RETURN_STATEMENT)
+ESTUB(AST_BINARY_EXPRESSION_RULE)
+ESTUB(AST_UNARY_EXPRESSION_RULE)
+ESTUB(AST_SIMPLE_VARIABLE)
+ESTUB(AST_ARRAY_VARIABLE)
+ESTUB(AST_MEMBER_VARIABLE)
+ESTUB(AST_LITERAL)
+ESTUB(AST_STRING_LITERAL)
+ESTUB(AST_BOOL_LITERAL)
+ESTUB(AST_FLOAT_LITERAL)
+ESTUB(AST_FUNCTION_CALL_EXPRESSION)
+ESTUB(AST_MEMBER_CALL_EXPRESSION)
+// clang-format on

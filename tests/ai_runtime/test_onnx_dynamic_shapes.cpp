@@ -31,7 +31,8 @@ void appendVarintField(std::vector<uint8_t> &out, uint32_t field, uint64_t value
     appendVarint(out, value);
 }
 
-void appendBytesField(std::vector<uint8_t> &out, uint32_t field, const std::vector<uint8_t> &bytes) {
+void appendBytesField(std::vector<uint8_t> &out, uint32_t field,
+                      const std::vector<uint8_t> &bytes) {
     appendTag(out, field, 2U);
     appendVarint(out, bytes.size());
     out.insert(out.end(), bytes.begin(), bytes.end());
@@ -44,8 +45,8 @@ void appendStringField(std::vector<uint8_t> &out, uint32_t field, const std::str
 }
 
 struct DimSpec {
-    int64_t value = 0;       // > 0 for static dim
-    std::string param = "";  // non-empty for symbolic dim
+    int64_t value = 0;      // > 0 for static dim
+    std::string param = ""; // non-empty for symbolic dim
 };
 
 std::vector<uint8_t> encodeValueInfo(const std::string &name, const std::vector<DimSpec> &dims) {
@@ -173,10 +174,13 @@ int main() {
         std::vector<float> out_buf(count + 10U, -1.0f);
         auto res_into = session->runInto(input, out_buf.data(), out_buf.size());
         if (res_into.status != InferenceStatus::Success) {
-            return fail("runInto() failed for batch " + std::to_string(batch) + ": " + res_into.reason);
+            return fail("runInto() failed for batch " + std::to_string(batch) + ": " +
+                        res_into.reason);
         }
-        if (res_into.output_shape != std::vector<int64_t>{batch, 4} || res_into.output_elements != count) {
-            return fail("runInto() returned wrong output metadata for batch " + std::to_string(batch));
+        if (res_into.output_shape != std::vector<int64_t>{batch, 4} ||
+            res_into.output_elements != count) {
+            return fail("runInto() returned wrong output metadata for batch " +
+                        std::to_string(batch));
         }
         for (size_t i = 0; i < count; ++i) {
             if (std::fabs(out_buf[i] - input.f32_data[i]) > 1e-6f) {
@@ -258,7 +262,8 @@ int main() {
         std::vector<float> too_small(67, 0.0f);
         auto r = session->runInto(input, too_small.data(), too_small.size());
         if (r.status == InferenceStatus::Success) {
-            return fail("expected runInto() with undersized output buffer (67 < 68) to be rejected");
+            return fail(
+                "expected runInto() with undersized output buffer (67 < 68) to be rejected");
         }
     }
 
@@ -274,7 +279,8 @@ int main() {
         c2.model_bytes = multi_dyn_bytes;
         std::string e2;
         auto s2 = backend.prepare(m2, c2, e2);
-        if (!s2) return fail("expected multi-axis dynamic prepare to succeed: " + e2);
+        if (!s2)
+            return fail("expected multi-axis dynamic prepare to succeed: " + e2);
 
         for (auto shape : std::vector<std::vector<int64_t>>{{1, 2, 3}, {4, 5, 3}, {2, 1, 3}}) {
             size_t n = static_cast<size_t>(shape[0] * shape[1] * shape[2]);
@@ -283,7 +289,8 @@ int main() {
             in.spec.shape = shape;
             in.f32_data.assign(n, 3.25f);
             auto r = s2->run(in);
-            if (r.status != InferenceStatus::Success || r.output_shape != shape || r.output_elements != n) {
+            if (r.status != InferenceStatus::Success || r.output_shape != shape ||
+                r.output_elements != n) {
                 return fail("multi-axis dynamic run failed");
             }
         }
@@ -292,8 +299,8 @@ int main() {
     // 10. Runtime thread-safe facade accepts >65536 elements (150,528) and rejects 16,777,217.
     {
         short_runtime_reset();
-        short_ai_register_model("over16m_model", "onnx", "nonexistent.onnx", "identity",
-                                "float32", "16777217", "16777217", "onnxruntime_cpu");
+        short_ai_register_model("over16m_model", "onnx", "nonexistent.onnx", "identity", "float32",
+                                "16777217", "16777217", "onnxruntime_cpu");
         short_ai_register_tensor("over_in", "float32", "16777217", "1", "16777217");
         short_ai_register_tensor("over_out", "float32", "16777217", "1", "16777217");
         float dummy_in = 1.0f;
@@ -305,12 +312,14 @@ int main() {
             return fail("expected short_ai_infer_f32 to reject 16,777,217 elements");
         }
         if (written != 0) {
-            return fail("expected written == 0 when short_ai_infer_f32 rejects 16,777,217 elements");
+            return fail(
+                "expected written == 0 when short_ai_infer_f32 rejects 16,777,217 elements");
         }
         short_runtime_reset();
     }
 
-    std::cout << "PASS onnx dynamic shapes, sequential batches 1/8/17, validation, and 16M runtime facade\n";
+    std::cout << "PASS onnx dynamic shapes, sequential batches 1/8/17, validation, and 16M runtime "
+                 "facade\n";
     return 0;
 #endif
 }
