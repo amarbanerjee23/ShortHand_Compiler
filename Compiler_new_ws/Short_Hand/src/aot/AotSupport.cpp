@@ -12,8 +12,10 @@ namespace {
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559,
               "AOT v1 requires IEEE-754 binary32");
 struct Region { uintptr_t begin=0,end=0; };
-bool region(const void *pointer,uint64_t count,Region &r) {
-    if(!pointer || count==0 || count>65536) return false;
+constexpr uint64_t maxTensorElements=65536;
+constexpr uint64_t maxWorkspaceElements=3ULL*maxTensorElements;
+bool region(const void *pointer,uint64_t count,Region &r,uint64_t limit=maxTensorElements) {
+    if(!pointer || count==0 || count>limit) return false;
     r.begin=reinterpret_cast<uintptr_t>(pointer);
     if(r.begin%alignof(float) || count>(UINTPTR_MAX-r.begin)/sizeof(float)) return false;
     r.end=r.begin+static_cast<uintptr_t>(count)*sizeof(float);
@@ -128,9 +130,10 @@ int32_t validatePreparePrefix(const float *input, uint64_t input_count, float *o
                               uint64_t expected_input, uint64_t expected_output, Region &in,
                               Region &out) {
     Region scratch;
-    if(input_count!=expected_input || output_count!=expected_output || workspace_count!=expected_output ||
+    if (input_count != expected_input || output_count != expected_output ||
+        workspace_count < expected_output ||
        !region(input,input_count,in) || !region(output,output_count,out) ||
-       !region(workspace,workspace_count,scratch) || overlaps(in,scratch) || overlaps(out,scratch)) return 1;
+       !region(workspace,workspace_count,scratch,maxWorkspaceElements) || overlaps(in,scratch) || overlaps(out,scratch)) return 1;
     try { if(!cpuAllowed()) return 3; } catch(...) { return 3; }
     if(!fpEnvironment()) return 4;
     return 0;

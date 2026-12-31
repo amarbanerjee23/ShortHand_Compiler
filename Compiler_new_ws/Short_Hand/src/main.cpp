@@ -7,8 +7,10 @@
 #include "aot/PrepareAot.h"
 #endif
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <optional>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +67,7 @@ struct CliOptions {
     std::optional<std::string> mcpu;
     std::optional<std::string> mattr;
     std::optional<IR_Generator::FpContractMode> fp_contract;
+    std::optional<double> aot_cost_threshold;
 };
 
 static void print_usage() {
@@ -72,8 +75,8 @@ static void print_usage() {
                     "[parse|enterprise-check|module-info|module-graph|package-sbom|lock|run|print|"
                     "compile|compile-veda|compile-bc|compile-native|emit-mlir|compile-mlir|compile-"
                     "aot|compile-hybrid|evidence|c3eco-report|c3eco-check|c3eco-workbook|c3eco-"
-                    "migrate] [--output file] [-O0|-O1|-O2|-O3] [-mcpu=<native|cpu>] "
-                    "[-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
+                    "migrate] [--output file] [--aot-cost-threshold ratio] [-O0|-O1|-O2|-O3] "
+                    "[-mcpu=<native|cpu>] [-mattr=<features>] [-ffp-contract=<fast|on|off>]\n");
 }
 
 static bool parse_fp_contract_value(const std::string &val, IR_Generator::FpContractMode &out) {
@@ -159,6 +162,18 @@ static bool parse_cli_options(int argc, char *argv[], CliOptions &opts, std::str
                 return false;
             }
             opts.fp_contract = mode;
+        } else if (arg == "--aot-cost-threshold") {
+            if (opts.aot_cost_threshold.has_value() || i + 1 >= argc) {
+                error = "Invalid or duplicate --aot-cost-threshold argument.";
+                return false;
+            }
+            char *end = nullptr;
+            const double val = std::strtod(argv[++i], &end);
+            if (!end || *end != '\0' || !std::isfinite(val) || val < 0.0) {
+                error = "Invalid --aot-cost-threshold value.";
+                return false;
+            }
+            opts.aot_cost_threshold = val;
         } else {
             error = "Invalid argument: " + arg;
             return false;
@@ -435,6 +450,11 @@ int main(int argc, char *argv[])
         print_usage();
         return 1;
     }
+    if (cli_opts.aot_cost_threshold && mode != "compile-aot" && mode != "compile-hybrid") {
+        fprintf(stderr, "--aot-cost-threshold is only valid with compile-aot or compile-hybrid.\n");
+        print_usage();
+        return 1;
+    }
 
 #ifndef SHORTHAND_HAS_MLIR
     if (mode == "emit-mlir" || mode == "compile-mlir" || mode == "compile-aot" || mode == "compile-hybrid") {
@@ -453,7 +473,7 @@ int main(int argc, char *argv[])
             unsigned line = 1;
             std::ostringstream generated;
             if (!shorthand::enterprise::lowerValueSource(argv[1], program, error, line) ||
-                ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error)) ||
+                ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error, cli_opts.aot_cost_threshold)) ||
                 !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
                 std::cerr << argv[1] << ':' << line << ":1: error: [SHD6002] " << error << '\n';
                 return 1;
@@ -638,7 +658,7 @@ int main(int argc, char *argv[])
         std::string error;
         std::ostringstream generated;
         if (!bridge.build(libraries, entry.program, path, program, error) ||
-            ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error)) ||
+            ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error, cli_opts.aot_cost_threshold)) ||
                 !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
             std::cerr << path << ":1:1: error: [SHD6002] " << error << " [range 1:1-1:1]\n";
             return finish_with(1);

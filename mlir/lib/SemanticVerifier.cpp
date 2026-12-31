@@ -234,20 +234,60 @@ struct Verifier {
                 const auto &a=*m.aot;
                 if(p.aot_mode==sir::AotMode::Runtime || m.format!=sir::ModelFormat::Onnx || m.precision!=sir::ElementType::Float32 ||
                    m.backend_preference!=std::vector<sir::BackendKind>{sir::BackendKind::OnnxRuntimeCPU} ||
-                   a.sha256.size()!=64 || a.sha256.find_first_not_of("0123456789abcdef")!=std::string::npos ||
-                   !a.batch || !a.inputs || !a.outputs || a.batch>1024 || a.inputs>1024 || a.outputs>1024 ||
-                   a.batch*a.inputs>65536 || a.batch*a.outputs>65536 || a.weights.size()!=a.inputs*a.outputs || a.bias.size()!=a.outputs ||
-                   m.input_shape.dims!=std::vector<int64_t>{static_cast<int64_t>(a.batch),static_cast<int64_t>(a.inputs)} ||
-                   m.output_shape.dims!=std::vector<int64_t>{static_cast<int64_t>(a.batch),static_cast<int64_t>(a.outputs)}) return fail("invalid bounded AOT descriptor");
-                constants+=a.weights.size()+a.bias.size();if(constants>16*1024*1024) return fail("AOT constant limit exceeded");
-                for(float v:a.weights) if(!std::isfinite(v)) return fail("non-finite AOT weight");
-                for(float v:a.bias) if(!std::isfinite(v)) return fail("non-finite AOT bias");
+                   a.sha256.size()!=64 || a.sha256.find_first_not_of("0123456789abcdef")!=std::string::npos) return fail("invalid bounded AOT descriptor");
+                if(a.layers.empty()) {
+                    if(!a.batch || !a.inputs || !a.outputs || a.batch>1024 || a.inputs>1024 || a.outputs>1024 ||
+                       a.batch*a.inputs>65536 || a.batch*a.outputs>65536 || a.weights.size()!=a.inputs*a.outputs || a.bias.size()!=a.outputs ||
+                       m.input_shape.dims!=std::vector<int64_t>{static_cast<int64_t>(a.batch),static_cast<int64_t>(a.inputs)} ||
+                       m.output_shape.dims!=std::vector<int64_t>{static_cast<int64_t>(a.batch),static_cast<int64_t>(a.outputs)}) return fail("invalid bounded AOT descriptor");
+                    constants+=a.weights.size()+a.bias.size();if(constants>16*1024*1024) return fail("AOT constant limit exceeded");
+                    for(float v:a.weights) if(!std::isfinite(v)) return fail("non-finite AOT weight");
+                    for(float v:a.bias) if(!std::isfinite(v)) return fail("non-finite AOT bias");
+                } else {
+                    if(a.layers.size()>64) return fail("AOT layer limit exceeded");
+                    const auto &first=a.layers.front(),&last=a.layers.back();
+                    const std::vector<int64_t> expected_in={
+                        static_cast<int64_t>(first.trans_a?first.inputs:first.m),
+                        static_cast<int64_t>(first.trans_a?first.m:first.inputs)};
+                    const std::vector<int64_t> expected_out={static_cast<int64_t>(last.m),static_cast<int64_t>(last.outputs)};
+                    if(m.input_shape.dims!=expected_in || m.output_shape.dims!=expected_out) return fail("invalid bounded AOT descriptor");
+                    std::size_t max_inter=0;
+                    for(std::size_t li=0;li<a.layers.size();++li) {
+                        const auto &l=a.layers[li];
+                        if(!l.m || !l.inputs || !l.outputs || l.m>1024 || l.inputs>1024 || l.outputs>1024 ||
+                           l.m*l.inputs>65536 || l.m*l.outputs>65536 || l.weights.size()!=l.inputs*l.outputs ||
+                           (!l.bias.empty() && l.bias.size()!=l.outputs) ||
+                           !std::isfinite(l.alpha) || !std::isfinite(l.beta)) return fail("invalid bounded AOT layer descriptor");
+                        if(li+1<a.layers.size()) {
+                            const auto &nx=a.layers[li+1];
+                            const std::size_t nx_in_rows=nx.trans_a?nx.inputs:nx.m;
+                            const std::size_t nx_in_cols=nx.trans_a?nx.m:nx.inputs;
+                            if(l.m!=nx_in_rows || l.outputs!=nx_in_cols) return fail("AOT layer shape mismatch");
+                            max_inter=std::max(max_inter,l.m*l.outputs);
+                        }
+                        constants+=l.weights.size()+l.bias.size();if(constants>16*1024*1024) return fail("AOT constant limit exceeded");
+                        for(float v:l.weights) if(!std::isfinite(v)) return fail("non-finite AOT weight");
+                        for(float v:l.bias) if(!std::isfinite(v)) return fail("non-finite AOT bias");
+                    }
+                    const std::size_t out_elems=last.m*last.outputs;
+                    const std::size_t min_ws=a.layers.size()==1?out_elems:(out_elems+(a.layers.size()==2?max_inter:2*max_inter));
+                    if(a.workspaceElements()<min_ws || a.workspaceElements()>3*65536) return fail("invalid AOT workspace size");
+                }
                 auto previous=identities.emplace(a.sha256,&a);
                 if(!previous.second) {
                     const auto &other=*previous.first->second;
-                    if(a.batch!=other.batch || a.inputs!=other.inputs || a.outputs!=other.outputs ||
-                       std::memcmp(a.weights.data(),other.weights.data(),a.weights.size()*sizeof(float)) ||
-                       std::memcmp(a.bias.data(),other.bias.data(),a.bias.size()*sizeof(float))) return fail("conflicting AOT identity");
+                    const auto la=a.effectiveLayers(),lb=other.effectiveLayers();
+                    if(la.size()!=lb.size() || a.workspaceElements()!=other.workspaceElements()) return fail("conflicting AOT identity");
+                    for(std::size_t li=0;li<la.size();++li) {
+                        if(la[li].m!=lb[li].m || la[li].inputs!=lb[li].inputs || la[li].outputs!=lb[li].outputs ||
+                           la[li].alpha!=lb[li].alpha || la[li].beta!=lb[li].beta ||
+                           la[li].trans_a!=lb[li].trans_a || la[li].trans_b!=lb[li].trans_b ||
+                           la[li].activation!=lb[li].activation ||
+                           la[li].weights.size()!=lb[li].weights.size() || la[li].bias.size()!=lb[li].bias.size() ||
+                           (!la[li].weights.empty() && std::memcmp(la[li].weights.data(),lb[li].weights.data(),la[li].weights.size()*sizeof(float))) ||
+                           (!la[li].bias.empty() && std::memcmp(la[li].bias.data(),lb[li].bias.data(),la[li].bias.size()*sizeof(float))))
+                            return fail("conflicting AOT identity");
+                    }
                 }
             }
         }
