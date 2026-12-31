@@ -371,15 +371,19 @@ static bool validate_graph_symbols(const std::map<std::string, ParsedSourceUnit>
         const SemanticAnalyzer::ModuleExports exports =
             SemanticAnalyzer::collectModuleExports(unit.program, module_name, false);
         std::set<std::string> symbols;
-        for (const auto &entry : exports.functions) symbols.insert(entry.first);
-        for (const auto &entry : exports.globals) symbols.insert(entry.first);
-        for (const auto &entry : exports.composites) symbols.insert(entry.first);
+        for (const auto &entry : exports.functions)
+            symbols.insert(entry.first);
+        for (const auto &entry : exports.globals)
+            symbols.insert(entry.first);
+        for (const auto &entry : exports.composites)
+            symbols.insert(entry.first);
         module_symbols[module_name] = std::move(symbols);
     }
 
     for (const std::string &module_name : ordered_modules) {
         const ParsedSourceUnit &unit = units.at(module_name);
-        if (unit.preamble == nullptr) continue;
+        if (unit.preamble == nullptr)
+            continue;
 
         std::map<std::string, std::string> alias_owners;
         std::map<std::string, std::string> unqualified_owners;
@@ -400,7 +404,8 @@ static bool validate_graph_symbols(const std::map<std::string, ParsedSourceUnit>
                 continue;
             }
             auto dep_it = module_symbols.find(import_decl.path);
-            if (dep_it == module_symbols.end()) continue;
+            if (dep_it == module_symbols.end())
+                continue;
             for (const std::string &symbol : dep_it->second) {
                 auto existing = unqualified_owners.find(symbol);
                 if (existing != unqualified_owners.end() && existing->second != import_decl.path) {
@@ -435,13 +440,15 @@ static bool analyze_module_graph(const std::map<std::string, ParsedSourceUnit> &
         std::vector<std::string> unaliased_imports;
         if (unit.preamble != nullptr) {
             for (const AST_IMPORT_DECLARATION &import_decl : unit.preamble->imports()) {
-                if (!import_decl.alias.empty()) alias_to_module[import_decl.alias] = import_decl.path;
-                else unaliased_imports.push_back(import_decl.path);
+                if (!import_decl.alias.empty())
+                    alias_to_module[import_decl.alias] = import_decl.path;
+                else
+                    unaliased_imports.push_back(import_decl.path);
             }
         }
         SemanticAnalyzer semantic;
-        semantic.setModuleContext(
-            module_name, mangle_symbols, alias_to_module, unaliased_imports, all_exports, true);
+        semantic.setModuleContext(module_name, mangle_symbols, alias_to_module, unaliased_imports,
+                                  all_exports, true);
         semantic.diagnostics.setSourceFile(unit.source_path);
         unit.program->accept(semantic);
         if (semantic.diagnostics.hasDiagnostics()) semantic.diagnostics.print();
@@ -510,13 +517,17 @@ int main(int argc, char *argv[])
         shorthand::parser::resetParserGuard();
         if (!validate_regular_file_size(argv[1])) return 1;
         if (shorthand::enterprise::isValueSource(argv[1])) {
-            std::cerr << "warning: [SHD9001] `shorthand.enterprise_language.v2` value mode is a legacy compatibility surface; use unified core `.short` composite syntax (`record`, `enum`, `option`, `result`, `slice`) instead.\n";
+            std::cerr << "warning: [SHD9001] `shorthand.enterprise_language.v2` value mode is a "
+                         "legacy compatibility surface; use unified core `.short` composite syntax "
+                         "(`record`, `enum`, `option`, `result`, `slice`) instead.\n";
             shorthand::semantic_ir::ProgramIR program;
             std::string error;
             unsigned line = 1;
             std::ostringstream generated;
             if (!shorthand::enterprise::lowerValueSource(argv[1], program, error, line) ||
-                ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error, cli_opts.aot_cost_threshold)) ||
+                ((mode == "compile-aot" || mode == "compile-hybrid") &&
+                 !shorthand::aot::prepare(program, mode == "compile-hybrid", error,
+                                          cli_opts.aot_cost_threshold)) ||
                 !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
                 std::cerr << argv[1] << ':' << line << ":1: error: [SHD6002] " << error << '\n';
                 return 1;
@@ -535,7 +546,9 @@ int main(int argc, char *argv[])
     if (mode == "enterprise-check") {
         shorthand::parser::resetParserGuard();
         if (!validate_regular_file_size(argv[1])) return 1;
-        std::cerr << "warning: [SHD9001] `enterprise-check` and `shorthand.enterprise_language.v2` are legacy compatibility surfaces; use unified core `.short` composite syntax (`record`, `enum`, `option`, `result`, `slice`) instead.\n";
+        std::cerr << "warning: [SHD9001] `enterprise-check` and `shorthand.enterprise_language.v2` "
+                     "are legacy compatibility surfaces; use unified core `.short` composite "
+                     "syntax (`record`, `enum`, `option`, `result`, `slice`) instead.\n";
         shorthand::enterprise::ValidationSummary summary;
         std::string code;
         std::string message;
@@ -702,8 +715,10 @@ int main(int argc, char *argv[])
         std::string error;
         std::ostringstream generated;
         if (!bridge.build(libraries, entry.program, path, program, error) ||
-            ((mode == "compile-aot" || mode == "compile-hybrid") && !shorthand::aot::prepare(program, mode == "compile-hybrid", error, cli_opts.aot_cost_threshold)) ||
-                !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
+            ((mode == "compile-aot" || mode == "compile-hybrid") &&
+             !shorthand::aot::prepare(program, mode == "compile-hybrid", error,
+                                      cli_opts.aot_cost_threshold)) ||
+            !shorthand::lowering::emitProgram(program, generated, mode != "emit-mlir", error)) {
             std::cerr << path << ":1:1: error: [SHD6002] " << error << " [range 1:1-1:1]\n";
             return finish_with(1);
         }

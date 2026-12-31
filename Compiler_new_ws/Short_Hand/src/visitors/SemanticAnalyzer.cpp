@@ -144,7 +144,8 @@ static const char *shortTypeName(ShortType type) {
         case ShortType::Float: return "float/double";
         case ShortType::String: return "string";
         case ShortType::Void: return "void";
-        case ShortType::Composite: return "composite";
+        case ShortType::Composite:
+            return "composite";
     }
     return "unknown";
 }
@@ -157,7 +158,8 @@ static shorthand::types::TypeKind productionTypeKind(ShortType type) {
         case ShortType::Float: return TypeKind::Float64;
         case ShortType::String: return TypeKind::String;
         case ShortType::Void: return TypeKind::Void;
-        case ShortType::Composite: return TypeKind::Record;
+        case ShortType::Composite:
+            return TypeKind::Record;
     }
     return TypeKind::Void;
 }
@@ -346,17 +348,18 @@ std::set<std::string> SemanticAnalyzer::globalNames(AST_PROGRAM *program) {
     return names;
 }
 
-SemanticAnalyzer::ModuleExports SemanticAnalyzer::collectModuleExports(
-    AST_PROGRAM *program,
-    const std::string &module_name,
-    bool mangle_symbols) {
+SemanticAnalyzer::ModuleExports
+SemanticAnalyzer::collectModuleExports(AST_PROGRAM *program, const std::string &module_name,
+                                       bool mangle_symbols) {
     ModuleExports exports;
     exports.module_name = module_name;
     auto mangle = [&](const std::string &name) -> std::string {
-        if (!mangle_symbols || module_name.empty()) return name;
+        if (!mangle_symbols || module_name.empty())
+            return name;
         return shorthand::modules::mangleModuleSymbol(module_name, name);
     };
-    if (program == nullptr) return exports;
+    if (program == nullptr)
+        return exports;
     if (program->decl_block != nullptr) {
         for (const auto &comp : program->decl_block->composite_types) {
             AST_COMPOSITE_TYPE_DECLARATION copy = comp;
@@ -368,9 +371,8 @@ SemanticAnalyzer::ModuleExports SemanticAnalyzer::collectModuleExports(
             sym.type = scalar.type;
             if (scalar.type == ShortType::Composite) {
                 auto it = exports.composites.find(scalar.composite_type_name);
-                sym.composite_name = it != exports.composites.end()
-                    ? it->second.mangled_name
-                    : scalar.composite_type_name;
+                sym.composite_name = it != exports.composites.end() ? it->second.mangled_name
+                                                                    : scalar.composite_type_name;
             }
             sym.is_array = false;
             sym.resolved_symbol = mangle(scalar.name);
@@ -387,14 +389,16 @@ SemanticAnalyzer::ModuleExports SemanticAnalyzer::collectModuleExports(
     }
     if (program->functions != nullptr) {
         for (AST_FUNCTION_RULE *function : program->functions->functions) {
-            if (function == nullptr || function->function_name == nullptr || function->parameters == nullptr) continue;
+            if (function == nullptr || function->function_name == nullptr ||
+                function->parameters == nullptr)
+                continue;
             FunctionSignature sig;
             sig.return_type = function->type;
             if (function->type == ShortType::Composite) {
                 auto it = exports.composites.find(function->return_composite_name);
                 sig.return_composite_name = it != exports.composites.end()
-                    ? it->second.mangled_name
-                    : function->return_composite_name;
+                                                ? it->second.mangled_name
+                                                : function->return_composite_name;
             }
             sig.resolved_symbol = mangle(function->function_name);
             for (const auto &parameter : function->parameters->typed_scalars) {
@@ -402,9 +406,8 @@ SemanticAnalyzer::ModuleExports SemanticAnalyzer::collectModuleExports(
                 std::string comp_name;
                 if (parameter.type == ShortType::Composite) {
                     auto it = exports.composites.find(parameter.composite_type_name);
-                    comp_name = it != exports.composites.end()
-                        ? it->second.mangled_name
-                        : parameter.composite_type_name;
+                    comp_name = it != exports.composites.end() ? it->second.mangled_name
+                                                               : parameter.composite_type_name;
                 }
                 sig.parameter_composite_names.push_back(std::move(comp_name));
             }
@@ -445,12 +448,10 @@ void SemanticAnalyzer::setImportedFunctions(
 }
 
 void SemanticAnalyzer::setModuleContext(
-    const std::string &current_module,
-    bool mangle_symbols,
+    const std::string &current_module, bool mangle_symbols,
     const std::map<std::string, std::string> &aliases,
     const std::vector<std::string> &unaliased_import_modules,
-    const std::map<std::string, ModuleExports> &all_module_exports,
-    bool allow_external_calls) {
+    const std::map<std::string, ModuleExports> &all_module_exports, bool allow_external_calls) {
     current_module_name = current_module;
     mangle_module_symbols = mangle_symbols;
     alias_to_module = aliases;
@@ -464,7 +465,8 @@ void SemanticAnalyzer::setModuleContext(
     }
     for (const std::string &dep_module : unaliased_import_modules) {
         const auto found = all_module_exports.find(dep_module);
-        if (found == all_module_exports.end()) continue;
+        if (found == all_module_exports.end())
+            continue;
         for (const auto &fn_entry : found->second.functions) {
             imported_functions.insert(fn_entry.first);
             functions.insert(fn_entry.first);
@@ -501,16 +503,20 @@ void SemanticAnalyzer::setModuleContext(
     std::map<std::string, FunctionSignature> aliased_fn_sigs;
     for (const auto &alias_entry : aliases) {
         const auto found = all_module_exports.find(alias_entry.second);
-        if (found == all_module_exports.end()) continue;
+        if (found == all_module_exports.end())
+            continue;
         for (const auto &fn_entry : found->second.functions) {
             aliased_fn_counts[fn_entry.first] += 1;
             aliased_fn_sigs[fn_entry.first] = fn_entry.second;
         }
     }
     for (const auto &count_entry : aliased_fn_counts) {
-        if (count_entry.second != 1U) continue;
-        if (local_functions.count(count_entry.first) != 0U) continue;
-        if (functions.count(count_entry.first) != 0U) continue;
+        if (count_entry.second != 1U)
+            continue;
+        if (local_functions.count(count_entry.first) != 0U)
+            continue;
+        if (functions.count(count_entry.first) != 0U)
+            continue;
         const FunctionSignature &sig = aliased_fn_sigs[count_entry.first];
         imported_functions.insert(count_entry.first);
         functions.insert(count_entry.first);
@@ -522,7 +528,8 @@ void SemanticAnalyzer::setModuleContext(
 }
 
 std::string SemanticAnalyzer::mangleLocalSymbol(const std::string &name) const {
-    if (!mangle_module_symbols || current_module_name.empty()) return name;
+    if (!mangle_module_symbols || current_module_name.empty())
+        return name;
     return shorthand::modules::mangleModuleSymbol(current_module_name, name);
 }
 
@@ -538,8 +545,7 @@ bool SemanticAnalyzer::isDeclared(const std::string &name) const {
     return globals.count(name) != 0U;
 }
 
-bool SemanticAnalyzer::lookupVariable(const std::string &name,
-                                      VariableInfo &info,
+bool SemanticAnalyzer::lookupVariable(const std::string &name, VariableInfo &info,
                                       bool &is_local) const {
     for (auto it = local_scopes.rbegin(); it != local_scopes.rend(); ++it) {
         const auto found = it->find(name);
@@ -579,22 +585,24 @@ bool SemanticAnalyzer::lookupVariable(const std::string &name,
     return false;
 }
 
-bool SemanticAnalyzer::lookupType(const std::string &name,
-                                  ShortType &type,
-                                  bool &is_array) const {
+bool SemanticAnalyzer::lookupType(const std::string &name, ShortType &type, bool &is_array) const {
     VariableInfo info;
     bool is_local = false;
-    if (!lookupVariable(name, info, is_local)) return false;
+    if (!lookupVariable(name, info, is_local))
+        return false;
     type = info.type;
     is_array = info.is_array;
     return true;
 }
 
-const AST_COMPOSITE_TYPE_DECLARATION *SemanticAnalyzer::lookupComposite(const std::string &name) const {
+const AST_COMPOSITE_TYPE_DECLARATION *
+SemanticAnalyzer::lookupComposite(const std::string &name) const {
     const auto local = composite_types.find(name);
-    if (local != composite_types.end()) return &local->second;
+    if (local != composite_types.end())
+        return &local->second;
     const auto canonical = composite_types_by_canonical.find(name);
-    if (canonical != composite_types_by_canonical.end()) return &canonical->second;
+    if (canonical != composite_types_by_canonical.end())
+        return &canonical->second;
     return nullptr;
 }
 
@@ -605,76 +613,84 @@ std::string SemanticAnalyzer::resolveCompositeName(const std::string &name) cons
 
 std::string SemanticAnalyzer::describeType(const ResolvedType &type) const {
     if (type.kind == ShortType::Composite) {
-        if (const auto *decl = lookupComposite(type.composite_name)) return decl->name;
+        if (const auto *decl = lookupComposite(type.composite_name))
+            return decl->name;
         return type.composite_name.empty() ? "composite" : type.composite_name;
     }
     return shortTypeName(type.kind);
 }
 
-void SemanticAnalyzer::validateCompositeDeclaration(
-    const void *node,
-    const AST_COMPOSITE_TYPE_DECLARATION &decl) {
+void SemanticAnalyzer::validateCompositeDeclaration(const void *node,
+                                                    const AST_COMPOSITE_TYPE_DECLARATION &decl) {
     std::string type_diagnostic;
     shorthand::types::TypeDescriptor descriptor;
     switch (decl.kind) {
-        case CompositeTypeKind::Record: {
-            std::vector<shorthand::types::Field> fields;
-            for (const auto &field : decl.fields) {
-                if (!isExecutableScalarType(field.type)) {
-                    diagnostics.errorAtNode(
-                        node, diag::SemanticInvalidType,
-                        "record `" + decl.name + "` field `" + field.name +
+    case CompositeTypeKind::Record: {
+        std::vector<shorthand::types::Field> fields;
+        for (const auto &field : decl.fields) {
+            if (!isExecutableScalarType(field.type)) {
+                diagnostics.errorAtNode(
+                    node, diag::SemanticInvalidType,
+                    "record `" + decl.name + "` field `" + field.name +
                         "` must have a scalar type (bool, int, float/double, or string)");
-                    return;
-                }
-                fields.push_back(shorthand::types::Field{field.name, productionTypeKind(field.type)});
+                return;
             }
-            descriptor = shorthand::types::TypeDescriptor::record(decl.name, std::move(fields));
-            break;
+            fields.push_back(shorthand::types::Field{field.name, productionTypeKind(field.type)});
         }
-        case CompositeTypeKind::Enum:
-            descriptor = shorthand::types::TypeDescriptor::enumeration(decl.name, decl.variants);
-            break;
-        case CompositeTypeKind::Option:
-            if (!isExecutableScalarType(decl.payload_type)) {
-                diagnostics.errorAtNode(
-                    node, diag::SemanticInvalidType,
-                    "option `" + decl.name + "` payload must have a scalar type");
-                return;
-            }
-            descriptor = shorthand::types::TypeDescriptor::option(productionTypeKind(decl.payload_type));
-            break;
-        case CompositeTypeKind::Result:
-            if (!isExecutableScalarType(decl.payload_type) || !isExecutableScalarType(decl.error_type)) {
-                diagnostics.errorAtNode(
-                    node, diag::SemanticInvalidType,
-                    "result `" + decl.name + "` ok and error payloads must have scalar types");
-                return;
-            }
-            descriptor = shorthand::types::TypeDescriptor::result(
-                productionTypeKind(decl.payload_type), productionTypeKind(decl.error_type));
-            break;
-        case CompositeTypeKind::Slice:
-            if (decl.payload_type != ShortType::Int && decl.payload_type != ShortType::Float) {
-                diagnostics.errorAtNode(
-                    node, diag::SemanticUnsupportedExecutableType,
-                    "slice `" + decl.name + "` element type must be numeric (int/int32 or float/double/float64)");
-                return;
-            }
-            descriptor = shorthand::types::TypeDescriptor::slice(productionTypeKind(decl.payload_type));
-            break;
+        descriptor = shorthand::types::TypeDescriptor::record(decl.name, std::move(fields));
+        break;
+    }
+    case CompositeTypeKind::Enum:
+        descriptor = shorthand::types::TypeDescriptor::enumeration(decl.name, decl.variants);
+        break;
+    case CompositeTypeKind::Option:
+        if (!isExecutableScalarType(decl.payload_type)) {
+            diagnostics.errorAtNode(node, diag::SemanticInvalidType,
+                                    "option `" + decl.name + "` payload must have a scalar type");
+            return;
+        }
+        descriptor =
+            shorthand::types::TypeDescriptor::option(productionTypeKind(decl.payload_type));
+        break;
+    case CompositeTypeKind::Result:
+        if (!isExecutableScalarType(decl.payload_type) ||
+            !isExecutableScalarType(decl.error_type)) {
+            diagnostics.errorAtNode(node, diag::SemanticInvalidType,
+                                    "result `" + decl.name +
+                                        "` ok and error payloads must have scalar types");
+            return;
+        }
+        descriptor = shorthand::types::TypeDescriptor::result(productionTypeKind(decl.payload_type),
+                                                              productionTypeKind(decl.error_type));
+        break;
+    case CompositeTypeKind::Slice:
+        if (decl.payload_type != ShortType::Int && decl.payload_type != ShortType::Float) {
+            diagnostics.errorAtNode(
+                node, diag::SemanticUnsupportedExecutableType,
+                "slice `" + decl.name +
+                    "` element type must be numeric (int/int32 or float/double/float64)");
+            return;
+        }
+        descriptor = shorthand::types::TypeDescriptor::slice(productionTypeKind(decl.payload_type));
+        break;
     }
     if (!descriptor.validate(type_diagnostic)) {
         diagnostics.errorAtNode(node, diag::SemanticInvalidType, type_diagnostic);
     }
 }
 
-SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPRESSION_RULE *expression) {
-    if (expression == nullptr) return ResolvedType{ShortType::Void, "", false};
-    if (dynamic_cast<AST_LITERAL *>(expression) != nullptr) return ResolvedType{ShortType::Int, "", false};
-    if (dynamic_cast<AST_BOOL_LITERAL *>(expression) != nullptr) return ResolvedType{ShortType::Boolean, "", false};
-    if (dynamic_cast<AST_FLOAT_LITERAL *>(expression) != nullptr) return ResolvedType{ShortType::Float, "", false};
-    if (dynamic_cast<AST_STRING_LITERAL *>(expression) != nullptr) return ResolvedType{ShortType::String, "", false};
+SemanticAnalyzer::ResolvedType
+SemanticAnalyzer::expressionResolvedType(AST_EXPRESSION_RULE *expression) {
+    if (expression == nullptr)
+        return ResolvedType{ShortType::Void, "", false};
+    if (dynamic_cast<AST_LITERAL *>(expression) != nullptr)
+        return ResolvedType{ShortType::Int, "", false};
+    if (dynamic_cast<AST_BOOL_LITERAL *>(expression) != nullptr)
+        return ResolvedType{ShortType::Boolean, "", false};
+    if (dynamic_cast<AST_FLOAT_LITERAL *>(expression) != nullptr)
+        return ResolvedType{ShortType::Float, "", false};
+    if (dynamic_cast<AST_STRING_LITERAL *>(expression) != nullptr)
+        return ResolvedType{ShortType::String, "", false};
 
     if (auto *variable = dynamic_cast<AST_SIMPLE_VARIABLE *>(expression)) {
         VariableInfo info;
@@ -711,12 +727,14 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
             const auto glob_it = mod_it->second.globals.find(array->array_name);
             if (glob_it == mod_it->second.globals.end()) {
                 diagnostics.errorAtNode(array, diag::SemanticUndeclaredVariable,
-                                        "undeclared array `" + array->qualifier + "." + array->array_name + "`");
+                                        "undeclared array `" + array->qualifier + "." +
+                                            array->array_name + "`");
                 return ResolvedType{ShortType::Void, "", false};
             }
             if (!glob_it->second.is_array) {
                 diagnostics.errorAtNode(array, diag::SemanticTypeMismatch,
-                                        "scalar `" + array->qualifier + "." + array->array_name + "` cannot be indexed");
+                                        "scalar `" + array->qualifier + "." + array->array_name +
+                                            "` cannot be indexed");
                 return ResolvedType{ShortType::Void, "", false};
             }
             array->resolved_symbol = glob_it->second.resolved_symbol;
@@ -744,8 +762,11 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                 array->tensor_element = true;
                 tensor_nodes.at(array->array_name)->data.accessed = true;
                 if (expressionType(array->index) != ShortType::Int)
-                    diagnostics.errorAtNode(array->index, diag::SemanticTypeMismatch, "tensor index must have type int");
-                return ResolvedType{tensorElementShortType(shorthand::ai::parseElementType(d.element_type)), "", false};
+                    diagnostics.errorAtNode(array->index, diag::SemanticTypeMismatch,
+                                            "tensor index must have type int");
+                return ResolvedType{
+                    tensorElementShortType(shorthand::ai::parseElementType(d.element_type)), "",
+                    false};
             }
             diagnostics.errorAtNode(array, diag::SemanticUndeclaredVariable,
                                     "undeclared array: " + array->array_name);
@@ -787,13 +808,15 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                 const auto glob_it = mod_it->second.globals.find(member->member_name);
                 if (glob_it == mod_it->second.globals.end()) {
                     diagnostics.errorAtNode(member, diag::SemanticUndeclaredVariable,
-                                            "undeclared module symbol: " + member->base_name + "." + member->member_name);
+                                            "undeclared module symbol: " + member->base_name + "." +
+                                                member->member_name);
                     return ResolvedType{ShortType::Void, "", false};
                 }
                 if (glob_it->second.is_array) {
                     diagnostics.errorAtNode(member, diag::SemanticTypeMismatch,
-                                            "fixed array `" + member->base_name + "." + member->member_name +
-                                            "` requires an index before use as a scalar value");
+                                            "fixed array `" + member->base_name + "." +
+                                                member->member_name +
+                                                "` requires an index before use as a scalar value");
                     return ResolvedType{ShortType::Void, "", false};
                 }
                 member->resolved_kind = AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal;
@@ -810,82 +833,90 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
         if (lookupVariable(member->base_name, info, is_local)) {
             if (info.is_array || info.type != ShortType::Composite) {
                 diagnostics.errorAtNode(member, diag::SemanticTypeMismatch,
-                                        "member access `" + member->base_name + "." + member->member_name +
-                                        "` requires a composite variable");
+                                        "member access `" + member->base_name + "." +
+                                            member->member_name +
+                                            "` requires a composite variable");
                 return ResolvedType{ShortType::Void, "", false};
             }
             const auto *comp = lookupComposite(info.composite_name);
             if (comp == nullptr) {
                 diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                        "unknown composite type for variable `" + member->base_name + "`");
+                                        "unknown composite type for variable `" +
+                                            member->base_name + "`");
                 return ResolvedType{ShortType::Void, "", false};
             }
             member->resolved_kind = AST_MEMBER_VARIABLE::ResolvedKind::FieldProject;
             member->resolved_base_symbol = is_local ? member->base_name : info.resolved_symbol;
             member->resolved_composite_name = comp->mangled_name;
             switch (comp->kind) {
-                case CompositeTypeKind::Record:
-                    for (std::size_t i = 0; i < comp->fields.size(); ++i) {
-                        if (comp->fields[i].name == member->member_name) {
-                            member->field_index = static_cast<int>(i);
-                            member->field_type = comp->fields[i].type;
-                            return ResolvedType{comp->fields[i].type, "", false};
-                        }
+            case CompositeTypeKind::Record:
+                for (std::size_t i = 0; i < comp->fields.size(); ++i) {
+                    if (comp->fields[i].name == member->member_name) {
+                        member->field_index = static_cast<int>(i);
+                        member->field_type = comp->fields[i].type;
+                        return ResolvedType{comp->fields[i].type, "", false};
                     }
-                    diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                            "record `" + comp->name + "` has no field `" + member->member_name + "`");
-                    return ResolvedType{ShortType::Void, "", false};
-                case CompositeTypeKind::Enum:
-                    if (member->member_name == "tag") {
-                        member->field_index = 0;
-                        member->field_type = ShortType::Int;
-                        return ResolvedType{ShortType::Int, "", false};
-                    }
-                    diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                            "enum `" + comp->name + "` only supports `.tag` projection");
-                    return ResolvedType{ShortType::Void, "", false};
-                case CompositeTypeKind::Option:
-                    if (member->member_name == "tag") {
-                        member->field_index = 0;
-                        member->field_type = ShortType::Int;
-                        return ResolvedType{ShortType::Int, "", false};
-                    }
-                    if (member->member_name == "value") {
-                        member->field_index = 1;
-                        member->field_type = comp->payload_type;
-                        return ResolvedType{comp->payload_type, "", false};
-                    }
-                    diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                            "option `" + comp->name + "` only supports `.tag` and `.value` projections");
-                    return ResolvedType{ShortType::Void, "", false};
-                case CompositeTypeKind::Result:
-                    if (member->member_name == "tag") {
-                        member->field_index = 0;
-                        member->field_type = ShortType::Int;
-                        return ResolvedType{ShortType::Int, "", false};
-                    }
-                    if (member->member_name == "ok") {
-                        member->field_index = 1;
-                        member->field_type = comp->payload_type;
-                        return ResolvedType{comp->payload_type, "", false};
-                    }
-                    if (member->member_name == "error") {
-                        member->field_index = 2;
-                        member->field_type = comp->error_type;
-                        return ResolvedType{comp->error_type, "", false};
-                    }
-                    diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                            "result `" + comp->name + "` only supports `.tag`, `.ok`, and `.error` projections");
-                    return ResolvedType{ShortType::Void, "", false};
-                case CompositeTypeKind::Slice:
-                    if (member->member_name == "length") {
-                        member->field_index = 1;
-                        member->field_type = ShortType::Int;
-                        return ResolvedType{ShortType::Int, "", false};
-                    }
-                    diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                            "slice `" + comp->name + "` only supports `.length` projection");
-                    return ResolvedType{ShortType::Void, "", false};
+                }
+                diagnostics.errorAtNode(member, diag::SemanticInvalidType,
+                                        "record `" + comp->name + "` has no field `" +
+                                            member->member_name + "`");
+                return ResolvedType{ShortType::Void, "", false};
+            case CompositeTypeKind::Enum:
+                if (member->member_name == "tag") {
+                    member->field_index = 0;
+                    member->field_type = ShortType::Int;
+                    return ResolvedType{ShortType::Int, "", false};
+                }
+                diagnostics.errorAtNode(member, diag::SemanticInvalidType,
+                                        "enum `" + comp->name +
+                                            "` only supports `.tag` projection");
+                return ResolvedType{ShortType::Void, "", false};
+            case CompositeTypeKind::Option:
+                if (member->member_name == "tag") {
+                    member->field_index = 0;
+                    member->field_type = ShortType::Int;
+                    return ResolvedType{ShortType::Int, "", false};
+                }
+                if (member->member_name == "value") {
+                    member->field_index = 1;
+                    member->field_type = comp->payload_type;
+                    return ResolvedType{comp->payload_type, "", false};
+                }
+                diagnostics.errorAtNode(member, diag::SemanticInvalidType,
+                                        "option `" + comp->name +
+                                            "` only supports `.tag` and `.value` projections");
+                return ResolvedType{ShortType::Void, "", false};
+            case CompositeTypeKind::Result:
+                if (member->member_name == "tag") {
+                    member->field_index = 0;
+                    member->field_type = ShortType::Int;
+                    return ResolvedType{ShortType::Int, "", false};
+                }
+                if (member->member_name == "ok") {
+                    member->field_index = 1;
+                    member->field_type = comp->payload_type;
+                    return ResolvedType{comp->payload_type, "", false};
+                }
+                if (member->member_name == "error") {
+                    member->field_index = 2;
+                    member->field_type = comp->error_type;
+                    return ResolvedType{comp->error_type, "", false};
+                }
+                diagnostics.errorAtNode(
+                    member, diag::SemanticInvalidType,
+                    "result `" + comp->name +
+                        "` only supports `.tag`, `.ok`, and `.error` projections");
+                return ResolvedType{ShortType::Void, "", false};
+            case CompositeTypeKind::Slice:
+                if (member->member_name == "length") {
+                    member->field_index = 1;
+                    member->field_type = ShortType::Int;
+                    return ResolvedType{ShortType::Int, "", false};
+                }
+                diagnostics.errorAtNode(member, diag::SemanticInvalidType,
+                                        "slice `" + comp->name +
+                                            "` only supports `.length` projection");
+                return ResolvedType{ShortType::Void, "", false};
             }
         }
 
@@ -902,7 +933,8 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                     }
                 }
                 diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                        "enum `" + comp->name + "` has no variant `" + member->member_name + "`");
+                                        "enum `" + comp->name + "` has no variant `" +
+                                            member->member_name + "`");
                 return ResolvedType{ShortType::Void, "", false};
             }
             if (comp->kind == CompositeTypeKind::Option && member->member_name == "none") {
@@ -912,7 +944,8 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                 return ResolvedType{ShortType::Composite, comp->mangled_name, false};
             }
             diagnostics.errorAtNode(member, diag::SemanticInvalidType,
-                                    "invalid static member `" + member->base_name + "." + member->member_name + "`");
+                                    "invalid static member `" + member->base_name + "." +
+                                        member->member_name + "`");
             return ResolvedType{ShortType::Void, "", false};
         }
 
@@ -941,7 +974,8 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
         }
         if (left.kind == ShortType::Composite || right.kind == ShortType::Composite) {
             diagnostics.errorAtNode(binary, diag::SemanticInvalidOperator,
-                                    "composite values do not support binary operators directly; project scalar fields instead");
+                                    "composite values do not support binary operators directly; "
+                                    "project scalar fields instead");
             return ResolvedType{ShortType::Void, "", false};
         }
         const int op = binary->op;
@@ -959,9 +993,10 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
         const bool logical = op == AST_BINARY_EXPRESSION_RULE::OR ||
                              op == AST_BINARY_EXPRESSION_RULE::AND;
         if (left != right) {
-            diagnostics.errorAtNode(binary, diag::SemanticTypeMismatch,
-                                    std::string("operator operands must have the same type; left=") +
-                                    describeType(left) + " right=" + describeType(right));
+            diagnostics.errorAtNode(
+                binary, diag::SemanticTypeMismatch,
+                std::string("operator operands must have the same type; left=") +
+                    describeType(left) + " right=" + describeType(right));
             return ResolvedType{ShortType::Void, "", false};
         }
         if (arithmetic) {
@@ -977,7 +1012,8 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
             }
             return left;
         }
-        if (equality) return ResolvedType{ShortType::Boolean, "", false};
+        if (equality)
+            return ResolvedType{ShortType::Boolean, "", false};
         if (ordering) {
             if (left.kind != ShortType::Int && left.kind != ShortType::Float) {
                 diagnostics.errorAtNode(binary, diag::SemanticInvalidOperator,
@@ -1004,13 +1040,15 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
             function_arity.count(call->function_name) == 0U) {
             if (const auto *comp = lookupComposite(call->function_name)) {
                 if (comp->kind == CompositeTypeKind::Record) {
-                    call->resolved_kind = AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::RecordConstruct;
+                    call->resolved_kind =
+                        AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::RecordConstruct;
                     call->resolved_composite_name = comp->mangled_name;
                     if (call->arguments.size() != comp->fields.size()) {
-                        diagnostics.errorAtNode(
-                            call, diag::SemanticFunctionArityMismatch,
-                            "record `" + comp->name + "` expects " + std::to_string(comp->fields.size()) +
-                            " field value(s), got " + std::to_string(call->arguments.size()));
+                        diagnostics.errorAtNode(call, diag::SemanticFunctionArityMismatch,
+                                                "record `" + comp->name + "` expects " +
+                                                    std::to_string(comp->fields.size()) +
+                                                    " field value(s), got " +
+                                                    std::to_string(call->arguments.size()));
                     } else {
                         for (std::size_t i = 0; i < call->arguments.size(); ++i) {
                             const ResolvedType actual = expressionResolvedType(call->arguments[i]);
@@ -1019,39 +1057,44 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                                 diagnostics.errorAtNode(
                                     call->arguments[i], diag::SemanticTypeMismatch,
                                     "record `" + comp->name + "` field `" + comp->fields[i].name +
-                                    "` expects " + describeType(expected) + " but received " + describeType(actual));
+                                        "` expects " + describeType(expected) + " but received " +
+                                        describeType(actual));
                             }
                         }
                     }
                     return ResolvedType{ShortType::Composite, comp->mangled_name, false};
                 }
                 if (comp->kind == CompositeTypeKind::Slice) {
-                    call->resolved_kind = AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::SliceConstruct;
+                    call->resolved_kind =
+                        AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::SliceConstruct;
                     call->resolved_composite_name = comp->mangled_name;
                     if (call->arguments.size() != 3U) {
                         diagnostics.errorAtNode(
                             call, diag::SemanticFunctionArityMismatch,
-                            "slice `" + comp->name + "` constructor expects 3 arguments (array, offset, length)");
+                            "slice `" + comp->name +
+                                "` constructor expects 3 arguments (array, offset, length)");
                         return ResolvedType{ShortType::Composite, comp->mangled_name, false};
                     }
                     auto *owner = dynamic_cast<AST_SIMPLE_VARIABLE *>(call->arguments[0]);
                     if (owner == nullptr) {
                         diagnostics.errorAtNode(
                             call->arguments[0], diag::SemanticTypeMismatch,
-                            "slice `" + comp->name + "` owner must be a global fixed-size array identifier");
+                            "slice `" + comp->name +
+                                "` owner must be a global fixed-size array identifier");
                     } else {
                         VariableInfo info;
                         bool is_local = false;
-                        if (!lookupVariable(owner->variable_name, info, is_local) || is_local || !info.is_array) {
+                        if (!lookupVariable(owner->variable_name, info, is_local) || is_local ||
+                            !info.is_array) {
                             diagnostics.errorAtNode(
                                 owner, diag::SemanticTypeMismatch,
                                 "slice `" + comp->name + "` owner `" + owner->variable_name +
-                                "` must be an unshadowed global fixed-size array");
+                                    "` must be an unshadowed global fixed-size array");
                         } else if (info.type != comp->payload_type) {
-                            diagnostics.errorAtNode(
-                                owner, diag::SemanticTypeMismatch,
-                                "slice `" + comp->name + "` element type does not match array `" +
-                                owner->variable_name + "`");
+                            diagnostics.errorAtNode(owner, diag::SemanticTypeMismatch,
+                                                    "slice `" + comp->name +
+                                                        "` element type does not match array `" +
+                                                        owner->variable_name + "`");
                         } else {
                             owner->resolved_symbol = info.resolved_symbol;
                             call->slice_owner_symbol = info.resolved_symbol;
@@ -1074,11 +1117,13 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
         if (sig_it != function_signatures.end()) {
             call->resolved_kind = AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::FunctionCall;
             call->resolved_symbol = sig_it->second.resolved_symbol;
-            return ResolvedType{sig_it->second.return_type, sig_it->second.return_composite_name, false};
+            return ResolvedType{sig_it->second.return_type, sig_it->second.return_composite_name,
+                                false};
         }
         call->resolved_symbol = call->function_name;
         const auto result = function_return_types.find(call->function_name);
-        return ResolvedType{result == function_return_types.end() ? ShortType::Void : result->second, "", false};
+        return ResolvedType{
+            result == function_return_types.end() ? ShortType::Void : result->second, "", false};
     }
 
     if (auto *mcall = dynamic_cast<AST_MEMBER_CALL_EXPRESSION *>(expression)) {
@@ -1090,21 +1135,21 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                 const auto fn_it = mod_it->second.functions.find(mcall->member_name);
                 if (fn_it == mod_it->second.functions.end()) {
                     diagnostics.errorAtNode(mcall, diag::SemanticUndefinedFunction,
-                                            "undefined module function: " + mcall->qualifier + "." + mcall->member_name);
+                                            "undefined module function: " + mcall->qualifier + "." +
+                                                mcall->member_name);
                     return ResolvedType{ShortType::Void, "", false};
                 }
                 mcall->resolved_kind = AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ModuleCall;
                 mcall->resolved_symbol = fn_it->second.resolved_symbol;
-                validateSignatureCall(mcall,
-                                      mcall->qualifier + "." + mcall->member_name,
-                                      fn_it->second,
-                                      mcall->arguments,
-                                      true);
-                return ResolvedType{fn_it->second.return_type, fn_it->second.return_composite_name, false};
+                validateSignatureCall(mcall, mcall->qualifier + "." + mcall->member_name,
+                                      fn_it->second, mcall->arguments, true);
+                return ResolvedType{fn_it->second.return_type, fn_it->second.return_composite_name,
+                                    false};
             }
         }
 
-        // 2. Composite static constructors: Option.some(v), Result.ok(v), Result.error(e), Slice.view(arr, off, len)
+        // 2. Composite static constructors: Option.some(v), Result.ok(v), Result.error(e),
+        // Slice.view(arr, off, len)
         if (const auto *comp = lookupComposite(mcall->qualifier)) {
             if (comp->kind == CompositeTypeKind::Option && mcall->member_name == "some") {
                 mcall->resolved_kind = AST_MEMBER_CALL_EXPRESSION::ResolvedKind::OptionSome;
@@ -1117,8 +1162,9 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                     const ResolvedType expected{comp->payload_type, "", false};
                     if (actual != expected) {
                         diagnostics.errorAtNode(mcall->arguments[0], diag::SemanticTypeMismatch,
-                                                "option `" + comp->name + ".some` expects " + describeType(expected) +
-                                                " but received " + describeType(actual));
+                                                "option `" + comp->name + ".some` expects " +
+                                                    describeType(expected) + " but received " +
+                                                    describeType(actual));
                     }
                 }
                 return ResolvedType{ShortType::Composite, comp->mangled_name, false};
@@ -1127,19 +1173,22 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                 (mcall->member_name == "ok" || mcall->member_name == "error")) {
                 const bool is_ok = (mcall->member_name == "ok");
                 mcall->resolved_kind = is_ok
-                    ? AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk
-                    : AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultError;
+                                           ? AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk
+                                           : AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultError;
                 mcall->resolved_composite_name = comp->mangled_name;
                 if (mcall->arguments.size() != 1U) {
                     diagnostics.errorAtNode(mcall, diag::SemanticFunctionArityMismatch,
-                                            "result `" + comp->name + "." + mcall->member_name + "` expects 1 argument");
+                                            "result `" + comp->name + "." + mcall->member_name +
+                                                "` expects 1 argument");
                 } else {
                     const ResolvedType actual = expressionResolvedType(mcall->arguments[0]);
-                    const ResolvedType expected{is_ok ? comp->payload_type : comp->error_type, "", false};
+                    const ResolvedType expected{is_ok ? comp->payload_type : comp->error_type, "",
+                                                false};
                     if (actual != expected) {
                         diagnostics.errorAtNode(mcall->arguments[0], diag::SemanticTypeMismatch,
-                                                "result `" + comp->name + "." + mcall->member_name + "` expects " +
-                                                describeType(expected) + " but received " + describeType(actual));
+                                                "result `" + comp->name + "." + mcall->member_name +
+                                                    "` expects " + describeType(expected) +
+                                                    " but received " + describeType(actual));
                     }
                 }
                 return ResolvedType{ShortType::Composite, comp->mangled_name, false};
@@ -1148,25 +1197,32 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
                 mcall->resolved_kind = AST_MEMBER_CALL_EXPRESSION::ResolvedKind::SliceView;
                 mcall->resolved_composite_name = comp->mangled_name;
                 if (mcall->arguments.size() != 3U) {
-                    diagnostics.errorAtNode(mcall, diag::SemanticFunctionArityMismatch,
-                                            "slice `" + comp->name + ".view` expects 3 arguments (array, offset, length)");
+                    diagnostics.errorAtNode(
+                        mcall, diag::SemanticFunctionArityMismatch,
+                        "slice `" + comp->name +
+                            ".view` expects 3 arguments (array, offset, length)");
                     return ResolvedType{ShortType::Composite, comp->mangled_name, false};
                 }
                 auto *owner = dynamic_cast<AST_SIMPLE_VARIABLE *>(mcall->arguments[0]);
                 if (owner == nullptr) {
-                    diagnostics.errorAtNode(mcall->arguments[0], diag::SemanticTypeMismatch,
-                                            "slice `" + comp->name + ".view` owner must be a global fixed-size array identifier");
+                    diagnostics.errorAtNode(
+                        mcall->arguments[0], diag::SemanticTypeMismatch,
+                        "slice `" + comp->name +
+                            ".view` owner must be a global fixed-size array identifier");
                 } else {
                     VariableInfo info;
                     bool is_local = false;
-                    if (!lookupVariable(owner->variable_name, info, is_local) || is_local || !info.is_array) {
-                        diagnostics.errorAtNode(owner, diag::SemanticTypeMismatch,
-                                                "slice `" + comp->name + ".view` owner `" + owner->variable_name +
-                                                "` must be an unshadowed global fixed-size array");
+                    if (!lookupVariable(owner->variable_name, info, is_local) || is_local ||
+                        !info.is_array) {
+                        diagnostics.errorAtNode(
+                            owner, diag::SemanticTypeMismatch,
+                            "slice `" + comp->name + ".view` owner `" + owner->variable_name +
+                                "` must be an unshadowed global fixed-size array");
                     } else if (info.type != comp->payload_type) {
                         diagnostics.errorAtNode(owner, diag::SemanticTypeMismatch,
-                                                "slice `" + comp->name + ".view` element type does not match array `" +
-                                                owner->variable_name + "`");
+                                                "slice `" + comp->name +
+                                                    ".view` element type does not match array `" +
+                                                    owner->variable_name + "`");
                     } else {
                         owner->resolved_symbol = info.resolved_symbol;
                         mcall->slice_owner_symbol = info.resolved_symbol;
@@ -1185,7 +1241,8 @@ SemanticAnalyzer::ResolvedType SemanticAnalyzer::expressionResolvedType(AST_EXPR
         }
 
         diagnostics.errorAtNode(mcall, diag::SemanticUndefinedFunction,
-                                "undefined qualified call: " + mcall->qualifier + "." + mcall->member_name);
+                                "undefined qualified call: " + mcall->qualifier + "." +
+                                    mcall->member_name);
         return ResolvedType{ShortType::Void, "", false};
     }
 
@@ -1242,7 +1299,8 @@ void SemanticAnalyzer::declareInCurrentScope(AST_DATA_DECLARATION_BLOCK *block) 
             entry.resolved_composite_name = comp_name;
         }
         entry.resolved_symbol = entry.name;
-        if (!scope.emplace(entry.name, VariableInfo{entry.type, comp_name, false, entry.name}).second) {
+        if (!scope.emplace(entry.name, VariableInfo{entry.type, comp_name, false, entry.name})
+                 .second) {
             diagnostics.errorAtNode(block, diag::SemanticDuplicateDeclaration,
                                     "duplicate declaration in lexical scope: " + entry.name);
         }
@@ -1276,41 +1334,40 @@ void SemanticAnalyzer::validateCall(const void *node, const std::string &name, s
     }
 }
 
-void SemanticAnalyzer::validateSignatureCall(
-    const void *node,
-    const std::string &display_name,
-    const FunctionSignature &signature,
-    const std::vector<AST_EXPRESSION_RULE *> &arguments,
-    bool is_imported) {
+void SemanticAnalyzer::validateSignatureCall(const void *node, const std::string &display_name,
+                                             const FunctionSignature &signature,
+                                             const std::vector<AST_EXPRESSION_RULE *> &arguments,
+                                             bool is_imported) {
     if (signature.parameter_types.size() != arguments.size()) {
-        diagnostics.errorAtNode(
-            node, diag::SemanticFunctionArityMismatch,
-            "function " + display_name + " expects " +
-            std::to_string(signature.parameter_types.size()) +
-            " argument(s), got " + std::to_string(arguments.size()));
+        diagnostics.errorAtNode(node, diag::SemanticFunctionArityMismatch,
+                                "function " + display_name + " expects " +
+                                    std::to_string(signature.parameter_types.size()) +
+                                    " argument(s), got " + std::to_string(arguments.size()));
     }
     if (!allow_external_function_calls && is_imported) {
         diagnostics.errorAtNode(
             node, diag::ModuleExternalRunUnsupported,
-            "interpreter execution of imported function is disabled by this execution profile: " + display_name);
+            "interpreter execution of imported function is disabled by this execution profile: " +
+                display_name);
     }
-    if (signature.parameter_types.size() != arguments.size()) return;
+    if (signature.parameter_types.size() != arguments.size())
+        return;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const ResolvedType actual = expressionResolvedType(arguments[i]);
-        const std::string expected_comp =
-            i < signature.parameter_composite_names.size() ? signature.parameter_composite_names[i] : std::string();
+        const std::string expected_comp = i < signature.parameter_composite_names.size()
+                                              ? signature.parameter_composite_names[i]
+                                              : std::string();
         const ResolvedType expected{signature.parameter_types[i], expected_comp, false};
         if (actual.kind == ShortType::Void) {
-            diagnostics.errorAtNode(
-                arguments[i], diag::SemanticVoidValueUsed,
-                "function " + display_name + " argument " + std::to_string(i + 1) +
-                " requires a value but received void");
+            diagnostics.errorAtNode(arguments[i], diag::SemanticVoidValueUsed,
+                                    "function " + display_name + " argument " +
+                                        std::to_string(i + 1) +
+                                        " requires a value but received void");
         } else if (actual != expected) {
             diagnostics.errorAtNode(
                 arguments[i], diag::SemanticTypeMismatch,
-                "function " + display_name + " argument " + std::to_string(i + 1) +
-                " expects " + describeType(expected) +
-                " but received " + describeType(actual));
+                "function " + display_name + " argument " + std::to_string(i + 1) + " expects " +
+                    describeType(expected) + " but received " + describeType(actual));
         }
     }
 }
@@ -1321,7 +1378,8 @@ void SemanticAnalyzer::validateCallTypes(
     const std::vector<AST_EXPRESSION_RULE *> &arguments) {
     const auto sig_it = function_signatures.find(name);
     if (sig_it != function_signatures.end()) {
-        validateSignatureCall(node, name, sig_it->second, arguments, imported_functions.count(name) != 0U);
+        validateSignatureCall(node, name, sig_it->second, arguments,
+                              imported_functions.count(name) != 0U);
         return;
     }
     validateCall(node, name, arguments.size());
@@ -1360,15 +1418,15 @@ int SemanticAnalyzer::visit(AST_PROGRAM *p) {
             }
             globals.insert(entry.name);
             global_types[entry.name] = entry.type;
-            global_symbols[entry.name] = GlobalSymbol{
-                entry.type, entry.resolved_composite_name, false, 0, entry.resolved_symbol};
+            global_symbols[entry.name] = GlobalSymbol{entry.type, entry.resolved_composite_name,
+                                                      false, 0, entry.resolved_symbol};
         }
         for (auto &entry : p->decl_block->typed_arrays) {
             entry.resolved_symbol = mangleLocalSymbol(entry.name);
             globals.insert(entry.name);
             global_array_types[entry.name] = entry.type;
-            global_symbols[entry.name] = GlobalSymbol{
-                entry.type, "", true, entry.size, entry.resolved_symbol};
+            global_symbols[entry.name] =
+                GlobalSymbol{entry.type, "", true, entry.size, entry.resolved_symbol};
         }
     }
     if (p->decl_block) p->decl_block->accept(*this);
@@ -1448,7 +1506,8 @@ int SemanticAnalyzer::visit(AST_DATA_DECLARATION_BLOCK *block) {
     for (const auto &comp : block->composite_types) {
         if (!local_scopes.empty()) {
             diagnostics.errorAtNode(block, diag::SemanticInvalidType,
-                                    "composite type `" + comp.name + "` must be declared in the top-level declblock");
+                                    "composite type `" + comp.name +
+                                        "` must be declared in the top-level declblock");
             continue;
         }
         if (!names.insert(comp.name).second) {
@@ -1465,10 +1524,9 @@ int SemanticAnalyzer::visit(AST_DATA_DECLARATION_BLOCK *block) {
         if (entry.type == ShortType::Composite) {
             const auto *comp = lookupComposite(entry.composite_type_name);
             if (comp == nullptr) {
-                diagnostics.errorAtNode(
-                    block, diag::SemanticInvalidType,
-                    "unknown composite type `" + entry.composite_type_name +
-                    "` for declaration `" + entry.name + "`");
+                diagnostics.errorAtNode(block, diag::SemanticInvalidType,
+                                        "unknown composite type `" + entry.composite_type_name +
+                                            "` for declaration `" + entry.name + "`");
             } else {
                 entry.resolved_composite_name = comp->mangled_name;
             }
@@ -1491,9 +1549,9 @@ int SemanticAnalyzer::visit(AST_DATA_DECLARATION_BLOCK *block) {
                                     "duplicate declaration: " + entry.name);
         }
         if (entry.type == ShortType::Composite) {
-            diagnostics.errorAtNode(
-                block, diag::SemanticUnsupportedExecutableType,
-                "arrays of composite values are not supported in Phase 1: `" + entry.name + "`");
+            diagnostics.errorAtNode(block, diag::SemanticUnsupportedExecutableType,
+                                    "arrays of composite values are not supported in Phase 1: `" +
+                                        entry.name + "`");
             continue;
         }
         if (!isExecutableScalarType(entry.type)) {
@@ -1530,10 +1588,10 @@ int SemanticAnalyzer::visit(AST_FUNCTION_LIST_RULE *f) {
         if (function->type == ShortType::Composite) {
             const auto *comp = lookupComposite(function->return_composite_name);
             if (comp == nullptr) {
-                diagnostics.errorAtNode(
-                    function, diag::SemanticInvalidType,
-                    "unknown composite return type `" + function->return_composite_name +
-                    "` for function `" + name + "`");
+                diagnostics.errorAtNode(function, diag::SemanticInvalidType,
+                                        "unknown composite return type `" +
+                                            function->return_composite_name + "` for function `" +
+                                            name + "`");
             } else {
                 function->resolved_return_composite_name = comp->mangled_name;
             }
@@ -1592,7 +1650,8 @@ int SemanticAnalyzer::visit(AST_FUNCTION_RULE *n) {
                 entry.resolved_composite_name = resolveCompositeName(entry.composite_type_name);
             }
             entry.resolved_symbol = entry.name;
-            scope.emplace(entry.name, VariableInfo{entry.type, entry.resolved_composite_name, false, entry.name});
+            scope.emplace(entry.name, VariableInfo{entry.type, entry.resolved_composite_name, false,
+                                                   entry.name});
         }
         for (auto &entry : n->parameters->typed_arrays) {
             entry.resolved_symbol = entry.name;
@@ -1678,14 +1737,16 @@ int SemanticAnalyzer::visit(AST_FUNCTION_CALL_RULE *n) {
     }
     validateCallTypes(n, name, arguments);
     const auto sig_it = function_signatures.find(name);
-    n->resolved_symbol = sig_it != function_signatures.end() ? sig_it->second.resolved_symbol : name;
+    n->resolved_symbol =
+        sig_it != function_signatures.end() ? sig_it->second.resolved_symbol : name;
     return 0;
 }
 
 int SemanticAnalyzer::visit(AST_ASSIGNMENT_RULE *n) {
     const ResolvedType target = expressionResolvedType(n->variable);
     const ResolvedType source = expressionResolvedType(n->expression);
-    if (auto *arr = dynamic_cast<AST_ARRAY_VARIABLE *>(n->variable); arr != nullptr && arr->slice_element) {
+    if (auto *arr = dynamic_cast<AST_ARRAY_VARIABLE *>(n->variable);
+        arr != nullptr && arr->slice_element) {
         diagnostics.errorAtNode(n->variable, diag::SemanticTypeMismatch,
                                 "slice elements are read-only views and cannot be assigned");
         return 0;
@@ -1697,9 +1758,10 @@ int SemanticAnalyzer::visit(AST_ASSIGNMENT_RULE *n) {
             assignable = comp != nullptr && comp->kind == CompositeTypeKind::Record;
         }
         if (!assignable) {
-            diagnostics.errorAtNode(n->variable, diag::SemanticTypeMismatch,
-                                    "member expression `" + member->base_name + "." + member->member_name +
-                                    "` is not assignable; only record fields and module globals can be assigned");
+            diagnostics.errorAtNode(
+                n->variable, diag::SemanticTypeMismatch,
+                "member expression `" + member->base_name + "." + member->member_name +
+                    "` is not assignable; only record fields and module globals can be assigned");
             return 0;
         }
     }
@@ -1710,8 +1772,8 @@ int SemanticAnalyzer::visit(AST_ASSIGNMENT_RULE *n) {
         diagnostics.errorAtNode(
             n, diag::SemanticTypeMismatch,
             std::string("assignment requires identical types; target=") + describeType(target) +
-            " source=" + describeType(source) +
-            ". Use an explicit checked conversion when conversion syntax is available.");
+                " source=" + describeType(source) +
+                ". Use an explicit checked conversion when conversion syntax is available.");
     }
     return 0;
 }
@@ -2457,14 +2519,19 @@ int SemanticAnalyzer::visit(AST_GOTO_STATEMENT_RULE *n) {
 int SemanticAnalyzer::visit(AST_READ_RULE *n) {
     for (auto *variable : n->variables) {
         const ShortType type = expressionType(variable);
-        if (auto *array = dynamic_cast<AST_ARRAY_VARIABLE *>(variable); array && array->slice_element)
-            diagnostics.errorAtNode(variable, diag::SemanticTypeMismatch, "read into slice element is not supported");
+        if (auto *array = dynamic_cast<AST_ARRAY_VARIABLE *>(variable);
+            array && array->slice_element)
+            diagnostics.errorAtNode(variable, diag::SemanticTypeMismatch,
+                                    "read into slice element is not supported");
         if (auto *member = dynamic_cast<AST_MEMBER_VARIABLE *>(variable);
             member && member->resolved_kind != AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal)
-            diagnostics.errorAtNode(variable, diag::SemanticTypeMismatch, "read into a scalar variable and assign to the composite field");
+            diagnostics.errorAtNode(
+                variable, diag::SemanticTypeMismatch,
+                "read into a scalar variable and assign to the composite field");
         if (type == ShortType::Composite) {
-            diagnostics.errorAtNode(variable, diag::SemanticUnsupportedExecutableType,
-                                    "read into composite value is not supported; read scalar fields instead");
+            diagnostics.errorAtNode(
+                variable, diag::SemanticUnsupportedExecutableType,
+                "read into composite value is not supported; read scalar fields instead");
         }
         if (type == ShortType::String) {
             diagnostics.errorAtNode(variable, diag::SemanticUnsupportedExecutableType,
@@ -2483,7 +2550,8 @@ int SemanticAnalyzer::visit(AST_PRINT_RULE *n) {
                                         "print requires a value and cannot consume void");
             } else if (type == ShortType::Composite) {
                 diagnostics.errorAtNode(item.expression, diag::SemanticUnsupportedExecutableType,
-                                        "print requires scalar expressions; project a scalar field from composite value");
+                                        "print requires scalar expressions; project a scalar field "
+                                        "from composite value");
             }
         }
         else if (item.string_literal) expressionType(item.string_literal);
@@ -2527,10 +2595,10 @@ int SemanticAnalyzer::visit(AST_RETURN_STATEMENT *n) {
             diagnostics.errorAtNode(n->expression, diag::SemanticVoidValueUsed,
                                     "return expression requires a value but received void");
         } else if (actual != expected) {
-            diagnostics.errorAtNode(
-                n, diag::SemanticReturnTypeMismatch,
-                std::string("return expression has type ") + describeType(actual) +
-                " but function returns " + describeType(expected));
+            diagnostics.errorAtNode(n, diag::SemanticReturnTypeMismatch,
+                                    std::string("return expression has type ") +
+                                        describeType(actual) + " but function returns " +
+                                        describeType(expected));
         }
     }
     return 0;

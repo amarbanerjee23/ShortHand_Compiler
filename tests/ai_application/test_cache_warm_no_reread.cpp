@@ -11,7 +11,8 @@
 namespace {
 
 void check(bool condition, const char *reason) {
-    if (!condition) throw std::runtime_error(reason);
+    if (!condition)
+        throw std::runtime_error(reason);
 }
 
 void replaceFile(const char *source, const char *destination) {
@@ -23,7 +24,8 @@ void replaceFile(const char *source, const char *destination) {
 
 void runCAbi(const char *model_path, int iterations, bool inject_read) {
     check(!short_runtime_reset(), "reset_failed");
-    check(!short_ai_register_model("m", "onnx", model_path, "warm_no_reread", "float32", "1,1", "1,1", "onnxruntime_cpu"),
+    check(!short_ai_register_model("m", "onnx", model_path, "warm_no_reread", "float32", "1,1",
+                                   "1,1", "onnxruntime_cpu"),
           "register_model_failed");
     check(!short_ai_register_tensor("x", "float32", "1,1", "2", "1"), "register_input_failed");
     check(!short_ai_register_tensor("y", "float32", "1,1", "2", "1"), "register_output_failed");
@@ -33,8 +35,10 @@ void runCAbi(const char *model_path, int iterations, bool inject_read) {
     int count = -1;
     check(!short_ai_infer_f32("m", "x", &in, 1, "y", &out, 1, &count), "cold_infer_failed");
     check(count == 1 && std::abs(out - in) < 1e-5f, "cold_output_mismatch");
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":false") != nullptr, "expected_cold_miss");
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":1") != nullptr, "expected_prep_1");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":false") != nullptr,
+          "expected_cold_miss");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":1") != nullptr,
+          "expected_prep_1");
 
     std::cout << "WARM_BEGIN\n" << std::flush;
     for (int i = 0; i < iterations; ++i) {
@@ -50,7 +54,8 @@ void runCAbi(const char *model_path, int iterations, bool inject_read) {
     }
     std::cout << "WARM_END\n" << std::flush;
 
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":true") != nullptr, "expected_warm_hit");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":true") != nullptr,
+          "expected_warm_hit");
     check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":1") != nullptr,
           "unexpected_repreparation");
 }
@@ -79,7 +84,8 @@ void runCppRuntime(const char *model_path, int iterations) {
     float out = -999.0f;
 
     auto cold = runtime.inferCachedInto(model, input, cache, &out, 1);
-    check(cold.status == shorthand::ai::InferenceStatus::Success && std::abs(out - 5.0f) < 1e-5f, "cpp_cold_failed");
+    check(cold.status == shorthand::ai::InferenceStatus::Success && std::abs(out - 5.0f) < 1e-5f,
+          "cpp_cold_failed");
     check(cache.preparations() == 1, "cpp_cold_prep_count");
 
     std::cout << "WARM_BEGIN\n" << std::flush;
@@ -87,28 +93,36 @@ void runCppRuntime(const char *model_path, int iterations) {
         input.f32_data[0] = static_cast<float>((i % 97) - 48);
         out = -999.0f;
         auto warm = runtime.inferCachedInto(model, input, cache, &out, 1);
-        check(warm.status == shorthand::ai::InferenceStatus::Success && std::abs(out - input.f32_data[0]) < 1e-5f,
+        check(warm.status == shorthand::ai::InferenceStatus::Success &&
+                  std::abs(out - input.f32_data[0]) < 1e-5f,
               "cpp_warm_failed");
-        check(warm.evidence_json_fragment.find("\"hit\":true") != std::string::npos, "cpp_expected_hit");
+        check(warm.evidence_json_fragment.find("\"hit\":true") != std::string::npos,
+              "cpp_expected_hit");
     }
     std::cout << "WARM_END\n" << std::flush;
     check(cache.preparations() == 1, "cpp_unexpected_repreparation");
 }
 
-void runPreservedMtimeReplacement(const char *identity_path, const char *negative_path, const char *mutable_path) {
+void runPreservedMtimeReplacement(const char *identity_path, const char *negative_path,
+                                  const char *mutable_path) {
     replaceFile(identity_path, mutable_path);
     check(!short_runtime_reset(), "reset_failed");
-    check(!short_ai_register_model("m", "onnx", mutable_path, "replace_test", "float32", "1,1", "1,1", "onnxruntime_cpu"),
+    check(!short_ai_register_model("m", "onnx", mutable_path, "replace_test", "float32", "1,1",
+                                   "1,1", "onnxruntime_cpu"),
           "register_model_failed");
     check(!short_ai_register_tensor("x", "float32", "1,1", "2", "1"), "register_input_failed");
     check(!short_ai_register_tensor("y", "float32", "1,1", "2", "1"), "register_output_failed");
 
     float in = 7.0f, out = -999.0f;
     int count = -1;
-    check(!short_ai_infer_f32("m", "x", &in, 1, "y", &out, 1, &count) && count == 1 && out == 7.0f, "initial_infer");
-    check(!short_ai_infer_f32("m", "x", &in, 1, "y", &out, 1, &count) && count == 1 && out == 7.0f, "warm_infer");
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":true") != nullptr, "expected_hit");
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":1") != nullptr, "expected_prep_1");
+    check(!short_ai_infer_f32("m", "x", &in, 1, "y", &out, 1, &count) && count == 1 && out == 7.0f,
+          "initial_infer");
+    check(!short_ai_infer_f32("m", "x", &in, 1, "y", &out, 1, &count) && count == 1 && out == 7.0f,
+          "warm_infer");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":true") != nullptr,
+          "expected_hit");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":1") != nullptr,
+          "expected_prep_1");
 
     const auto original_mtime = std::filesystem::last_write_time(mutable_path);
     replaceFile(negative_path, mutable_path);
@@ -118,11 +132,13 @@ void runPreservedMtimeReplacement(const char *identity_path, const char *negativ
           "replaced_model_output");
     check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":false") != nullptr,
           "replaced_model_must_miss");
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":2") != nullptr, "expected_prep_2");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":2") != nullptr,
+          "expected_prep_2");
 
     check(!short_ai_infer_f32("m", "x", &in, 1, "y", &out, 1, &count) && count == 1 && out == -7.0f,
           "replaced_model_warm");
-    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":true") != nullptr, "expected_hit_after_reload");
+    check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"hit\":true") != nullptr,
+          "expected_hit_after_reload");
     check(std::strstr(short_runtime_last_infer_telemetry_json(), "\"preparations\":2") != nullptr,
           "expected_prep_2_after_reload");
 }

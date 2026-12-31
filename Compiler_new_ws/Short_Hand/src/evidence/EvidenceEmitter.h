@@ -55,15 +55,15 @@ public:
     int visit(AST_UNARY_EXPRESSION_RULE*) override;
     int visit(AST_SIMPLE_VARIABLE*) override;
     int visit(AST_ARRAY_VARIABLE*) override;
-    int visit(AST_MEMBER_VARIABLE*) override;
+    int visit(AST_MEMBER_VARIABLE *) override;
     int visit(AST_LITERAL*) override;
     int visit(AST_STRING_LITERAL*) override;
     int visit(AST_BOOL_LITERAL*) override;
     int visit(AST_FLOAT_LITERAL*) override;
     int visit(AST_FUNCTION_CALL_EXPRESSION*) override;
-    int visit(AST_MEMBER_CALL_EXPRESSION*) override;
+    int visit(AST_MEMBER_CALL_EXPRESSION *) override;
 
-private:
+  private:
     void collect(AST_PROGRAM *p);
     bool hasMinimumC3EcoEvidence() const;
     bool hasC3EcoProfileV2() const;

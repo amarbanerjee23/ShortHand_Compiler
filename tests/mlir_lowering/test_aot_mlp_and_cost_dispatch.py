@@ -140,7 +140,7 @@ def main():
                         run_env.pop(k, None)
                     else:
                         run_env[k] = v
-            r = subprocess.run(list(map(str, argv)), cwd=work, env=run_env, text=True, capture_output=True, timeout=180)
+            r = subprocess.run(list(map(str, argv)), check=False, cwd=work, env=run_env, text=True, capture_output=True, timeout=180)
             checks += 1
             assert r.returncode >= 0 and (r.returncode == 0) == ok, (argv, r.returncode, r.stdout, r.stderr)
             assert not any(s in r.stderr for s in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:', 'PLEASE submit a bug report')), r.stderr

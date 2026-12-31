@@ -173,37 +173,38 @@ Interpreter::RuntimeValue Interpreter::defaultValue(ShortType type)
     return value;
 }
 
-Interpreter::RuntimeValue Interpreter::defaultCompositeValue(const std::string &composite_name) const
-{
+Interpreter::RuntimeValue
+Interpreter::defaultCompositeValue(const std::string &composite_name) const {
     RuntimeValue value;
     value.type = ShortType::Composite;
     value.composite_name = composite_name;
     const auto it = composite_types.find(composite_name);
-    if (it == composite_types.end()) return value;
+    if (it == composite_types.end())
+        return value;
     const auto &decl = it->second;
     value.composite_kind = decl.kind;
     switch (decl.kind) {
-        case CompositeTypeKind::Record:
-            for (const auto &field : decl.fields) {
-                value.fields.push_back(defaultValue(field.type));
-            }
-            break;
-        case CompositeTypeKind::Enum:
-            value.tag = 0;
-            break;
-        case CompositeTypeKind::Option:
-            value.tag = 0;
-            value.fields.push_back(defaultValue(decl.payload_type));
-            break;
-        case CompositeTypeKind::Result:
-            value.tag = 0;
-            value.fields.push_back(defaultValue(decl.payload_type));
-            value.fields.push_back(defaultValue(decl.error_type));
-            break;
-        case CompositeTypeKind::Slice:
-            value.slice_offset = 0;
-            value.slice_length = 0;
-            break;
+    case CompositeTypeKind::Record:
+        for (const auto &field : decl.fields) {
+            value.fields.push_back(defaultValue(field.type));
+        }
+        break;
+    case CompositeTypeKind::Enum:
+        value.tag = 0;
+        break;
+    case CompositeTypeKind::Option:
+        value.tag = 0;
+        value.fields.push_back(defaultValue(decl.payload_type));
+        break;
+    case CompositeTypeKind::Result:
+        value.tag = 0;
+        value.fields.push_back(defaultValue(decl.payload_type));
+        value.fields.push_back(defaultValue(decl.error_type));
+        break;
+    case CompositeTypeKind::Slice:
+        value.slice_offset = 0;
+        value.slice_length = 0;
+        break;
     }
     return value;
 }
@@ -212,12 +213,13 @@ Interpreter::RuntimeValue Interpreter::constructSlice(const void *node,
                                                       const std::string &composite_name,
                                                       const std::string &owner_symbol,
                                                       AST_EXPRESSION_RULE *offset_expr,
-                                                      AST_EXPRESSION_RULE *length_expr)
-{
+                                                      AST_EXPRESSION_RULE *length_expr) {
     const IntValue offset = evaluate(offset_expr).int_value;
-    if (runtime_failed) return defaultCompositeValue(composite_name);
+    if (runtime_failed)
+        return defaultCompositeValue(composite_name);
     const IntValue length = evaluate(length_expr).int_value;
-    if (runtime_failed) return defaultCompositeValue(composite_name);
+    if (runtime_failed)
+        return defaultCompositeValue(composite_name);
     const auto owner_it = globalFrame().arrays.find(owner_symbol);
     if (owner_it == globalFrame().arrays.end()) {
         runtimeError(node, diag::RuntimeInvalidState,
@@ -262,10 +264,10 @@ void Interpreter::initializeDeclarationsInto(AST_DATA_DECLARATION_BLOCK *decl_bl
     for (const auto &entry : decl_block->typed_scalars) {
         const std::string sym = entry.resolved_symbol.empty() ? entry.name : entry.resolved_symbol;
         RuntimeValue init = entry.type == ShortType::Composite
-            ? defaultCompositeValue(entry.resolved_composite_name.empty()
-                                        ? entry.composite_type_name
-                                        : entry.resolved_composite_name)
-            : defaultValue(entry.type);
+                                ? defaultCompositeValue(entry.resolved_composite_name.empty()
+                                                            ? entry.composite_type_name
+                                                            : entry.resolved_composite_name)
+                                : defaultValue(entry.type);
         if (!frame.scalars.emplace(sym, std::move(init)).second) {
             runtimeError(decl_block, diag::RuntimeInvalidState,
                          "duplicate scalar declaration reached runtime: `" + sym + "`");
@@ -274,8 +276,10 @@ void Interpreter::initializeDeclarationsInto(AST_DATA_DECLARATION_BLOCK *decl_bl
     }
     for (const auto &entry : decl_block->typed_arrays) {
         const std::string sym = entry.resolved_symbol.empty() ? entry.name : entry.resolved_symbol;
-        if (!frame.arrays.emplace(sym, vector<RuntimeValue>(
-                static_cast<std::size_t>(entry.size), defaultValue(entry.type))).second) {
+        if (!frame.arrays
+                 .emplace(sym, vector<RuntimeValue>(static_cast<std::size_t>(entry.size),
+                                                    defaultValue(entry.type)))
+                 .second) {
             runtimeError(decl_block, diag::RuntimeInvalidState,
                          "duplicate array declaration reached runtime: `" + sym + "`");
             return;
@@ -295,8 +299,8 @@ void Interpreter::registerFunctions(AST_FUNCTION_LIST_RULE *list, const std::str
     for (AST_FUNCTION_RULE *function : list->functions) {
         if (function == nullptr || function->function_name == nullptr) continue;
         const std::string sym = function->resolved_symbol.empty()
-            ? std::string(function->function_name)
-            : function->resolved_symbol;
+                                    ? std::string(function->function_name)
+                                    : function->resolved_symbol;
         functions[sym] = function;
         function_sources[function] = source_path;
     }
@@ -445,10 +449,10 @@ int Interpreter::invokeFunction(const void *call_node,
     flow = FlowSignal::Normal;
     goto_target.clear();
     return_value = function->type == ShortType::Composite
-        ? defaultCompositeValue(function->resolved_return_composite_name.empty()
-                                    ? function->return_composite_name
-                                    : function->resolved_return_composite_name)
-        : defaultValue(function->type);
+                       ? defaultCompositeValue(function->resolved_return_composite_name.empty()
+                                                   ? function->return_composite_name
+                                                   : function->resolved_return_composite_name)
+                       : defaultValue(function->type);
     auto source = function_sources.find(function);
     if (source != function_sources.end()) active_source = source->second;
 
@@ -513,9 +517,10 @@ int Interpreter::visit(AST_FUNCTION_CALL_RULE *function)
         }
     }
     RuntimeValue ignored = defaultValue(ShortType::Void);
-    const std::string callee = !function->resolved_symbol.empty()
-        ? function->resolved_symbol
-        : (function->function_name == nullptr ? string() : string(function->function_name));
+    const std::string callee =
+        !function->resolved_symbol.empty()
+            ? function->resolved_symbol
+            : (function->function_name == nullptr ? string() : string(function->function_name));
     return invokeFunction(function, callee, arguments, ignored);
 }
 
@@ -533,7 +538,8 @@ int Interpreter::visit(AST_ASSIGNMENT_RULE *assignment_statement)
         if (member->resolved_kind == AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal) {
             if (!writeScalar(member->resolved_symbol, value)) {
                 runtimeError(assignment_statement, diag::RuntimeInvalidState,
-                             "module global assignment target is not declared: `" + member->resolved_symbol + "`");
+                             "module global assignment target is not declared: `" +
+                                 member->resolved_symbol + "`");
                 return 1;
             }
             return 0;
@@ -542,11 +548,11 @@ int Interpreter::visit(AST_ASSIGNMENT_RULE *assignment_statement)
             RuntimeValue base;
             if (!readScalar(member->resolved_base_symbol, base) ||
                 base.type != ShortType::Composite ||
-                base.composite_kind != CompositeTypeKind::Record ||
-                member->field_index < 0 ||
+                base.composite_kind != CompositeTypeKind::Record || member->field_index < 0 ||
                 static_cast<std::size_t>(member->field_index) >= base.fields.size()) {
                 runtimeError(assignment_statement, diag::RuntimeInvalidState,
-                             "invalid record field assignment target `" + member->base_name + "." + member->member_name + "`");
+                             "invalid record field assignment target `" + member->base_name + "." +
+                                 member->member_name + "`");
                 return 1;
             }
             base.fields[static_cast<std::size_t>(member->field_index)] = value;
@@ -931,7 +937,8 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
             return 0;
         }
         const RuntimeValue right_value = evaluate(expression->right);
-        if (runtime_failed) return 0;
+        if (runtime_failed)
+            return 0;
         current_value = defaultValue(ShortType::Boolean);
         current_value.int_value = (right_value.int_value != 0) ? 1 : 0;
         return current_value.int_value;
@@ -943,7 +950,8 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
             return 1;
         }
         const RuntimeValue right_value = evaluate(expression->right);
-        if (runtime_failed) return 0;
+        if (runtime_failed)
+            return 0;
         current_value = defaultValue(ShortType::Boolean);
         current_value.int_value = (right_value.int_value != 0) ? 1 : 0;
         return current_value.int_value;
@@ -1022,7 +1030,8 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
         case AST_BINARY_EXPRESSION_RULE::LESS_OR_EQUAL: return current_value.int_value = left <= right;
         case AST_BINARY_EXPRESSION_RULE::GREATER_OR_EQUAL: return current_value.int_value = left >= right;
         case AST_BINARY_EXPRESSION_RULE::EQUAL: return current_value.int_value = left == right;
-        case AST_BINARY_EXPRESSION_RULE::NOT_EQUAL: return current_value.int_value = left != right;
+        case AST_BINARY_EXPRESSION_RULE::NOT_EQUAL:
+            return current_value.int_value = left != right;
         default:
             runtimeError(expression, diag::RuntimeInvalidState, "unsupported binary operator reached runtime");
             return 0;
@@ -1065,7 +1074,9 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
     if (variable->tensor_element) {
         auto values = tensorValues.find(str);
         if (values == tensorValues.end()) {
-            runtimeError(variable, diag::RuntimeInvalidState, "tensor declaration has not executed"); return 0;
+            runtimeError(variable, diag::RuntimeInvalidState,
+                         "tensor declaration has not executed");
+            return 0;
         }
         const auto &buf = values->second;
         if (num < 0 || static_cast<std::size_t>(num) >= buf.elementCount()) {
@@ -1106,10 +1117,10 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
     }
     if (variable->slice_element) {
         RuntimeValue slice_val;
-        if (!readScalar(str, slice_val) ||
-            slice_val.type != ShortType::Composite ||
+        if (!readScalar(str, slice_val) || slice_val.type != ShortType::Composite ||
             slice_val.composite_kind != CompositeTypeKind::Slice) {
-            runtimeError(variable, diag::RuntimeInvalidState, "slice variable is not declared: `" + str + "`");
+            runtimeError(variable, diag::RuntimeInvalidState,
+                         "slice variable is not declared: `" + str + "`");
             return 0;
         }
         if (num < 0 || num >= slice_val.slice_length) {
@@ -1118,9 +1129,10 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
             return 0;
         }
         const auto owner_it = globalFrame().arrays.find(slice_val.slice_owner);
-        const std::int64_t phys = static_cast<std::int64_t>(slice_val.slice_offset) + static_cast<std::int64_t>(num);
-        if (owner_it == globalFrame().arrays.end() ||
-            phys < 0 || static_cast<std::size_t>(phys) >= owner_it->second.size()) {
+        const std::int64_t phys =
+            static_cast<std::int64_t>(slice_val.slice_offset) + static_cast<std::int64_t>(num);
+        if (owner_it == globalFrame().arrays.end() || phys < 0 ||
+            static_cast<std::size_t>(phys) >= owner_it->second.size()) {
             runtimeError(variable, diag::RuntimeArrayBounds,
                          "slice element is outside backing array bounds");
             return 0;
@@ -1138,106 +1150,107 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
     return value.int_value;
 }
 
-int Interpreter::visit(AST_MEMBER_VARIABLE *member)
-{
+int Interpreter::visit(AST_MEMBER_VARIABLE *member) {
     switch (member->resolved_kind) {
-        case AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal: {
-            str = member->resolved_symbol;
-            RuntimeValue value;
-            if (!readScalar(str, value)) {
-                runtimeError(member, diag::RuntimeInvalidState,
-                             "module global is not declared: `" + str + "`");
-                return 0;
-            }
-            current_value = value;
-            return value.int_value;
-        }
-        case AST_MEMBER_VARIABLE::ResolvedKind::EnumVariant: {
-            RuntimeValue val = defaultCompositeValue(member->resolved_composite_name);
-            val.tag = member->field_index;
-            current_value = std::move(val);
-            return 0;
-        }
-        case AST_MEMBER_VARIABLE::ResolvedKind::OptionNone: {
-            RuntimeValue val = defaultCompositeValue(member->resolved_composite_name);
-            val.tag = 0;
-            current_value = std::move(val);
-            return 0;
-        }
-        case AST_MEMBER_VARIABLE::ResolvedKind::FieldProject: {
-            RuntimeValue base;
-            if (!readScalar(member->resolved_base_symbol, base) || base.type != ShortType::Composite) {
-                runtimeError(member, diag::RuntimeInvalidState,
-                             "composite variable is not declared: `" + member->resolved_base_symbol + "`");
-                return 0;
-            }
-            switch (base.composite_kind) {
-                case CompositeTypeKind::Record:
-                    if (member->field_index < 0 ||
-                        static_cast<std::size_t>(member->field_index) >= base.fields.size()) {
-                        runtimeError(member, diag::RuntimeInvalidState, "record field index out of range");
-                        return 0;
-                    }
-                    current_value = base.fields[static_cast<std::size_t>(member->field_index)];
-                    return current_value.int_value;
-                case CompositeTypeKind::Enum: {
-                    const auto it = composite_types.find(base.composite_name);
-                    if (it == composite_types.end() || base.tag < 0 ||
-                        static_cast<std::size_t>(base.tag) >= it->second.variants.size()) {
-                        runtimeError(member, diag::RuntimeCompositeTag,
-                                     "enum tag is outside declared variant range");
-                        return 0;
-                    }
-                    current_value = defaultValue(ShortType::Int);
-                    current_value.int_value = base.tag;
-                    return current_value.int_value;
-                }
-                case CompositeTypeKind::Option:
-                    if (member->field_index == 0) {
-                        current_value = defaultValue(ShortType::Int);
-                        current_value.int_value = base.tag;
-                        return current_value.int_value;
-                    }
-                    if (base.tag != 1) {
-                        runtimeError(member, diag::RuntimeCompositeTag,
-                                     "option `.value` projection requires active `some` tag");
-                        return 0;
-                    }
-                    current_value = base.fields[0];
-                    return current_value.int_value;
-                case CompositeTypeKind::Result:
-                    if (member->field_index == 0) {
-                        current_value = defaultValue(ShortType::Int);
-                        current_value.int_value = base.tag;
-                        return current_value.int_value;
-                    }
-                    if (member->field_index == 1) {
-                        if (base.tag != 0) {
-                            runtimeError(member, diag::RuntimeCompositeTag,
-                                         "result `.ok` projection requires active `ok` tag");
-                            return 0;
-                        }
-                        current_value = base.fields[0];
-                        return current_value.int_value;
-                    }
-                    if (base.tag != 1) {
-                        runtimeError(member, diag::RuntimeCompositeTag,
-                                     "result `.error` projection requires active `error` tag");
-                        return 0;
-                    }
-                    current_value = base.fields[1];
-                    return current_value.int_value;
-                case CompositeTypeKind::Slice:
-                    current_value = defaultValue(ShortType::Int);
-                    current_value.int_value = base.slice_length;
-                    return current_value.int_value;
-            }
-            break;
-        }
-        case AST_MEMBER_VARIABLE::ResolvedKind::Unresolved:
+    case AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal: {
+        str = member->resolved_symbol;
+        RuntimeValue value;
+        if (!readScalar(str, value)) {
             runtimeError(member, diag::RuntimeInvalidState,
-                         "unresolved member variable reached runtime: `" + member->base_name + "." + member->member_name + "`");
+                         "module global is not declared: `" + str + "`");
             return 0;
+        }
+        current_value = value;
+        return value.int_value;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::EnumVariant: {
+        RuntimeValue val = defaultCompositeValue(member->resolved_composite_name);
+        val.tag = member->field_index;
+        current_value = std::move(val);
+        return 0;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::OptionNone: {
+        RuntimeValue val = defaultCompositeValue(member->resolved_composite_name);
+        val.tag = 0;
+        current_value = std::move(val);
+        return 0;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::FieldProject: {
+        RuntimeValue base;
+        if (!readScalar(member->resolved_base_symbol, base) || base.type != ShortType::Composite) {
+            runtimeError(member, diag::RuntimeInvalidState,
+                         "composite variable is not declared: `" + member->resolved_base_symbol +
+                             "`");
+            return 0;
+        }
+        switch (base.composite_kind) {
+        case CompositeTypeKind::Record:
+            if (member->field_index < 0 ||
+                static_cast<std::size_t>(member->field_index) >= base.fields.size()) {
+                runtimeError(member, diag::RuntimeInvalidState, "record field index out of range");
+                return 0;
+            }
+            current_value = base.fields[static_cast<std::size_t>(member->field_index)];
+            return current_value.int_value;
+        case CompositeTypeKind::Enum: {
+            const auto it = composite_types.find(base.composite_name);
+            if (it == composite_types.end() || base.tag < 0 ||
+                static_cast<std::size_t>(base.tag) >= it->second.variants.size()) {
+                runtimeError(member, diag::RuntimeCompositeTag,
+                             "enum tag is outside declared variant range");
+                return 0;
+            }
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = base.tag;
+            return current_value.int_value;
+        }
+        case CompositeTypeKind::Option:
+            if (member->field_index == 0) {
+                current_value = defaultValue(ShortType::Int);
+                current_value.int_value = base.tag;
+                return current_value.int_value;
+            }
+            if (base.tag != 1) {
+                runtimeError(member, diag::RuntimeCompositeTag,
+                             "option `.value` projection requires active `some` tag");
+                return 0;
+            }
+            current_value = base.fields[0];
+            return current_value.int_value;
+        case CompositeTypeKind::Result:
+            if (member->field_index == 0) {
+                current_value = defaultValue(ShortType::Int);
+                current_value.int_value = base.tag;
+                return current_value.int_value;
+            }
+            if (member->field_index == 1) {
+                if (base.tag != 0) {
+                    runtimeError(member, diag::RuntimeCompositeTag,
+                                 "result `.ok` projection requires active `ok` tag");
+                    return 0;
+                }
+                current_value = base.fields[0];
+                return current_value.int_value;
+            }
+            if (base.tag != 1) {
+                runtimeError(member, diag::RuntimeCompositeTag,
+                             "result `.error` projection requires active `error` tag");
+                return 0;
+            }
+            current_value = base.fields[1];
+            return current_value.int_value;
+        case CompositeTypeKind::Slice:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = base.slice_length;
+            return current_value.int_value;
+        }
+        break;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::Unresolved:
+        runtimeError(member, diag::RuntimeInvalidState,
+                     "unresolved member variable reached runtime: `" + member->base_name + "." +
+                         member->member_name + "`");
+        return 0;
     }
     return 0;
 }
@@ -1276,17 +1289,16 @@ int Interpreter::visit(AST_FUNCTION_CALL_EXPRESSION *call)
         rec.fields.clear();
         for (AST_EXPRESSION_RULE *argument : call->arguments) {
             rec.fields.push_back(evaluate(argument));
-            if (runtime_failed) return 0;
+            if (runtime_failed)
+                return 0;
         }
         current_value = std::move(rec);
         return 0;
     }
     if (call->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::SliceConstruct) {
-        current_value = constructSlice(call,
-                                       call->resolved_composite_name,
-                                       call->slice_owner_symbol,
-                                       call->arguments[1],
-                                       call->arguments[2]);
+        current_value =
+            constructSlice(call, call->resolved_composite_name, call->slice_owner_symbol,
+                           call->arguments[1], call->arguments[2]);
         return 0;
     }
     vector<RuntimeValue> arguments;
@@ -1295,64 +1307,69 @@ int Interpreter::visit(AST_FUNCTION_CALL_EXPRESSION *call)
         if (runtime_failed) return 0;
     }
     RuntimeValue result = defaultValue(ShortType::Void);
-    const std::string callee = call->resolved_symbol.empty() ? call->function_name : call->resolved_symbol;
-    if (invokeFunction(call, callee, arguments, result) != 0) return 0;
+    const std::string callee =
+        call->resolved_symbol.empty() ? call->function_name : call->resolved_symbol;
+    if (invokeFunction(call, callee, arguments, result) != 0)
+        return 0;
     current_value = result;
     return result.int_value;
 }
 
-int Interpreter::visit(AST_MEMBER_CALL_EXPRESSION *call)
-{
+int Interpreter::visit(AST_MEMBER_CALL_EXPRESSION *call) {
     switch (call->resolved_kind) {
-        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ModuleCall: {
-            vector<RuntimeValue> arguments;
-            for (AST_EXPRESSION_RULE *argument : call->arguments) {
-                arguments.push_back(evaluate(argument));
-                if (runtime_failed) return 0;
-            }
-            RuntimeValue result = defaultValue(ShortType::Void);
-            if (invokeFunction(call, call->resolved_symbol, arguments, result) != 0) return 0;
-            current_value = result;
-            return result.int_value;
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ModuleCall: {
+        vector<RuntimeValue> arguments;
+        for (AST_EXPRESSION_RULE *argument : call->arguments) {
+            arguments.push_back(evaluate(argument));
+            if (runtime_failed)
+                return 0;
         }
-        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::OptionSome: {
-            RuntimeValue payload = evaluate(call->arguments[0]);
-            if (runtime_failed) return 0;
-            RuntimeValue opt = defaultCompositeValue(call->resolved_composite_name);
-            opt.tag = 1;
-            opt.fields[0] = std::move(payload);
-            current_value = std::move(opt);
+        RuntimeValue result = defaultValue(ShortType::Void);
+        if (invokeFunction(call, call->resolved_symbol, arguments, result) != 0)
             return 0;
-        }
-        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk: {
-            RuntimeValue payload = evaluate(call->arguments[0]);
-            if (runtime_failed) return 0;
-            RuntimeValue res = defaultCompositeValue(call->resolved_composite_name);
-            res.tag = 0;
-            res.fields[0] = std::move(payload);
-            current_value = std::move(res);
+        current_value = result;
+        return result.int_value;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::OptionSome: {
+        RuntimeValue payload = evaluate(call->arguments[0]);
+        if (runtime_failed)
             return 0;
-        }
-        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultError: {
-            RuntimeValue err = evaluate(call->arguments[0]);
-            if (runtime_failed) return 0;
-            RuntimeValue res = defaultCompositeValue(call->resolved_composite_name);
-            res.tag = 1;
-            res.fields[1] = std::move(err);
-            current_value = std::move(res);
+        RuntimeValue opt = defaultCompositeValue(call->resolved_composite_name);
+        opt.tag = 1;
+        opt.fields[0] = std::move(payload);
+        current_value = std::move(opt);
+        return 0;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk: {
+        RuntimeValue payload = evaluate(call->arguments[0]);
+        if (runtime_failed)
             return 0;
-        }
-        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::SliceView:
-            current_value = constructSlice(call,
-                                           call->resolved_composite_name,
-                                           call->slice_owner_symbol,
-                                           call->arguments[1],
-                                           call->arguments[2]);
+        RuntimeValue res = defaultCompositeValue(call->resolved_composite_name);
+        res.tag = 0;
+        res.fields[0] = std::move(payload);
+        current_value = std::move(res);
+        return 0;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultError: {
+        RuntimeValue err = evaluate(call->arguments[0]);
+        if (runtime_failed)
             return 0;
-        case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::Unresolved:
-            runtimeError(call, diag::RuntimeInvalidState,
-                         "unresolved qualified call reached runtime: `" + call->qualifier + "." + call->member_name + "`");
-            return 0;
+        RuntimeValue res = defaultCompositeValue(call->resolved_composite_name);
+        res.tag = 1;
+        res.fields[1] = std::move(err);
+        current_value = std::move(res);
+        return 0;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::SliceView:
+        current_value =
+            constructSlice(call, call->resolved_composite_name, call->slice_owner_symbol,
+                           call->arguments[1], call->arguments[2]);
+        return 0;
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::Unresolved:
+        runtimeError(call, diag::RuntimeInvalidState,
+                     "unresolved qualified call reached runtime: `" + call->qualifier + "." +
+                         call->member_name + "`");
+        return 0;
     }
     return 0;
 }

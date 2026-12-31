@@ -42,15 +42,13 @@ public:
     static std::map<std::string, std::size_t> functionArities(AST_PROGRAM *program);
     static std::map<std::string, FunctionSignature> functionSignatures(AST_PROGRAM *program);
     static std::set<std::string> globalNames(AST_PROGRAM *program);
-    static ModuleExports collectModuleExports(AST_PROGRAM *program,
-                                              const std::string &module_name,
+    static ModuleExports collectModuleExports(AST_PROGRAM *program, const std::string &module_name,
                                               bool mangle_symbols);
     void setImportedFunctions(const std::map<std::string, std::size_t> &arities,
                               bool allow_external_calls);
     void setImportedFunctions(const std::map<std::string, FunctionSignature> &signatures,
                               bool allow_external_calls);
-    void setModuleContext(const std::string &current_module_name,
-                          bool mangle_module_symbols,
+    void setModuleContext(const std::string &current_module_name, bool mangle_module_symbols,
                           const std::map<std::string, std::string> &alias_to_module,
                           const std::vector<std::string> &unaliased_import_modules,
                           const std::map<std::string, ModuleExports> &all_module_exports,
@@ -89,21 +87,22 @@ public:
     int visit(AST_UNARY_EXPRESSION_RULE*) override;
     int visit(AST_SIMPLE_VARIABLE*) override;
     int visit(AST_ARRAY_VARIABLE*) override;
-    int visit(AST_MEMBER_VARIABLE*) override;
+    int visit(AST_MEMBER_VARIABLE *) override;
     int visit(AST_LITERAL*) override;
     int visit(AST_STRING_LITERAL*) override;
     int visit(AST_BOOL_LITERAL*) override;
     int visit(AST_FLOAT_LITERAL*) override;
     int visit(AST_FUNCTION_CALL_EXPRESSION*) override;
-    int visit(AST_MEMBER_CALL_EXPRESSION*) override;
+    int visit(AST_MEMBER_CALL_EXPRESSION *) override;
 
-private:
+  private:
     struct ResolvedType {
         ShortType kind = ShortType::Void;
         std::string composite_name;
         bool is_array = false;
         bool operator==(const ResolvedType &other) const {
-            return kind == other.kind && composite_name == other.composite_name && is_array == other.is_array;
+            return kind == other.kind && composite_name == other.composite_name &&
+                   is_array == other.is_array;
         }
         bool operator!=(const ResolvedType &other) const { return !(*this == other); }
     };
@@ -160,8 +159,7 @@ private:
     void declareInCurrentScope(AST_DATA_DECLARATION_BLOCK *block);
     void validateCompositeDeclaration(const void *node, const AST_COMPOSITE_TYPE_DECLARATION &decl);
     void validateCall(const void *node, const std::string &name, std::size_t arity);
-    void validateSignatureCall(const void *node,
-                               const std::string &display_name,
+    void validateSignatureCall(const void *node, const std::string &display_name,
                                const FunctionSignature &signature,
                                const std::vector<AST_EXPRESSION_RULE *> &arguments,
                                bool is_imported);

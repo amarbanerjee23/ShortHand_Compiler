@@ -18,25 +18,25 @@ inline std::string unescapeShortStringLiteral(const std::string &value) {
         if (inner[i] == '\\' && i + 1 < inner.size()) {
             const char next = inner[++i];
             switch (next) {
-                case '"':
-                    decoded.push_back('"');
-                    break;
-                case '\\':
-                    decoded.push_back('\\');
-                    break;
-                case 'n':
-                    decoded.push_back('\n');
-                    break;
-                case 'r':
-                    decoded.push_back('\r');
-                    break;
-                case 't':
-                    decoded.push_back('\t');
-                    break;
-                default:
-                    decoded.push_back('\\');
-                    decoded.push_back(next);
-                    break;
+            case '"':
+                decoded.push_back('"');
+                break;
+            case '\\':
+                decoded.push_back('\\');
+                break;
+            case 'n':
+                decoded.push_back('\n');
+                break;
+            case 'r':
+                decoded.push_back('\r');
+                break;
+            case 't':
+                decoded.push_back('\t');
+                break;
+            default:
+                decoded.push_back('\\');
+                decoded.push_back(next);
+                break;
             }
         } else {
             decoded.push_back(inner[i]);
@@ -45,7 +45,7 @@ inline std::string unescapeShortStringLiteral(const std::string &value) {
     return decoded;
 }
 
-}  // namespace util
-}  // namespace shorthand
+} // namespace util
+} // namespace shorthand
 
-#endif  // SHORTHAND_STRING_UNESCAPE_H
+#endif // SHORTHAND_STRING_UNESCAPE_H

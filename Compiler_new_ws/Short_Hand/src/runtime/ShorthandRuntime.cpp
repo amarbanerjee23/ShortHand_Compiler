@@ -890,10 +890,12 @@ int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
 #endif
 
 bool parse_nonnegative_double(const std::string &text, double &out) {
-    if (text.empty()) return false;
+    if (text.empty())
+        return false;
     char *end = nullptr;
     const double val = std::strtod(text.c_str(), &end);
-    if (end == text.c_str() || *end != '\0' || !std::isfinite(val) || val < 0.0) return false;
+    if (end == text.c_str() || *end != '\0' || !std::isfinite(val) || val < 0.0)
+        return false;
     out = val;
     return true;
 }
@@ -901,13 +903,16 @@ bool parse_nonnegative_double(const std::string &text, double &out) {
 std::string normalize_policy_token(const std::string &raw) {
     std::string upper;
     upper.reserve(raw.size());
-    for (unsigned char c : raw) upper.push_back(static_cast<char>(std::toupper(c)));
-    if (upper == "FAST" || upper == "BALANCED" || upper == "ECO") return upper;
+    for (unsigned char c : raw)
+        upper.push_back(static_cast<char>(std::toupper(c)));
+    if (upper == "FAST" || upper == "BALANCED" || upper == "ECO")
+        return upper;
     return "";
 }
 
 std::string format_runtime_double(double value) {
-    if (!std::isfinite(value)) return "0";
+    if (!std::isfinite(value))
+        return "0";
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(17) << value;
@@ -922,7 +927,8 @@ bool parse_contract_claims_directives(const std::string &claims_mode, ContractRe
     record.carbon_budget_gco2e = 0.0;
     record.has_energy_budget = false;
     record.has_carbon_budget = false;
-    if (claims_mode.find(';') == std::string::npos) return true;
+    if (claims_mode.find(';') == std::string::npos)
+        return true;
 
     std::stringstream ss(claims_mode);
     std::string segment;
@@ -933,26 +939,31 @@ bool parse_contract_claims_directives(const std::string &claims_mode, ContractRe
             first = false;
             continue;
         }
-        if (segment.empty()) continue;
+        if (segment.empty())
+            continue;
         const auto eq = segment.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos)
+            continue;
         const std::string key = segment.substr(0, eq);
         const std::string val = segment.substr(eq + 1);
         if (key == "energy_budget_j") {
             double parsed = 0.0;
-            if (!parse_nonnegative_double(val, parsed)) return false;
+            if (!parse_nonnegative_double(val, parsed))
+                return false;
             record.energy_budget_j = parsed;
             record.has_energy_budget = true;
         } else if (key == "carbon_budget_gco2e") {
             double parsed = 0.0;
-            if (!parse_nonnegative_double(val, parsed)) return false;
+            if (!parse_nonnegative_double(val, parsed))
+                return false;
             record.carbon_budget_gco2e = parsed;
             record.has_carbon_budget = true;
         } else if (key == "quality_guardrail") {
             record.quality_guardrail = val;
         } else if (key == "policy") {
             const std::string normalized = normalize_policy_token(val);
-            if (normalized.empty()) return false;
+            if (normalized.empty())
+                return false;
             record.policy = normalized;
         }
     }
@@ -967,16 +978,18 @@ std::string build_active_energy_plan_json() {
     }
     std::ostringstream out;
     out << "{\"schema\":\"shorthand.energy.execution_plan.v1\""
-        << ",\"bound\":" << (plan.bound ? "true" : "false")
-        << ",\"contract_name\":\"" << shorthand::util::jsonEscape(plan.contract_name) << "\""
-        << ",\"policy\":\"" << shorthand::util::jsonEscape(plan.policy) << "\""
+        << ",\"bound\":" << (plan.bound ? "true" : "false") << ",\"contract_name\":\""
+        << shorthand::util::jsonEscape(plan.contract_name) << "\"" << ",\"policy\":\""
+        << shorthand::util::jsonEscape(plan.policy) << "\""
         << ",\"energy_budget_j\":" << format_runtime_double(plan.energy_budget_j)
         << ",\"carbon_budget_gco2e\":" << format_runtime_double(plan.carbon_budget_gco2e)
-        << ",\"carbon_factor_gco2e_per_kwh\":" << format_runtime_double(plan.carbon_factor_gco2e_per_kwh)
+        << ",\"carbon_factor_gco2e_per_kwh\":"
+        << format_runtime_double(plan.carbon_factor_gco2e_per_kwh)
         << ",\"has_energy_budget\":" << (plan.has_energy_budget ? "true" : "false")
         << ",\"has_carbon_budget\":" << (plan.has_carbon_budget ? "true" : "false")
-        << ",\"quality_guardrail\":\"" << shorthand::util::jsonEscape(plan.quality_guardrail) << "\""
-        << ",\"selected_backend\":\"" << shorthand::util::jsonEscape(plan.selected_backend) << "\""
+        << ",\"quality_guardrail\":\"" << shorthand::util::jsonEscape(plan.quality_guardrail)
+        << "\"" << ",\"selected_backend\":\"" << shorthand::util::jsonEscape(plan.selected_backend)
+        << "\""
         << ",\"comparative_energy_claim\":" << (plan.comparative_energy_claim ? "true" : "false")
         << ",\"fallback_reason\":\"" << shorthand::util::jsonEscape(plan.fallback_reason) << "\"}";
     return out.str();
@@ -1358,7 +1371,22 @@ extern "C" int short_greenai_register_contract(const char *name,
         return SHORTHAND_RUNTIME_INVALID_ARGUMENT;
     }
 
-    ContractRecord record{s(name), s(functional_unit), s(success_criteria), s(boundary), s(measurement_quality), s(data_quality), s(carbon_factor), s(claims_mode), {}, {}, "ECO", 0.0, 0.0, 0.0, false, false};
+    ContractRecord record{s(name),
+                          s(functional_unit),
+                          s(success_criteria),
+                          s(boundary),
+                          s(measurement_quality),
+                          s(data_quality),
+                          s(carbon_factor),
+                          s(claims_mode),
+                          {},
+                          {},
+                          "ECO",
+                          0.0,
+                          0.0,
+                          0.0,
+                          false,
+                          false};
     if (!record.carbon_factor.empty()) {
         double parsed_cf = 0.0;
         if (parse_nonnegative_double(record.carbon_factor, parsed_cf)) {
@@ -1366,7 +1394,8 @@ extern "C" int short_greenai_register_contract(const char *name,
         }
     }
     if (!parse_contract_claims_directives(record.claims_mode, record)) {
-        log_status("greenai_contract", SHORTHAND_RUNTIME_INVALID_ARGUMENT, "reason=invalid_contract_budget_or_policy");
+        log_status("greenai_contract", SHORTHAND_RUNTIME_INVALID_ARGUMENT,
+                   "reason=invalid_contract_budget_or_policy");
         return SHORTHAND_RUNTIME_INVALID_ARGUMENT;
     }
     {
@@ -1386,9 +1415,16 @@ extern "C" int short_greenai_register_contract(const char *name,
         active_energy_plan.comparative_energy_claim = false;
         active_energy_plan.fallback_reason = "physical_energy_telemetry_unavailable_or_unqualified";
     }
-    std::fprintf(stderr,
-                 "[shorthand-runtime] greenai_contract name=%s functional_unit=%s success_criteria=%s boundary=%s measurement_quality=%s data_quality=%s carbon_factor=%s claims_mode=%s policy=%s energy_budget_j=%s carbon_budget_gco2e=%s status=registered\n",
-                 record.name.c_str(), record.functional_unit.c_str(), record.success_criteria.c_str(), record.boundary.c_str(), record.measurement_quality.c_str(), record.data_quality.c_str(), record.carbon_factor.c_str(), record.claims_mode.c_str(), record.policy.c_str(), format_runtime_double(record.energy_budget_j).c_str(), format_runtime_double(record.carbon_budget_gco2e).c_str());
+    std::fprintf(
+        stderr,
+        "[shorthand-runtime] greenai_contract name=%s functional_unit=%s success_criteria=%s "
+        "boundary=%s measurement_quality=%s data_quality=%s carbon_factor=%s claims_mode=%s "
+        "policy=%s energy_budget_j=%s carbon_budget_gco2e=%s status=registered\n",
+        record.name.c_str(), record.functional_unit.c_str(), record.success_criteria.c_str(),
+        record.boundary.c_str(), record.measurement_quality.c_str(), record.data_quality.c_str(),
+        record.carbon_factor.c_str(), record.claims_mode.c_str(), record.policy.c_str(),
+        format_runtime_double(record.energy_budget_j).c_str(),
+        format_runtime_double(record.carbon_budget_gco2e).c_str());
     return SHORTHAND_RUNTIME_OK;
 }
 

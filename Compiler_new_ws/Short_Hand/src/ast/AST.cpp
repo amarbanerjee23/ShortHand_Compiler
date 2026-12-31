@@ -40,10 +40,10 @@ void AST_DATA_DECLARATION_BLOCK::push_back(AST_DATA_DECLARATION_BLOCK * decl_blo
     array_ints.insert(array_ints.end(), decl_block->array_ints.begin(), decl_block->array_ints.end());
     typed_scalars.insert(typed_scalars.end(), decl_block->typed_scalars.begin(), decl_block->typed_scalars.end());
     typed_arrays.insert(typed_arrays.end(), decl_block->typed_arrays.begin(), decl_block->typed_arrays.end());
-    composite_types.insert(composite_types.end(), decl_block->composite_types.begin(), decl_block->composite_types.end());
+    composite_types.insert(composite_types.end(), decl_block->composite_types.begin(),
+                           decl_block->composite_types.end());
 }
-void AST_DATA_DECLARATION_BLOCK::push_back(const AST_COMPOSITE_TYPE_DECLARATION &composite_decl)
-{
+void AST_DATA_DECLARATION_BLOCK::push_back(const AST_COMPOSITE_TYPE_DECLARATION &composite_decl) {
     composite_types.push_back(composite_decl);
 }
 void AST_DATA_DECLARATION_BLOCK::setType(ShortType type)
@@ -51,8 +51,7 @@ void AST_DATA_DECLARATION_BLOCK::setType(ShortType type)
     for (auto &entry : typed_scalars) entry.type = type;
     for (auto &entry : typed_arrays) entry.type = type;
 }
-void AST_DATA_DECLARATION_BLOCK::setCompositeType(const string &composite_name)
-{
+void AST_DATA_DECLARATION_BLOCK::setCompositeType(const string &composite_name) {
     for (auto &entry : typed_scalars) {
         entry.type = ShortType::Composite;
         entry.composite_type_name = composite_name;
@@ -74,8 +73,9 @@ AST_FUNCTION_RULE::AST_FUNCTION_RULE(ShortType type,char * functionName, AST_DAT
     this->block_statement = block_statement;
     this->parameters = parameters;
 }
-AST_FUNCTION_RULE::AST_FUNCTION_RULE(string return_composite_name,char * functionName, AST_DATA_DECLARATION_BLOCK * parameters, AST_STATEMENTS_BLOCK * block_statement)
-{
+AST_FUNCTION_RULE::AST_FUNCTION_RULE(string return_composite_name, char *functionName,
+                                     AST_DATA_DECLARATION_BLOCK *parameters,
+                                     AST_STATEMENTS_BLOCK *block_statement) {
     this->type = ShortType::Composite;
     this->return_composite_name = return_composite_name;
     this->function_name = functionName;
@@ -247,8 +247,8 @@ AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string array_name, AST_EXPRESSION_RULE * 
     this->array_name = array_name;
     this->index = index;
 }
-AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string qualifier, string array_name, AST_EXPRESSION_RULE * index)
-{
+AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string qualifier, string array_name,
+                                       AST_EXPRESSION_RULE *index) {
     this->type = "array";
     this->qualifier = qualifier;
     this->array_name = array_name;
@@ -256,13 +256,12 @@ AST_ARRAY_VARIABLE::AST_ARRAY_VARIABLE(string qualifier, string array_name, AST_
 }
 int AST_ARRAY_VARIABLE::accept(Visitor & v) { return v.visit(this); }
 
-AST_MEMBER_VARIABLE::AST_MEMBER_VARIABLE(string base_name, string member_name)
-{
+AST_MEMBER_VARIABLE::AST_MEMBER_VARIABLE(string base_name, string member_name) {
     this->type = "member";
     this->base_name = base_name;
     this->member_name = member_name;
 }
-int AST_MEMBER_VARIABLE::accept(Visitor & v) { return v.visit(this); }
+int AST_MEMBER_VARIABLE::accept(Visitor &v) { return v.visit(this); }
 
 AST_LITERAL::AST_LITERAL(int int_literal) { this->int_literal = int_literal; }
 int AST_LITERAL::accept(Visitor & v) { return v.visit(this); }
@@ -330,5 +329,10 @@ AST_FLOAT_LITERAL::AST_FLOAT_LITERAL(double value){ this->value = value; }
 int AST_FLOAT_LITERAL::accept(Visitor & v){ return v.visit(this); }
 AST_FUNCTION_CALL_EXPRESSION::AST_FUNCTION_CALL_EXPRESSION(string name, vector<AST_EXPRESSION_RULE*> args){ function_name=name; arguments=args; }
 int AST_FUNCTION_CALL_EXPRESSION::accept(Visitor & v){ return v.visit(this); }
-AST_MEMBER_CALL_EXPRESSION::AST_MEMBER_CALL_EXPRESSION(string qualifier, string member_name, vector<AST_EXPRESSION_RULE*> args){ this->qualifier=qualifier; this->member_name=member_name; this->arguments=args; }
-int AST_MEMBER_CALL_EXPRESSION::accept(Visitor & v){ return v.visit(this); }
+AST_MEMBER_CALL_EXPRESSION::AST_MEMBER_CALL_EXPRESSION(string qualifier, string member_name,
+                                                       vector<AST_EXPRESSION_RULE *> args) {
+    this->qualifier = qualifier;
+    this->member_name = member_name;
+    this->arguments = args;
+}
+int AST_MEMBER_CALL_EXPRESSION::accept(Visitor &v) { return v.visit(this); }

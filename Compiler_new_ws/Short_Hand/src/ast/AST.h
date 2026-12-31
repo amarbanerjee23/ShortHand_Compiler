@@ -55,22 +55,9 @@ class AST_MEMBER_VARIABLE;
 class AST_LITERAL;
 class AST_STRING_LITERAL;
 
-enum class ShortType {
-    Int = 1,
-    String = 2,
-    Void = 3,
-    Boolean = 4,
-    Float = 5,
-    Composite = 6
-};
+enum class ShortType { Int = 1, String = 2, Void = 3, Boolean = 4, Float = 5, Composite = 6 };
 
-enum class CompositeTypeKind {
-    Record = 1,
-    Enum = 2,
-    Option = 3,
-    Result = 4,
-    Slice = 5
-};
+enum class CompositeTypeKind { Record = 1, Enum = 2, Option = 3, Result = 4, Slice = 5 };
 
 struct AST_COMPOSITE_FIELD {
     string name;
@@ -104,7 +91,13 @@ struct AST_TYPED_ARRAY_DECLARATION {
 };
 
 // Preserve decimal magnitude for tensor literals without changing legacy Int32 conversion.
-struct AST_INTEGER_TOKEN { int legacy; double tensor; bool exceeds_int32_max; bool overflows_int32; operator int() const { return legacy; } };
+struct AST_INTEGER_TOKEN {
+    int legacy;
+    double tensor;
+    bool exceeds_int32_max;
+    bool overflows_int32;
+    operator int() const { return legacy; }
+};
 
 union _NODE_
 {
@@ -242,7 +235,8 @@ private:
     vector<AST_TYPED_SCALAR_DECLARATION> typed_scalars;
     vector<AST_TYPED_ARRAY_DECLARATION> typed_arrays;
     vector<AST_COMPOSITE_TYPE_DECLARATION> composite_types;
-public:
+
+  public:
     void push_back(string name);
     void push_back(string name, int size);
     void push_back(AST_DATA_DECLARATION_BLOCK * decl_block);
@@ -277,7 +271,9 @@ private:
     AST_STATEMENTS_BLOCK * block_statement;
 public:
     AST_FUNCTION_RULE(ShortType type,char * function_name,AST_DATA_DECLARATION_BLOCK * parameters, AST_STATEMENTS_BLOCK * block_statement);
-    AST_FUNCTION_RULE(string return_composite_name,char * function_name,AST_DATA_DECLARATION_BLOCK * parameters, AST_STATEMENTS_BLOCK * block_statement);
+    AST_FUNCTION_RULE(string return_composite_name, char *function_name,
+                      AST_DATA_DECLARATION_BLOCK *parameters,
+                      AST_STATEMENTS_BLOCK *block_statement);
     int accept(Visitor &);
 };
 
@@ -645,7 +641,8 @@ private:
     friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder;
     string variable_name;
     string resolved_symbol;
-public:
+
+  public:
     AST_SIMPLE_VARIABLE(string variable_name);
     int accept(Visitor &);
 };
@@ -660,17 +657,17 @@ private:
     string resolved_symbol;
     AST_EXPRESSION_RULE* index;
     bool tensor_element=false;
-    bool slice_element=false;
-    ShortType slice_element_type=ShortType::Int;
-public:
+    bool slice_element = false;
+    ShortType slice_element_type = ShortType::Int;
+
+  public:
     AST_ARRAY_VARIABLE(string array_name, AST_EXPRESSION_RULE * index);
-    AST_ARRAY_VARIABLE(string qualifier, string array_name, AST_EXPRESSION_RULE * index);
+    AST_ARRAY_VARIABLE(string qualifier, string array_name, AST_EXPRESSION_RULE *index);
     int accept(Visitor &);
 };
 
-class AST_MEMBER_VARIABLE : public AST_VARIABLE_RULE
-{
-public:
+class AST_MEMBER_VARIABLE : public AST_VARIABLE_RULE {
+  public:
     enum class ResolvedKind {
         Unresolved = 0,
         ModuleGlobal = 1,
@@ -678,9 +675,14 @@ public:
         OptionNone = 3,
         FieldProject = 4
     };
-private:
-    friend class Interpreter; friend class IR_Generator;
-    friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder;
+
+  private:
+    friend class Interpreter;
+    friend class IR_Generator;
+    friend class AST_Printer;
+    friend class SemanticAnalyzer;
+    friend class EvidenceEmitter;
+    friend class SemanticIRBuilder;
     string base_name;
     string member_name;
     ResolvedKind resolved_kind = ResolvedKind::Unresolved;
@@ -689,7 +691,8 @@ private:
     string resolved_composite_name;
     int field_index = -1;
     ShortType field_type = ShortType::Void;
-public:
+
+  public:
     AST_MEMBER_VARIABLE(string base_name, string member_name);
     int accept(Visitor &);
 };
@@ -708,27 +711,30 @@ public:
 class AST_BOOL_LITERAL : public AST_EXPRESSION_RULE { private: friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder; bool value; public: AST_BOOL_LITERAL(bool value); int accept(Visitor &); };
 class AST_FLOAT_LITERAL : public AST_EXPRESSION_RULE { private: friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder; double value; public: AST_FLOAT_LITERAL(double value); int accept(Visitor &); };
 class AST_FUNCTION_CALL_EXPRESSION : public AST_EXPRESSION_RULE {
-public:
-    enum class ResolvedKind {
-        FunctionCall = 0,
-        RecordConstruct = 1,
-        SliceConstruct = 2
-    };
-private:
-    friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder;
+  public:
+    enum class ResolvedKind { FunctionCall = 0, RecordConstruct = 1, SliceConstruct = 2 };
+
+  private:
+    friend class Interpreter;
+    friend class IR_Generator;
+    friend class AST_Printer;
+    friend class SemanticAnalyzer;
+    friend class EvidenceEmitter;
+    friend class SemanticIRBuilder;
     std::string function_name;
-    std::vector<AST_EXPRESSION_RULE*> arguments;
+    std::vector<AST_EXPRESSION_RULE *> arguments;
     ResolvedKind resolved_kind = ResolvedKind::FunctionCall;
     std::string resolved_symbol;
     std::string resolved_composite_name;
     std::string slice_owner_symbol;
-public:
-    AST_FUNCTION_CALL_EXPRESSION(std::string name, std::vector<AST_EXPRESSION_RULE*> args);
+
+  public:
+    AST_FUNCTION_CALL_EXPRESSION(std::string name, std::vector<AST_EXPRESSION_RULE *> args);
     int accept(Visitor &);
 };
 
 class AST_MEMBER_CALL_EXPRESSION : public AST_EXPRESSION_RULE {
-public:
+  public:
     enum class ResolvedKind {
         Unresolved = 0,
         ModuleCall = 1,
@@ -737,17 +743,25 @@ public:
         ResultError = 4,
         SliceView = 5
     };
-private:
-    friend class Interpreter; friend class IR_Generator; friend class AST_Printer; friend class SemanticAnalyzer; friend class EvidenceEmitter; friend class SemanticIRBuilder;
+
+  private:
+    friend class Interpreter;
+    friend class IR_Generator;
+    friend class AST_Printer;
+    friend class SemanticAnalyzer;
+    friend class EvidenceEmitter;
+    friend class SemanticIRBuilder;
     std::string qualifier;
     std::string member_name;
-    std::vector<AST_EXPRESSION_RULE*> arguments;
+    std::vector<AST_EXPRESSION_RULE *> arguments;
     ResolvedKind resolved_kind = ResolvedKind::Unresolved;
     std::string resolved_symbol;
     std::string resolved_composite_name;
     std::string slice_owner_symbol;
-public:
-    AST_MEMBER_CALL_EXPRESSION(std::string qualifier, std::string member_name, std::vector<AST_EXPRESSION_RULE*> args);
+
+  public:
+    AST_MEMBER_CALL_EXPRESSION(std::string qualifier, std::string member_name,
+                               std::vector<AST_EXPRESSION_RULE *> args);
     int accept(Visitor &);
 };
 

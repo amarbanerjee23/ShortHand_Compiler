@@ -79,10 +79,8 @@ private:
     void registerFunctions(AST_FUNCTION_LIST_RULE *functions, const std::string &source_path);
     static RuntimeValue defaultValue(ShortType type);
     RuntimeValue defaultCompositeValue(const std::string &composite_name) const;
-    RuntimeValue constructSlice(const void *node,
-                                const std::string &composite_name,
-                                const std::string &owner_symbol,
-                                AST_EXPRESSION_RULE *offset_expr,
+    RuntimeValue constructSlice(const void *node, const std::string &composite_name,
+                                const std::string &owner_symbol, AST_EXPRESSION_RULE *offset_expr,
                                 AST_EXPRESSION_RULE *length_expr);
     static bool truthy(const RuntimeValue &value);
     RuntimeValue evaluate(AST_EXPRESSION_RULE *expression);
@@ -140,7 +138,7 @@ public:
 
     int visit(AST_SIMPLE_VARIABLE * variable_single_int);
     int visit(AST_ARRAY_VARIABLE * variable_array_int);
-    int visit(AST_MEMBER_VARIABLE * member_variable);
+    int visit(AST_MEMBER_VARIABLE *member_variable);
     int visit(AST_LITERAL * int_literal);
     int visit(AST_STRING_LITERAL * string_literal);
     int visit(AST_BOOL_LITERAL *);

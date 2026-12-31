@@ -29,9 +29,10 @@ struct CostEstimate {
 CostModelConfig defaultCostModelConfigFromEnvironment();
 CostEstimate estimateCost(const semantic_ir::AffineKernel &kernel,
                           const CostModelConfig &config = defaultCostModelConfigFromEnvironment());
-CostEstimate estimateAffineShapeCost(std::size_t batch, std::size_t m, std::size_t k, std::size_t n,
-                                     std::size_t layers = 1,
-                                     const CostModelConfig &config = defaultCostModelConfigFromEnvironment());
+CostEstimate
+estimateAffineShapeCost(std::size_t batch, std::size_t m, std::size_t k, std::size_t n,
+                        std::size_t layers = 1,
+                        const CostModelConfig &config = defaultCostModelConfigFromEnvironment());
 bool prepare(semantic_ir::ProgramIR &program, bool hybrid, std::string &error,
              std::optional<double> threshold_override = std::nullopt);
 }

@@ -510,11 +510,11 @@ private:
         Clock::time_point begin{},validation{},tensor_setup{},invoke{},copy{},telemetry{};
         if constexpr (Profiled) begin=Clock::now();
         InferenceResult r;
-        r.backend=use_cuda_?BackendKind::OnnxRuntimeCUDA:BackendKind::OnnxRuntimeCPU;
-        r.backend_name=r.provider_name=use_cuda_?"onnxruntime_cuda":"onnxruntime_cpu";
-        r.selected_device_class=use_cuda_?"gpu":"cpu";
-        r.selected_device_id=use_cuda_?"gpu:0":"cpu:0";
-        TelemetryTimer timer(r.backend_name,"prepared_inference");
+        r.backend = use_cuda_ ? BackendKind::OnnxRuntimeCUDA : BackendKind::OnnxRuntimeCPU;
+        r.backend_name = r.provider_name = use_cuda_ ? "onnxruntime_cuda" : "onnxruntime_cpu";
+        r.selected_device_class = use_cuda_ ? "gpu" : "cpu";
+        r.selected_device_id = use_cuda_ ? "gpu:0" : "cpu:0";
+        TelemetryTimer timer(r.backend_name, "prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
             if (ins_.size() != 1 || outs_.size() != 1 || in_.element_type != ElementType::Float32 ||
@@ -611,11 +611,11 @@ private:
         Clock::time_point begin{},validation{},tensor_setup{},invoke{},copy{},telemetry{};
         if constexpr (Profiled) begin=Clock::now();
         InferenceResult r;
-        r.backend=use_cuda_?BackendKind::OnnxRuntimeCUDA:BackendKind::OnnxRuntimeCPU;
-        r.backend_name=r.provider_name=use_cuda_?"onnxruntime_cuda":"onnxruntime_cpu";
-        r.selected_device_class=use_cuda_?"gpu":"cpu";
-        r.selected_device_id=use_cuda_?"gpu:0":"cpu:0";
-        TelemetryTimer timer(r.backend_name,"prepared_inference");
+        r.backend = use_cuda_ ? BackendKind::OnnxRuntimeCUDA : BackendKind::OnnxRuntimeCPU;
+        r.backend_name = r.provider_name = use_cuda_ ? "onnxruntime_cuda" : "onnxruntime_cpu";
+        r.selected_device_class = use_cuda_ ? "gpu" : "cpu";
+        r.selected_device_id = use_cuda_ ? "gpu:0" : "cpu:0";
+        TelemetryTimer timer(r.backend_name, "prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
             validateRuntimeInput(input);
@@ -763,7 +763,7 @@ private:
     // Ort::Env.
     std::shared_ptr<Ort::Env> env_;
     std::unique_ptr<Ort::Session> session_; std::size_t maximum_; Ort::MemoryInfo memory_;
-    bool use_cuda_=false;
+    bool use_cuda_ = false;
     TensorSpec in_,out_; std::string in_name_,out_name_;
     std::vector<TensorSpec> ins_, outs_;
     std::vector<std::string> in_names_, out_names_;
@@ -772,19 +772,33 @@ private:
 #endif
 std::unique_ptr<PreparedInference> OnnxRuntimeBackend::prepare(const ModelSpec &m,const InferenceConfiguration &c,std::string &error) {
 #if SHORTHAND_HAS_ONNXRUNTIME
-    try { auto p=std::make_unique<OnnxPreparedSession>(m,c,false); error.clear(); return p; }
-    catch (const std::exception &e) { error=e.what(); }
+    try {
+        auto p = std::make_unique<OnnxPreparedSession>(m, c, false);
+        error.clear();
+        return p;
+    } catch (const std::exception &e) {
+        error = e.what();
+    }
 #else
     (void)m; (void)c; error="onnxruntime_sdk_unavailable";
 #endif
     return nullptr;
 }
-std::unique_ptr<PreparedInference> OnnxRuntimeCudaBackend::prepare(const ModelSpec &m,const InferenceConfiguration &c,std::string &error) {
+std::unique_ptr<PreparedInference> OnnxRuntimeCudaBackend::prepare(const ModelSpec &m,
+                                                                   const InferenceConfiguration &c,
+                                                                   std::string &error) {
 #if SHORTHAND_HAS_ONNXRUNTIME
-    try { auto p=std::make_unique<OnnxPreparedSession>(m,c,true); error.clear(); return p; }
-    catch (const std::exception &e) { error=e.what(); }
+    try {
+        auto p = std::make_unique<OnnxPreparedSession>(m, c, true);
+        error.clear();
+        return p;
+    } catch (const std::exception &e) {
+        error = e.what();
+    }
 #else
-    (void)m; (void)c; error="onnxruntime_cuda_sdk_unavailable";
+    (void)m;
+    (void)c;
+    error = "onnxruntime_cuda_sdk_unavailable";
 #endif
     return nullptr;
 }

@@ -8,7 +8,6 @@ if [[ -d "${LLVM_BIN}" ]]; then
   export PATH="${LLVM_BIN}:${PATH}"
 fi
 
-MLIR_TRANSLATE="$(command -v mlir-translate-18 || command -v mlir-translate || true)"
 CLANG="$(command -v clang-18 || command -v clang || true)"
 LLC="$(command -v llc-18 || command -v llc || true)"
 

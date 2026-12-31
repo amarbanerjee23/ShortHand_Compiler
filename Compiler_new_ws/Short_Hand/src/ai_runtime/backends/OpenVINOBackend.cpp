@@ -8,25 +8,25 @@
 #include <string>
 
 #if SHORTHAND_HAS_OPENVINO
-#  if defined(__has_include)
-#    if __has_include(<openvino/openvino.hpp>)
-#      define SHORTHAND_OPENVINO_NATIVE_HEADERS 1
-#      include <openvino/openvino.hpp>
-#    else
-#      define SHORTHAND_OPENVINO_NATIVE_HEADERS 0
-#    endif
-#  else
-#    define SHORTHAND_OPENVINO_NATIVE_HEADERS 0
-#  endif
+#if defined(__has_include)
+#if __has_include(<openvino/openvino.hpp>)
+#define SHORTHAND_OPENVINO_NATIVE_HEADERS 1
+#include <openvino/openvino.hpp>
 #else
-#  define SHORTHAND_OPENVINO_NATIVE_HEADERS 0
+#define SHORTHAND_OPENVINO_NATIVE_HEADERS 0
+#endif
+#else
+#define SHORTHAND_OPENVINO_NATIVE_HEADERS 0
+#endif
+#else
+#define SHORTHAND_OPENVINO_NATIVE_HEADERS 0
 #endif
 
 #if !SHORTHAND_OPENVINO_NATIVE_HEADERS && SHORTHAND_HAS_OPENVINO && SHORTHAND_HAS_ONNXRUNTIME
-#  define SHORTHAND_OPENVINO_ORT_EP 1
-#  include <onnxruntime_cxx_api.h>
+#define SHORTHAND_OPENVINO_ORT_EP 1
+#include <onnxruntime_cxx_api.h>
 #else
-#  define SHORTHAND_OPENVINO_ORT_EP 0
+#define SHORTHAND_OPENVINO_ORT_EP 0
 #endif
 
 namespace shorthand::ai {
@@ -40,10 +40,10 @@ namespace {
 }
 
 [[maybe_unused]] std::string normalizeDeviceTarget(std::string device) {
-    std::transform(device.begin(), device.end(), device.begin(), [](unsigned char c) {
-        return static_cast<char>(std::toupper(c));
-    });
-    if (device == "GPU" || device == "NPU" || device == "CPU") return device;
+    std::transform(device.begin(), device.end(), device.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    if (device == "GPU" || device == "NPU" || device == "CPU")
+        return device;
     return "CPU";
 }
 
@@ -52,7 +52,8 @@ bool ortOpenVinoProviderAvailable() {
     try {
         const auto providers = Ort::GetAvailableProviders();
         for (const auto &p : providers) {
-            if (p == "OpenVINOExecutionProvider") return true;
+            if (p == "OpenVINOExecutionProvider")
+                return true;
         }
     } catch (...) {
         return false;
@@ -63,11 +64,12 @@ bool ortOpenVinoProviderAvailable() {
 
 #if SHORTHAND_OPENVINO_NATIVE_HEADERS
 class OpenVINOPreparedSession final : public PreparedInference {
-public:
+  public:
     OpenVINOPreparedSession(const ModelSpec &model, const InferenceConfiguration &config)
         : target_device_(normalizeDeviceTarget(config.target_device)) {
         const std::string path = stripQuotes(model.path);
-        if (path.empty()) throw std::runtime_error("missing_model_path");
+        if (path.empty())
+            throw std::runtime_error("missing_model_path");
         ov::Core core;
         auto ov_model = core.read_model(path);
         ov::AnyMap properties;
@@ -111,7 +113,8 @@ public:
         try {
             ov::Shape ov_shape;
             ov_shape.reserve(input.spec.shape.size());
-            for (int64_t d : input.spec.shape) ov_shape.push_back(static_cast<size_t>(d));
+            for (int64_t d : input.spec.shape)
+                ov_shape.push_back(static_cast<size_t>(d));
             ov::Tensor in_tensor(ov::element::f32, ov_shape, const_cast<float *>(input.f32Data()));
             request_.set_input_tensor(in_tensor);
             request_.infer();
@@ -137,7 +140,7 @@ public:
         }
     }
 
-private:
+  private:
     std::string target_device_;
     ov::CompiledModel compiled_;
     ov::InferRequest request_;
@@ -171,7 +174,8 @@ BackendCapabilities OpenVINOBackend::capabilities() const {
     c.unavailable_reason = "OpenVINO SDK detected but direct execution is not yet enabled";
 #else
     c.available = false;
-    c.unavailable_reason = "openvino backend not built. Set SDK root and enable the matching SHORTHAND_ENABLE option.";
+    c.unavailable_reason =
+        "openvino backend not built. Set SDK root and enable the matching SHORTHAND_ENABLE option.";
 #endif
     return c;
 }

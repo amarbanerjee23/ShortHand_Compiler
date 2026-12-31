@@ -13,12 +13,15 @@ static void setEnv(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value ? value : "");
 #else
-    if (value) setenv(name, value, 1);
-    else unsetenv(name);
+    if (value)
+        setenv(name, value, 1);
+    else
+        unsetenv(name);
 #endif
 }
 
-static sir::ProgramIR makeProgram(const std::string &path, int64_t batch, int64_t inputs, int64_t outputs) {
+static sir::ProgramIR makeProgram(const std::string &path, int64_t batch, int64_t inputs,
+                                  int64_t outputs) {
     sir::ProgramIR p;
     sir::ModelOp m("affine");
     m.format = sir::ModelFormat::Onnx;
@@ -35,9 +38,15 @@ static sir::ProgramIR makeProgram(const std::string &path, int64_t batch, int64_
     p.tensors.emplace_back("y", sir::ElementType::Float32, sir::TensorShape{{batch, outputs}});
     p.inferences.emplace_back("affine", "x", "y");
 
-    sir::Statement s0; s0.kind = sir::Statement::Kind::Tensor; s0.declaration = 0;
-    sir::Statement s1; s1.kind = sir::Statement::Kind::Tensor; s1.declaration = 1;
-    sir::Statement s2; s2.kind = sir::Statement::Kind::Infer; s2.declaration = 0;
+    sir::Statement s0;
+    s0.kind = sir::Statement::Kind::Tensor;
+    s0.declaration = 0;
+    sir::Statement s1;
+    s1.kind = sir::Statement::Kind::Tensor;
+    s1.declaration = 1;
+    sir::Statement s2;
+    s2.kind = sir::Statement::Kind::Infer;
+    s2.declaration = 0;
     p.body.body = {s0, s1, s2};
     return p;
 }
@@ -87,32 +96,39 @@ int main(int argc, char **argv) {
         assert(p.models[0].aot.has_value());
         assert(p.models[0].aot_dispatch.has_value());
         assert(p.models[0].aot_dispatch->backend == "aot");
-        assert(p.models[0].aot_dispatch->reason.find("cost_model_aot_preferred") != std::string::npos);
+        assert(p.models[0].aot_dispatch->reason.find("cost_model_aot_preferred") !=
+               std::string::npos);
 
         std::ostringstream mlirOut;
         assert(shorthand::lowering::emitProgram(p, mlirOut, /*llvmIR=*/false, error));
         const std::string mlirText = mlirOut.str();
         assert(mlirText.find("shorthand.dispatch_backend = \"aot\"") != std::string::npos);
-        assert(mlirText.find("shorthand.dispatch_reason = \"cost_model_aot_preferred") != std::string::npos);
+        assert(mlirText.find("shorthand.dispatch_reason = \"cost_model_aot_preferred") !=
+               std::string::npos);
         assert(mlirText.find("shorthand.estimated_aot_us =") != std::string::npos);
         assert(mlirText.find("shorthand.estimated_ort_us =") != std::string::npos);
         assert(mlirText.find("__sh_aot_v1_") != std::string::npos);
         assert(mlirText.find("short_ai_infer_f32") == std::string::npos);
     }
-    for (const auto &[path, batch] : std::vector<std::pair<std::string, int64_t>>{{path_b16, 16}, {path_b32, 32}}) {
+    for (const auto &[path, batch] :
+         std::vector<std::pair<std::string, int64_t>>{{path_b16, 16}, {path_b32, 32}}) {
         auto p = makeProgram(path, batch, 64, 10);
         assert(aot::prepare(p, /*hybrid=*/true, error));
         assert(!p.models[0].aot.has_value());
         assert(p.models[0].aot_dispatch.has_value());
         assert(p.models[0].aot_dispatch->backend == "onnxruntime_cpu");
-        assert(p.models[0].aot_dispatch->reason.find("cost_model_ort_preferred") != std::string::npos);
+        assert(p.models[0].aot_dispatch->reason.find("cost_model_ort_preferred") !=
+               std::string::npos);
 
         std::ostringstream mlirOut;
         assert(shorthand::lowering::emitProgram(p, mlirOut, /*llvmIR=*/false, error));
         const std::string mlirText = mlirOut.str();
-        assert(mlirText.find("shorthand.execution = \"onnxruntime_cpu_cost_dispatch\"") != std::string::npos);
-        assert(mlirText.find("shorthand.dispatch_backend = \"onnxruntime_cpu\"") != std::string::npos);
-        assert(mlirText.find("shorthand.dispatch_reason = \"cost_model_ort_preferred") != std::string::npos);
+        assert(mlirText.find("shorthand.execution = \"onnxruntime_cpu_cost_dispatch\"") !=
+               std::string::npos);
+        assert(mlirText.find("shorthand.dispatch_backend = \"onnxruntime_cpu\"") !=
+               std::string::npos);
+        assert(mlirText.find("shorthand.dispatch_reason = \"cost_model_ort_preferred") !=
+               std::string::npos);
         assert(mlirText.find("shorthand.estimated_aot_us =") != std::string::npos);
         assert(mlirText.find("shorthand.estimated_ort_us =") != std::string::npos);
         assert(mlirText.find("short_ai_infer_f32") != std::string::npos);
@@ -141,6 +157,7 @@ int main(int argc, char **argv) {
         assert(!aot::prepare(bad, /*hybrid=*/true, error, -1.0));
     }
 
-    std::cout << "PASS AOT/ORT cost dispatch unit test: batch=1/8/16/32, MLIR ModelOp attributes, threshold overrides\n";
+    std::cout << "PASS AOT/ORT cost dispatch unit test: batch=1/8/16/32, MLIR ModelOp attributes, "
+                 "threshold overrides\n";
     return 0;
 }

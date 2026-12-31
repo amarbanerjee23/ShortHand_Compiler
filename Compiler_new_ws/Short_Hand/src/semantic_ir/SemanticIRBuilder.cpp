@@ -14,13 +14,12 @@ sir::ScalarType scalar(ShortType type) {
     case ShortType::Float: return sir::ScalarType::Float64;
     case ShortType::String: return sir::ScalarType::String;
     case ShortType::Void: return sir::ScalarType::Void;
-    case ShortType::Composite: return sir::ScalarType::Composite;
+    case ShortType::Composite:
+        return sir::ScalarType::Composite;
     }
     return sir::ScalarType::Void;
 }
-std::string unquote(std::string s) {
-    return shorthand::util::unescapeShortStringLiteral(s);
-}
+std::string unquote(std::string s) { return shorthand::util::unescapeShortStringLiteral(s); }
 sir::TensorShape shape(const std::string &text) {
     sir::TensorShape result;
     std::istringstream in(text);
@@ -83,18 +82,22 @@ sir::SourceRange SemanticIRBuilder::range(const void *node) const {
     const auto r = shorthand_get_ast_source_range(node);
     return {{file_, r.begin.line, r.begin.column}, {file_, r.end.line, r.end.column}};
 }
-std::vector<SemanticIRBuilder::Var> SemanticIRBuilder::declarations(AST_DATA_DECLARATION_BLOCK *node, bool is_global) {
+std::vector<SemanticIRBuilder::Var>
+SemanticIRBuilder::declarations(AST_DATA_DECLARATION_BLOCK *node, bool is_global) {
     std::vector<Var> result;
     if (!node) return result;
     for (const auto &v : node->typed_scalars) {
-        const std::string name = (is_global && !v.resolved_symbol.empty()) ? v.resolved_symbol : v.name;
-        const std::string comp = v.type == ShortType::Composite
-            ? (v.resolved_composite_name.empty() ? v.composite_type_name : v.resolved_composite_name)
-            : std::string();
+        const std::string name =
+            (is_global && !v.resolved_symbol.empty()) ? v.resolved_symbol : v.name;
+        const std::string comp = v.type == ShortType::Composite ? (v.resolved_composite_name.empty()
+                                                                       ? v.composite_type_name
+                                                                       : v.resolved_composite_name)
+                                                                : std::string();
         result.push_back({name, scalar(v.type), 0, range(node), comp});
     }
     for (const auto &v : node->typed_arrays) {
-        const std::string name = (is_global && !v.resolved_symbol.empty()) ? v.resolved_symbol : v.name;
+        const std::string name =
+            (is_global && !v.resolved_symbol.empty()) ? v.resolved_symbol : v.name;
         result.push_back({name, scalar(v.type), v.size, range(node), {}});
     }
     return result;
@@ -104,7 +107,8 @@ void SemanticIRBuilder::signatures(AST_PROGRAM *node) {
     if (node->decl_block) {
         for (const auto &c : node->decl_block->composite_types) {
             const std::string key = c.mangled_name.empty() ? c.name : c.mangled_name;
-            if (!composites_.emplace(key, c).second) continue;
+            if (!composites_.emplace(key, c).second)
+                continue;
             sir::Composite sc;
             sc.name = key;
             switch (c.kind) {
@@ -138,13 +142,17 @@ void SemanticIRBuilder::signatures(AST_PROGRAM *node) {
             result_.composites.push_back(std::move(sc));
         }
     }
-    for (const auto &v : declarations(node->decl_block, true)) globals_[v.name] = {v.type, v.composite};
+    for (const auto &v : declarations(node->decl_block, true))
+        globals_[v.name] = {v.type, v.composite};
     if (node->functions) {
         for (auto *f : node->functions->functions) {
-            const std::string sym = f->resolved_symbol.empty() ? std::string(f->function_name) : f->resolved_symbol;
+            const std::string sym =
+                f->resolved_symbol.empty() ? std::string(f->function_name) : f->resolved_symbol;
             const std::string rcomp = f->type == ShortType::Composite
-                ? (f->resolved_return_composite_name.empty() ? f->return_composite_name : f->resolved_return_composite_name)
-                : std::string();
+                                          ? (f->resolved_return_composite_name.empty()
+                                                 ? f->return_composite_name
+                                                 : f->resolved_return_composite_name)
+                                          : std::string();
             returns_[sym] = {scalar(f->type), rcomp};
         }
     }
@@ -155,16 +163,19 @@ void SemanticIRBuilder::functions(AST_PROGRAM *node) {
     if (!node->functions) return;
     for (auto *f : node->functions->functions) {
         sir::Function function;
-        function.name = f->resolved_symbol.empty() ? std::string(f->function_name) : f->resolved_symbol;
+        function.name =
+            f->resolved_symbol.empty() ? std::string(f->function_name) : f->resolved_symbol;
         function.result = scalar(f->type);
         if (f->type == ShortType::Composite) {
             function.result_composite = f->resolved_return_composite_name.empty()
-                ? f->return_composite_name : f->resolved_return_composite_name;
+                                            ? f->return_composite_name
+                                            : f->resolved_return_composite_name;
         }
         function.parameters = declarations(f->parameters, false);
         function.source_range = range(f);
         scopes_.push_back({});
-        for (const auto &v : function.parameters) scopes_.back()[v.name] = {v.type, v.composite};
+        for (const auto &v : function.parameters)
+            scopes_.back()[v.name] = {v.type, v.composite};
         function.body = statement(f->block_statement);
         scopes_.pop_back();
         result_.functions.push_back(std::move(function));
@@ -172,10 +183,13 @@ void SemanticIRBuilder::functions(AST_PROGRAM *node) {
 }
 SemanticIRBuilder::TypedSym SemanticIRBuilder::variableType(const std::string &name) {
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
-        auto found = it->find(name); if (found != it->end()) return found->second;
+        auto found = it->find(name);
+        if (found != it->end())
+            return found->second;
     }
     auto found = globals_.find(name);
-    if (found != globals_.end()) return found->second;
+    if (found != globals_.end())
+        return found->second;
     error_ = "unresolved variable in SemanticIR: " + name;
     return {Type::Void, ""};
 }
@@ -184,20 +198,43 @@ SemanticIRBuilder::Expr SemanticIRBuilder::defaultScalarExpr(Type t, const sir::
     e.source_range = r;
     e.type = t;
     switch (t) {
-    case Type::Bool: e.kind = Expr::Kind::Boolean; e.integer = 0; break;
-    case Type::Float64: e.kind = Expr::Kind::Float; e.decimal = 0.0; break;
-    case Type::String: e.kind = Expr::Kind::String; e.name = ""; break;
-    default: e.kind = Expr::Kind::Integer; e.integer = 0; break;
+    case Type::Bool:
+        e.kind = Expr::Kind::Boolean;
+        e.integer = 0;
+        break;
+    case Type::Float64:
+        e.kind = Expr::Kind::Float;
+        e.decimal = 0.0;
+        break;
+    case Type::String:
+        e.kind = Expr::Kind::String;
+        e.name = "";
+        break;
+    default:
+        e.kind = Expr::Kind::Integer;
+        e.integer = 0;
+        break;
     }
     return e;
 }
 SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node) {
-    Expr e; e.source_range = range(node);
-    if (auto *n = dynamic_cast<AST_LITERAL *>(node)) { e.integer = n->int_literal; }
-    else if (auto *n = dynamic_cast<AST_BOOL_LITERAL *>(node)) { e.kind = Expr::Kind::Boolean; e.type = Type::Bool; e.integer = n->value ? 1 : 0; }
-    else if (auto *n = dynamic_cast<AST_FLOAT_LITERAL *>(node)) { e.kind = Expr::Kind::Float; e.type = Type::Float64; e.decimal = n->value; }
-    else if (auto *n = dynamic_cast<AST_STRING_LITERAL *>(node)) { e.kind = Expr::Kind::String; e.type = Type::String; e.name = unquote(n->string_literal); }
-    else if (auto *n = dynamic_cast<AST_SIMPLE_VARIABLE *>(node)) {
+    Expr e;
+    e.source_range = range(node);
+    if (auto *n = dynamic_cast<AST_LITERAL *>(node)) {
+        e.integer = n->int_literal;
+    } else if (auto *n = dynamic_cast<AST_BOOL_LITERAL *>(node)) {
+        e.kind = Expr::Kind::Boolean;
+        e.type = Type::Bool;
+        e.integer = n->value ? 1 : 0;
+    } else if (auto *n = dynamic_cast<AST_FLOAT_LITERAL *>(node)) {
+        e.kind = Expr::Kind::Float;
+        e.type = Type::Float64;
+        e.decimal = n->value;
+    } else if (auto *n = dynamic_cast<AST_STRING_LITERAL *>(node)) {
+        e.kind = Expr::Kind::String;
+        e.type = Type::String;
+        e.name = unquote(n->string_literal);
+    } else if (auto *n = dynamic_cast<AST_SIMPLE_VARIABLE *>(node)) {
         e.kind = Expr::Kind::Variable;
         e.name = n->resolved_symbol.empty() ? n->variable_name : n->resolved_symbol;
         const auto sym = variableType(e.name);
@@ -230,7 +267,11 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             e.kind = Expr::Kind::Construct;
             e.type = Type::Composite;
             e.composite = n->resolved_composite_name;
-            Expr tag; tag.kind = Expr::Kind::Integer; tag.type = Type::Int32; tag.integer = n->field_index; tag.source_range = e.source_range;
+            Expr tag;
+            tag.kind = Expr::Kind::Integer;
+            tag.type = Type::Int32;
+            tag.integer = n->field_index;
+            tag.source_range = e.source_range;
             e.operands.push_back(std::move(tag));
             break;
         }
@@ -238,10 +279,15 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             e.kind = Expr::Kind::Construct;
             e.type = Type::Composite;
             e.composite = n->resolved_composite_name;
-            Expr tag; tag.kind = Expr::Kind::Integer; tag.type = Type::Int32; tag.integer = 0; tag.source_range = e.source_range;
+            Expr tag;
+            tag.kind = Expr::Kind::Integer;
+            tag.type = Type::Int32;
+            tag.integer = 0;
+            tag.source_range = e.source_range;
             e.operands.push_back(std::move(tag));
             const auto cit = composites_.find(n->resolved_composite_name);
-            const Type payload_t = cit == composites_.end() ? Type::Int32 : scalar(cit->second.payload_type);
+            const Type payload_t =
+                cit == composites_.end() ? Type::Int32 : scalar(cit->second.payload_type);
             e.operands.push_back(defaultScalarExpr(payload_t, e.source_range));
             break;
         }
@@ -260,21 +306,27 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             break;
         }
         case AST_MEMBER_VARIABLE::ResolvedKind::Unresolved:
-            error_ = "unresolved member expression in SemanticIR: " + n->base_name + "." + n->member_name;
+            error_ = "unresolved member expression in SemanticIR: " + n->base_name + "." +
+                     n->member_name;
             break;
         }
     } else if (auto *n = dynamic_cast<AST_BINARY_EXPRESSION_RULE *>(node)) {
-        e.kind = Expr::Kind::Binary; e.opcode = n->op;
+        e.kind = Expr::Kind::Binary;
+        e.opcode = n->op;
         e.operands.push_back(expression(n->left)); e.operands.push_back(expression(n->right));
         e.type = e.opcode >= AST_BINARY_EXPRESSION_RULE::LESS ? Type::Bool : e.operands[0].type;
     } else if (auto *n = dynamic_cast<AST_UNARY_EXPRESSION_RULE *>(node)) {
-        e.kind = Expr::Kind::Unary; e.opcode = n->op; e.operands.push_back(expression(n->expression)); e.type = e.operands[0].type;
+        e.kind = Expr::Kind::Unary;
+        e.opcode = n->op;
+        e.operands.push_back(expression(n->expression));
+        e.type = e.operands[0].type;
     } else if (auto *n = dynamic_cast<AST_FUNCTION_CALL_EXPRESSION *>(node)) {
         if (n->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::RecordConstruct) {
             e.kind = Expr::Kind::Construct;
             e.type = Type::Composite;
             e.composite = n->resolved_composite_name;
-            for (auto *arg : n->arguments) e.operands.push_back(expression(arg));
+            for (auto *arg : n->arguments)
+                e.operands.push_back(expression(arg));
         } else if (n->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::SliceConstruct) {
             e.kind = Expr::Kind::Slice;
             e.type = Type::Composite;
@@ -286,9 +338,14 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             e.kind = Expr::Kind::Call;
             e.name = n->resolved_symbol.empty() ? n->function_name : n->resolved_symbol;
             auto found = returns_.find(e.name);
-            if (found == returns_.end()) error_ = "unresolved function in SemanticIR: " + e.name;
-            else { e.type = found->second.type; e.composite = found->second.composite; }
-            for (auto *arg : n->arguments) e.operands.push_back(expression(arg));
+            if (found == returns_.end())
+                error_ = "unresolved function in SemanticIR: " + e.name;
+            else {
+                e.type = found->second.type;
+                e.composite = found->second.composite;
+            }
+            for (auto *arg : n->arguments)
+                e.operands.push_back(expression(arg));
         }
     } else if (auto *n = dynamic_cast<AST_MEMBER_CALL_EXPRESSION *>(node)) {
         switch (n->resolved_kind) {
@@ -296,16 +353,25 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             e.kind = Expr::Kind::Call;
             e.name = n->resolved_symbol;
             auto found = returns_.find(e.name);
-            if (found == returns_.end()) error_ = "unresolved module function in SemanticIR: " + e.name;
-            else { e.type = found->second.type; e.composite = found->second.composite; }
-            for (auto *arg : n->arguments) e.operands.push_back(expression(arg));
+            if (found == returns_.end())
+                error_ = "unresolved module function in SemanticIR: " + e.name;
+            else {
+                e.type = found->second.type;
+                e.composite = found->second.composite;
+            }
+            for (auto *arg : n->arguments)
+                e.operands.push_back(expression(arg));
             break;
         }
         case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::OptionSome: {
             e.kind = Expr::Kind::Construct;
             e.type = Type::Composite;
             e.composite = n->resolved_composite_name;
-            Expr tag; tag.kind = Expr::Kind::Integer; tag.type = Type::Int32; tag.integer = 1; tag.source_range = e.source_range;
+            Expr tag;
+            tag.kind = Expr::Kind::Integer;
+            tag.type = Type::Int32;
+            tag.integer = 1;
+            tag.source_range = e.source_range;
             e.operands.push_back(std::move(tag));
             e.operands.push_back(expression(n->arguments[0]));
             break;
@@ -314,11 +380,16 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             e.kind = Expr::Kind::Construct;
             e.type = Type::Composite;
             e.composite = n->resolved_composite_name;
-            Expr tag; tag.kind = Expr::Kind::Integer; tag.type = Type::Int32; tag.integer = 0; tag.source_range = e.source_range;
+            Expr tag;
+            tag.kind = Expr::Kind::Integer;
+            tag.type = Type::Int32;
+            tag.integer = 0;
+            tag.source_range = e.source_range;
             e.operands.push_back(std::move(tag));
             e.operands.push_back(expression(n->arguments[0]));
             const auto cit = composites_.find(n->resolved_composite_name);
-            const Type err_t = cit == composites_.end() ? Type::Int32 : scalar(cit->second.error_type);
+            const Type err_t =
+                cit == composites_.end() ? Type::Int32 : scalar(cit->second.error_type);
             e.operands.push_back(defaultScalarExpr(err_t, e.source_range));
             break;
         }
@@ -326,10 +397,15 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             e.kind = Expr::Kind::Construct;
             e.type = Type::Composite;
             e.composite = n->resolved_composite_name;
-            Expr tag; tag.kind = Expr::Kind::Integer; tag.type = Type::Int32; tag.integer = 1; tag.source_range = e.source_range;
+            Expr tag;
+            tag.kind = Expr::Kind::Integer;
+            tag.type = Type::Int32;
+            tag.integer = 1;
+            tag.source_range = e.source_range;
             e.operands.push_back(std::move(tag));
             const auto cit = composites_.find(n->resolved_composite_name);
-            const Type ok_t = cit == composites_.end() ? Type::Int32 : scalar(cit->second.payload_type);
+            const Type ok_t =
+                cit == composites_.end() ? Type::Int32 : scalar(cit->second.payload_type);
             e.operands.push_back(defaultScalarExpr(ok_t, e.source_range));
             e.operands.push_back(expression(n->arguments[0]));
             break;
@@ -344,22 +420,31 @@ SemanticIRBuilder::Expr SemanticIRBuilder::expression(AST_EXPRESSION_RULE *node)
             break;
         }
         case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::Unresolved:
-            error_ = "unresolved qualified call in SemanticIR: " + n->qualifier + "." + n->member_name;
+            error_ =
+                "unresolved qualified call in SemanticIR: " + n->qualifier + "." + n->member_name;
             break;
         }
-    } else { error_ = "unsupported expression in SemanticIR"; }
+    } else {
+        error_ = "unsupported expression in SemanticIR";
+    }
     return e;
 }
 SemanticIRBuilder::Stmt SemanticIRBuilder::statement(AST_STATEMENT_RULE *node) {
-    Stmt s; s.source_range = range(node);
+    Stmt s;
+    s.source_range = range(node);
     if (auto *n = dynamic_cast<AST_STATEMENTS_BLOCK *>(node)) {
         s.lexical_scope = n->lexical_scope;
-        if (s.lexical_scope) scopes_.push_back({});
-        for (auto *child : n->statements) s.body.push_back(statement(child));
-        if (s.lexical_scope) scopes_.pop_back();
+        if (s.lexical_scope)
+            scopes_.push_back({});
+        for (auto *child : n->statements)
+            s.body.push_back(statement(child));
+        if (s.lexical_scope)
+            scopes_.pop_back();
     } else if (auto *n = dynamic_cast<AST_DATA_DECLARATION_BLOCK *>(node)) {
-        s.kind = Stmt::Kind::Declare; s.variables = declarations(n, false);
-        for (const auto &v : s.variables) scopes_.back()[v.name] = {v.type, v.composite};
+        s.kind = Stmt::Kind::Declare;
+        s.variables = declarations(n, false);
+        for (const auto &v : s.variables)
+            scopes_.back()[v.name] = {v.type, v.composite};
     } else if (auto *n = dynamic_cast<AST_ASSIGNMENT_RULE *>(node)) {
         if (auto *m = dynamic_cast<AST_MEMBER_VARIABLE *>(n->variable);
             m != nullptr && m->resolved_kind == AST_MEMBER_VARIABLE::ResolvedKind::FieldProject) {
@@ -374,28 +459,38 @@ SemanticIRBuilder::Stmt SemanticIRBuilder::statement(AST_STATEMENT_RULE *node) {
             base.source_range = range(m);
             s.expressions = {std::move(base), expression(n->expression)};
         } else {
-            s.kind = Stmt::Kind::Assign; s.expressions = {expression(n->variable), expression(n->expression)};
+            s.kind = Stmt::Kind::Assign;
+            s.expressions = {expression(n->variable), expression(n->expression)};
         }
     } else if (auto *n = dynamic_cast<AST_EXPRESSION_STATEMENT_RULE *>(node)) {
-        s.kind = Stmt::Kind::Expression; s.expressions = {expression(n->expression)};
+        s.kind = Stmt::Kind::Expression;
+        s.expressions = {expression(n->expression)};
     } else if (auto *n = dynamic_cast<AST_FUNCTION_CALL_RULE *>(node)) {
-        s.kind = Stmt::Kind::Expression; Expr e; e.kind = Expr::Kind::Call;
+        s.kind = Stmt::Kind::Expression;
+        Expr e;
+        e.kind = Expr::Kind::Call;
         e.name = n->resolved_symbol.empty() ? std::string(n->function_name) : n->resolved_symbol;
         e.source_range = range(n);
         auto found = returns_.find(e.name);
-        if (found == returns_.end()) error_ = "unresolved function in SemanticIR: " + e.name;
-        else { e.type = found->second.type; e.composite = found->second.composite; }
-        for (auto *arg : n->parameters->variables) e.operands.push_back(expression(arg));
+        if (found == returns_.end())
+            error_ = "unresolved function in SemanticIR: " + e.name;
+        else {
+            e.type = found->second.type;
+            e.composite = found->second.composite;
+        }
+        for (auto *arg : n->parameters->variables)
+            e.operands.push_back(expression(arg));
         s.expressions.push_back(std::move(e));
-    } else if (auto *n=dynamic_cast<AST_IF_STATEMENT *>(node)) {
+    } else if (auto *n = dynamic_cast<AST_IF_STATEMENT *>(node)) {
         s.kind=Stmt::Kind::If; s.expressions={expression(n->condition)}; s.body={statement(n->if_block)};
-    } else if (auto *n=dynamic_cast<AST_IF_ELSE_STATEMENT *>(node)) {
+    } else if (auto *n = dynamic_cast<AST_IF_ELSE_STATEMENT *>(node)) {
         s.kind=Stmt::Kind::If; s.expressions={expression(n->condition)}; s.body={statement(n->if_block)}; s.alternative={statement(n->else_block)};
-    } else if (auto *n=dynamic_cast<AST_WHILE_LOOP_STATEMENT_RULE *>(node)) {
+    } else if (auto *n = dynamic_cast<AST_WHILE_LOOP_STATEMENT_RULE *>(node)) {
         s.kind=Stmt::Kind::While; s.expressions={expression(n->condition)}; s.body={statement(n->while_block)};
-    } else if (auto *n=dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(node)) {
+    } else if (auto *n = dynamic_cast<AST_FOR_LOOP_STATEMENT_RULE *>(node)) {
         s.kind=Stmt::Kind::For; s.expressions={expression(n->variable),expression(n->from),expression(n->step),expression(n->to)}; s.body={statement(n->for_block)};
-    } else if (dynamic_cast<AST_BREAK *>(node)) s.kind=Stmt::Kind::Break;
+    } else if (dynamic_cast<AST_BREAK *>(node))
+        s.kind = Stmt::Kind::Break;
     else if (dynamic_cast<AST_CONTINUE *>(node)) s.kind=Stmt::Kind::Continue;
     else if (auto *n=dynamic_cast<AST_RETURN_STATEMENT *>(node)) { s.kind=Stmt::Kind::Return; if(n->expression) s.expressions={expression(n->expression)}; }
     else if (auto *n=dynamic_cast<AST_LABEL_RULE *>(node)) { s.kind=Stmt::Kind::Label; s.name=n->label; }
@@ -459,7 +554,12 @@ SemanticIRBuilder::Stmt SemanticIRBuilder::statement(AST_STATEMENT_RULE *node) {
 }
 bool SemanticIRBuilder::build(const std::vector<std::pair<AST_PROGRAM *, std::string>> &libraries,
                               AST_PROGRAM *entry,const std::string &file,sir::ProgramIR &result,std::string &error) {
-    result_={}; globals_.clear(); returns_.clear(); composites_.clear(); scopes_.clear(); error_.clear();
+    result_ = {};
+    globals_.clear();
+    returns_.clear();
+    composites_.clear();
+    scopes_.clear();
+    error_.clear();
     for(const auto &unit:libraries) signatures(unit.first);
     signatures(entry);
     if(!error_.empty()) { error=error_; return false; }

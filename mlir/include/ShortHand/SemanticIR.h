@@ -137,19 +137,23 @@ struct AffineKernel {
     std::size_t scratch_elements = 0;
 
     std::size_t inputElements() const {
-        if (!layers.empty()) return layers.front().m * layers.front().inputs;
+        if (!layers.empty())
+            return layers.front().m * layers.front().inputs;
         return batch * inputs;
     }
     std::size_t outputElements() const {
-        if (!layers.empty()) return layers.back().m * layers.back().outputs;
+        if (!layers.empty())
+            return layers.back().m * layers.back().outputs;
         return batch * outputs;
     }
     std::size_t workspaceElements() const {
-        if (scratch_elements > 0) return scratch_elements;
+        if (scratch_elements > 0)
+            return scratch_elements;
         return outputElements();
     }
     std::vector<AffineLayer> effectiveLayers() const {
-        if (!layers.empty()) return layers;
+        if (!layers.empty())
+            return layers;
         AffineLayer single;
         single.m = batch;
         single.inputs = inputs;
@@ -193,20 +197,16 @@ struct InferOp : Operation {
     std::vector<std::string> output_tensor_names;
 
     InferOp(std::string model, std::string input, std::string output, SourceRange r = {})
-        : Operation(OperationKind::Infer, model, std::move(r)),
-          model_name(std::move(model)),
-          input_tensor_name(std::move(input)),
-          output_tensor_name(std::move(output)),
-          input_tensor_names({input_tensor_name}),
-          output_tensor_names({output_tensor_name}) {}
+        : Operation(OperationKind::Infer, model, std::move(r)), model_name(std::move(model)),
+          input_tensor_name(std::move(input)), output_tensor_name(std::move(output)),
+          input_tensor_names({input_tensor_name}), output_tensor_names({output_tensor_name}) {}
 
-    InferOp(std::string model, std::vector<std::string> inputs, std::vector<std::string> outputs, SourceRange r = {})
-        : Operation(OperationKind::Infer, model, std::move(r)),
-          model_name(std::move(model)),
+    InferOp(std::string model, std::vector<std::string> inputs, std::vector<std::string> outputs,
+            SourceRange r = {})
+        : Operation(OperationKind::Infer, model, std::move(r)), model_name(std::move(model)),
           input_tensor_name(inputs.empty() ? std::string() : inputs.front()),
           output_tensor_name(outputs.empty() ? std::string() : outputs.front()),
-          input_tensor_names(std::move(inputs)),
-          output_tensor_names(std::move(outputs)) {}
+          input_tensor_names(std::move(inputs)), output_tensor_names(std::move(outputs)) {}
 };
 
 struct GreenAIContractOp : Operation {
@@ -275,9 +275,32 @@ struct Expression {
 };
 
 struct Statement {
-    enum class Kind { Block, Declare, Assign, Expression, If, While, For,
-        Break, Continue, Return, Goto, Label, Read, Print, Model, Tensor,
-        Infer, LoadTensor, Contract, Measurement, LegacyInfer, GreenReport, Evidence, Update };
+    enum class Kind {
+        Block,
+        Declare,
+        Assign,
+        Expression,
+        If,
+        While,
+        For,
+        Break,
+        Continue,
+        Return,
+        Goto,
+        Label,
+        Read,
+        Print,
+        Model,
+        Tensor,
+        Infer,
+        LoadTensor,
+        Contract,
+        Measurement,
+        LegacyInfer,
+        GreenReport,
+        Evidence,
+        Update
+    };
     Kind kind = Kind::Block;
     std::string name;
     std::vector<std::string> strings;

@@ -9,9 +9,9 @@ namespace modules {
 // Deterministic, collision-free symbol mangling for module-scoped symbols.
 // Output matches [a-zA-Z_][a-zA-Z0-9_]* and avoids reserved prefixes (__sh_,
 // short_, sh_aot_v1_) so it is valid in LLVM IR, MLIR, and SemanticVerifier.
-inline std::string mangleModuleSymbol(const std::string &module_name,
-                                      const std::string &symbol) {
-    if (module_name.empty()) return symbol;
+inline std::string mangleModuleSymbol(const std::string &module_name, const std::string &symbol) {
+    if (module_name.empty())
+        return symbol;
     std::string out = "shmod_";
     std::size_t start = 0;
     while (start < module_name.size()) {
@@ -22,7 +22,8 @@ inline std::string mangleModuleSymbol(const std::string &module_name,
         out += '_';
         out += seg;
         out += '_';
-        if (dot == std::string::npos) break;
+        if (dot == std::string::npos)
+            break;
         start = dot + 1;
     }
     out += '_';
@@ -30,7 +31,7 @@ inline std::string mangleModuleSymbol(const std::string &module_name,
     return out;
 }
 
-}  // namespace modules
-}  // namespace shorthand
+} // namespace modules
+} // namespace shorthand
 
 #endif

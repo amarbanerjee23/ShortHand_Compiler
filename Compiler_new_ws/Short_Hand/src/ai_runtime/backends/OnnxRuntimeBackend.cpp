@@ -300,7 +300,8 @@ bool ortProviderAvailable(const char *provider_name) {
     try {
         const auto providers = Ort::GetAvailableProviders();
         for (const auto &provider : providers) {
-            if (provider == provider_name) return true;
+            if (provider == provider_name)
+                return true;
         }
     } catch (...) {
         return false;
@@ -308,9 +309,7 @@ bool ortProviderAvailable(const char *provider_name) {
     return false;
 }
 
-bool ortCudaProviderAvailable() {
-    return ortProviderAvailable("CUDAExecutionProvider");
-}
+bool ortCudaProviderAvailable() { return ortProviderAvailable("CUDAExecutionProvider"); }
 #endif
 
 } // namespace
@@ -461,7 +460,8 @@ InferenceResult OnnxRuntimeBackend::inferMulti(const ModelSpec &model,
             return r;
         }
 
-        Ort::MemoryInfo memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        Ort::MemoryInfo memory_info =
+            Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         std::vector<Ort::Value> input_tensors;
         input_tensors.reserve(input_count);
         std::vector<std::unique_ptr<bool[]>> bool_scratch;
@@ -607,7 +607,8 @@ BackendCapabilities OnnxRuntimeCudaBackend::capabilities() const {
     }
 #else
     c.available = false;
-    c.unavailable_reason = "ONNX Runtime CUDA backend not built. Set ONNXRUNTIME_ROOT with CUDA EP and enable SHORTHAND_ENABLE_ONNXRUNTIME.";
+    c.unavailable_reason = "ONNX Runtime CUDA backend not built. Set ONNXRUNTIME_ROOT with CUDA EP "
+                           "and enable SHORTHAND_ENABLE_ONNXRUNTIME.";
 #endif
     return c;
 }
@@ -622,7 +623,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
     r.backend = kind();
     r.backend_name = name();
     r.provider_name = "CUDAExecutionProvider";
-    TelemetryTimer telemetry_timer(name(), model.name.empty() ? stripQuotes(model.path) : model.name);
+    TelemetryTimer telemetry_timer(name(),
+                                   model.name.empty() ? stripQuotes(model.path) : model.name);
 
     if (!validateInputMatchesShape(input)) {
         r.status = InferenceStatus::InvalidInput;
@@ -649,7 +651,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
     if (!ortCudaProviderAvailable()) {
         r.status = InferenceStatus::BackendUnavailable;
         r.reason = capabilities().unavailable_reason;
-        attachTelemetry(r, telemetry_timer.finish("backend_unavailable", r.reason, input.f32Size(), 0));
+        attachTelemetry(
+            r, telemetry_timer.finish("backend_unavailable", r.reason, input.f32Size(), 0));
         return r;
     }
     try {
@@ -734,7 +737,11 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         r.status = InferenceStatus::Success;
         r.reason = "executed";
         attachTelemetry(r, telemetry_timer.finish("success", r.reason, input.f32Size(), count));
-        r.evidence_json_fragment = "{\"runtime_backend\":\"onnxruntime_cuda\",\"provider\":\"CUDAExecutionProvider\",\"inference_status\":\"success\",\"input_shape\":\"" + shapeToString(input_shape) + "\",\"output_elements\":" + std::to_string(count) + ",\"telemetry\":" + r.telemetry_json_fragment + "}";
+        r.evidence_json_fragment =
+            "{\"runtime_backend\":\"onnxruntime_cuda\",\"provider\":\"CUDAExecutionProvider\","
+            "\"inference_status\":\"success\",\"input_shape\":\"" +
+            shapeToString(input_shape) + "\",\"output_elements\":" + std::to_string(count) +
+            ",\"telemetry\":" + r.telemetry_json_fragment + "}";
         return r;
     } catch (const Ort::Exception &ex) {
         r.status = InferenceStatus::RuntimeError;

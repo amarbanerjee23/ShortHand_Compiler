@@ -107,14 +107,17 @@ bool parseArguments(int argc, char **argv, Config &config) {
 
 bool setNonBlocking(int fd) {
     const int flags = ::fcntl(fd, F_GETFL, 0);
-    if (flags < 0) return false;
+    if (flags < 0)
+        return false;
     return ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
 int remainingMillis(Clock::time_point deadline, Clock::time_point now) {
-    if (now >= deadline) return 0;
+    if (now >= deadline)
+        return 0;
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-    if (remaining.count() <= 0) return 1;
+    if (remaining.count() <= 0)
+        return 1;
     const auto max_int = static_cast<long long>(std::numeric_limits<int>::max());
     return static_cast<int>(std::min<long long>(remaining.count(), max_int));
 }
@@ -168,8 +171,10 @@ IoStatus readStep(Connection &conn, std::size_t limit) {
         if (count == 0) {
             return IoStatus::Complete;
         }
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return IoStatus::InProgress;
+        if (errno == EINTR)
+            continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return IoStatus::InProgress;
         return IoStatus::Error;
     }
     return IoStatus::Complete;
@@ -188,15 +193,18 @@ IoStatus writeStep(Connection &conn) {
             conn.write_offset += static_cast<std::size_t>(sent);
             continue;
         }
-        if (sent < 0 && errno == EINTR) continue;
-        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return IoStatus::InProgress;
+        if (sent < 0 && errno == EINTR)
+            continue;
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return IoStatus::InProgress;
         return IoStatus::Error;
     }
     return IoStatus::Complete;
 }
 
 void closeConnection(Connection &conn, std::size_t &served) {
-    if (conn.closed) return;
+    if (conn.closed)
+        return;
     ::shutdown(conn.fd, SHUT_RDWR);
     ::close(conn.fd);
     conn.fd = -1;
@@ -210,8 +218,7 @@ std::string handleRequest(const std::string &request, bool too_large, bool timed
                         "request headers too large\n");
     }
     if (timed_out) {
-        return response(408, "Request Timeout", "text/plain; charset=utf-8",
-                        "request timeout\n");
+        return response(408, "Request Timeout", "text/plain; charset=utf-8", "request timeout\n");
     }
 
     const std::size_t line_end = request.find("\r\n");
@@ -248,7 +255,8 @@ std::string handleRequest(const std::string &request, bool too_large, bool timed
     return response(404, "Not Found", "text/plain; charset=utf-8", "not found\n");
 }
 
-void beginWrite(Connection &conn, const Config &config, Clock::time_point now, std::size_t &served) {
+void beginWrite(Connection &conn, const Config &config, Clock::time_point now,
+                std::size_t &served) {
     conn.reply = handleRequest(conn.request, conn.too_large, conn.timed_out);
     conn.phase = Connection::Phase::Writing;
     conn.write_offset = 0;
@@ -372,15 +380,15 @@ int main(int argc, char **argv) {
             pollfds.push_back(pollfd{server, POLLIN, 0});
         }
         for (const Connection &conn : connections) {
-            const short events =
-                conn.phase == Connection::Phase::Reading ? POLLIN : POLLOUT;
+            const short events = conn.phase == Connection::Phase::Reading ? POLLIN : POLLOUT;
             pollfds.push_back(pollfd{conn.fd, events, 0});
         }
 
         const int ready = ::poll(pollfds.data(), pollfds.size(), poll_timeout_ms);
         if (ready < 0) {
             if (errno == EINTR) {
-                if (stop_requested) break;
+                if (stop_requested)
+                    break;
                 continue;
             }
             std::cerr << "poll failed: " << std::strerror(errno) << "\n";
@@ -426,10 +434,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        connections.erase(
-            std::remove_if(connections.begin(), connections.end(),
-                           [](const Connection &conn) { return conn.closed; }),
-            connections.end());
+        connections.erase(std::remove_if(connections.begin(), connections.end(),
+                                         [](const Connection &conn) { return conn.closed; }),
+                          connections.end());
 
         if (accept_enabled && (pollfds[0].revents & POLLIN) != 0) {
             while (!stop_requested &&
@@ -437,7 +444,8 @@ int main(int argc, char **argv) {
                 const int client = ::accept(server, nullptr, nullptr);
                 if (client < 0) {
                     if (errno == EINTR) {
-                        if (stop_requested) break;
+                        if (stop_requested)
+                            break;
                         continue;
                     }
                     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EMFILE ||

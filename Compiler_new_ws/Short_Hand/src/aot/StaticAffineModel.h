@@ -25,11 +25,12 @@ class StaticAffineModel {
     std::vector<unsigned char> snapshot_;
     std::string sha256_;
     std::size_t batch_=0,inputs_=0,outputs_=0;
-    std::size_t input_rows_=0,input_cols_=0,output_rows_=0,output_cols_=0;
-    std::size_t scratch_elements_=0;
+    std::size_t input_rows_ = 0, input_cols_ = 0, output_rows_ = 0, output_cols_ = 0;
+    std::size_t scratch_elements_ = 0;
     std::vector<float> weights_,bias_;
     std::vector<StaticAffineLayer> layers_;
-public:
+
+  public:
     const std::vector<unsigned char> &snapshot() const { return snapshot_; }
     const std::string &sha256() const { return sha256_; }
     std::size_t batch() const { return batch_; }

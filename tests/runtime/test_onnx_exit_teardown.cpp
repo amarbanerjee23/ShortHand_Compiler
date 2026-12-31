@@ -13,7 +13,8 @@ namespace ai = shorthand::ai;
 namespace iv = shorthand::runtime::immutable_v1;
 
 void check(bool condition, const char *message) {
-    if (!condition) throw std::runtime_error(message);
+    if (!condition)
+        throw std::runtime_error(message);
 }
 
 std::string readBytes(const std::string &path) {
@@ -80,7 +81,8 @@ void runImmutableInference(const std::string &model_path, const std::string &sha
 
 int main(int argc, char **argv) {
     try {
-        check(argc == 4, "usage: test_onnx_exit_teardown <cached|immutable|both> <model.onnx> <sha256>");
+        check(argc == 4,
+              "usage: test_onnx_exit_teardown <cached|immutable|both> <model.onnx> <sha256>");
         const std::string mode = argv[1];
         const std::string model_path = argv[2];
         const std::string sha256 = argv[3];

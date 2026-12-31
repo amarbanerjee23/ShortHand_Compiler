@@ -13,11 +13,16 @@ namespace shorthand::aot {
 namespace {
 semantic_ir::ActivationKind mapActivation(ActivationKind kind) {
     switch (kind) {
-    case ActivationKind::None: return semantic_ir::ActivationKind::None;
-    case ActivationKind::Relu: return semantic_ir::ActivationKind::Relu;
-    case ActivationKind::Sigmoid: return semantic_ir::ActivationKind::Sigmoid;
-    case ActivationKind::Gelu: return semantic_ir::ActivationKind::Gelu;
-    case ActivationKind::GeluTanh: return semantic_ir::ActivationKind::GeluTanh;
+    case ActivationKind::None:
+        return semantic_ir::ActivationKind::None;
+    case ActivationKind::Relu:
+        return semantic_ir::ActivationKind::Relu;
+    case ActivationKind::Sigmoid:
+        return semantic_ir::ActivationKind::Sigmoid;
+    case ActivationKind::Gelu:
+        return semantic_ir::ActivationKind::Gelu;
+    case ActivationKind::GeluTanh:
+        return semantic_ir::ActivationKind::GeluTanh;
     }
     return semantic_ir::ActivationKind::None;
 }
@@ -30,11 +35,9 @@ std::string formatCostReason(bool prefer_aot, const CostEstimate &e) {
     std::ostringstream s;
     s << std::fixed << std::setprecision(4)
       << (prefer_aot ? "cost_model_aot_preferred" : "cost_model_ort_preferred")
-      << "(batch=" << e.batch << ",layers=" << e.layer_count
-      << ",macs=" << e.total_macs
-      << ",aot_us=" << e.aot_us
-      << ",ort_us=" << e.ort_us
-      << ",threshold=" << e.threshold_ratio << ")";
+      << "(batch=" << e.batch << ",layers=" << e.layer_count << ",macs=" << e.total_macs
+      << ",aot_us=" << e.aot_us << ",ort_us=" << e.ort_us << ",threshold=" << e.threshold_ratio
+      << ")";
     return s.str();
 }
 } // namespace
@@ -101,55 +104,83 @@ CostEstimate estimateAffineShapeCost(std::size_t batch, std::size_t m, std::size
 bool prepare(semantic_ir::ProgramIR &program, bool hybrid, std::string &error,
              std::optional<double> threshold_override) {
     namespace sir = semantic_ir;
-    auto fail = [&](const std::string &reason) { error = "AOT: " + reason; return false; };
+    auto fail = [&](const std::string &reason) {
+        error = "AOT: " + reason;
+        return false;
+    };
     try {
-        if (threshold_override && (!std::isfinite(*threshold_override) || *threshold_override < 0.0))
+        if (threshold_override &&
+            (!std::isfinite(*threshold_override) || *threshold_override < 0.0))
             return fail("invalid AOT cost threshold override");
         CostModelConfig config = defaultCostModelConfigFromEnvironment();
-        if (threshold_override) config.threshold_ratio = *threshold_override;
-        if (program.models.size() > 16) return fail("at most 16 models supported");
+        if (threshold_override)
+            config.threshold_ratio = *threshold_override;
+        if (program.models.size() > 16)
+            return fail("at most 16 models supported");
         if (!hybrid && (!program.contracts.empty() || !program.measurements.empty()))
             return fail("runtime measurement contracts require compile-hybrid");
         std::size_t nodes = 0;
-        std::function<bool(const sir::Statement &, unsigned)> legacy = [&](const sir::Statement &s, unsigned depth) {
-            if (++nodes > 100000 || depth >= 256) throw std::runtime_error("source work/depth limit exceeded");
-            if (s.kind == sir::Statement::Kind::LegacyInfer) return true;
-            for (const auto &v : s.body) if (legacy(v, depth + 1)) return true;
-            for (const auto &v : s.alternative) if (legacy(v, depth + 1)) return true;
+        std::function<bool(const sir::Statement &, unsigned)> legacy = [&](const sir::Statement &s,
+                                                                           unsigned depth) {
+            if (++nodes > 100000 || depth >= 256)
+                throw std::runtime_error("source work/depth limit exceeded");
+            if (s.kind == sir::Statement::Kind::LegacyInfer)
+                return true;
+            for (const auto &v : s.body)
+                if (legacy(v, depth + 1))
+                    return true;
+            for (const auto &v : s.alternative)
+                if (legacy(v, depth + 1))
+                    return true;
             return false;
         };
-        if (legacy(program.body, 0)) return fail("legacy string inference is outside explicit tensor AOT modes");
+        if (legacy(program.body, 0))
+            return fail("legacy string inference is outside explicit tensor AOT modes");
         for (const auto &f : program.functions)
-            if (legacy(f.body, 0)) return fail("legacy string inference is outside explicit tensor AOT modes");
+            if (legacy(f.body, 0))
+                return fail("legacy string inference is outside explicit tensor AOT modes");
         auto candidate = program; // failed preparation cannot leave partial state
         candidate.aot_mode = hybrid ? sir::AotMode::Hybrid : sir::AotMode::Only;
         std::size_t total = 0;
         for (auto &m : candidate.models) {
             if (m.format != sir::ModelFormat::Onnx || m.precision != sir::ElementType::Float32 ||
-                m.backend_preference != std::vector<sir::BackendKind>{sir::BackendKind::OnnxRuntimeCPU})
-                return fail("FP32 ONNX with exactly onnxruntime_cpu preference required: " + m.name);
-            if (m.path.empty() || m.path.find('\0') != std::string::npos) return fail("invalid model path: " + m.name);
+                m.backend_preference !=
+                    std::vector<sir::BackendKind>{sir::BackendKind::OnnxRuntimeCPU})
+                return fail("FP32 ONNX with exactly onnxruntime_cpu preference required: " +
+                            m.name);
+            if (m.path.empty() || m.path.find('\0') != std::string::npos)
+                return fail("invalid model path: " + m.name);
             std::error_code ec;
-            if (!std::filesystem::is_regular_file(m.path, ec) || ec) return fail("readable regular model file required: " + m.name);
+            if (!std::filesystem::is_regular_file(m.path, ec) || ec)
+                return fail("readable regular model file required: " + m.name);
             const auto size = std::filesystem::file_size(m.path, ec);
             if (ec || !size || size > 16 * 1024 * 1024 || total + size > 64 * 1024 * 1024)
                 return fail("16 MiB per-model / 64 MiB total snapshot limit: " + m.name);
             std::ifstream file(m.path, std::ios::binary);
             std::vector<unsigned char> bytes(size);
-            if (!file.read(reinterpret_cast<char *>(bytes.data()), bytes.size()) || file.peek() != std::char_traits<char>::eof())
+            if (!file.read(reinterpret_cast<char *>(bytes.data()), bytes.size()) ||
+                file.peek() != std::char_traits<char>::eof())
                 return fail("snapshot read failed or size changed: " + m.name);
             total += bytes.size();
             auto result = inspectStaticAffine(std::move(bytes));
-            if (result.disposition == ImportDisposition::Rejected || (!hybrid && result.disposition != ImportDisposition::Supported))
+            if (result.disposition == ImportDisposition::Rejected ||
+                (!hybrid && result.disposition != ImportDisposition::Supported))
                 return fail(m.name + ": " + result.reason);
             if (result.disposition == ImportDisposition::RequiresBackendValidation) {
-                m.aot_dispatch = sir::DispatchDecision{"onnxruntime_cpu", "requires_backend_validation: " + result.reason,
-                                                       0.0, 0.0, config.threshold_ratio, false};
+                m.aot_dispatch =
+                    sir::DispatchDecision{"onnxruntime_cpu",
+                                          "requires_backend_validation: " + result.reason,
+                                          0.0,
+                                          0.0,
+                                          config.threshold_ratio,
+                                          false};
                 continue;
             }
             const auto &a = result.model;
-            if (m.input_shape.dims != std::vector<int64_t>{static_cast<int64_t>(a.inputRows()), static_cast<int64_t>(a.inputCols())} ||
-                m.output_shape.dims != std::vector<int64_t>{static_cast<int64_t>(a.outputRows()), static_cast<int64_t>(a.outputCols())})
+            if (m.input_shape.dims != std::vector<int64_t>{static_cast<int64_t>(a.inputRows()),
+                                                           static_cast<int64_t>(a.inputCols())} ||
+                m.output_shape.dims != std::vector<int64_t>{static_cast<int64_t>(a.outputRows()),
+                                                            static_cast<int64_t>(a.outputCols())})
                 return fail("source/model signature mismatch: " + m.name);
             sir::AffineKernel kernel;
             kernel.sha256 = a.sha256();
@@ -177,13 +208,17 @@ bool prepare(semantic_ir::ProgramIR &program, bool hybrid, std::string &error,
             const auto cost = estimateCost(kernel, config);
             if (!hybrid) {
                 m.aot = std::move(kernel);
-                m.aot_dispatch = sir::DispatchDecision{"aot", "forced_aot_only", cost.aot_us, cost.ort_us, cost.threshold_ratio, true};
+                m.aot_dispatch = sir::DispatchDecision{
+                    "aot", "forced_aot_only", cost.aot_us, cost.ort_us, cost.threshold_ratio, true};
             } else if (cost.prefer_aot) {
                 m.aot = std::move(kernel);
-                m.aot_dispatch = sir::DispatchDecision{"aot", cost.reason, cost.aot_us, cost.ort_us, cost.threshold_ratio, true};
+                m.aot_dispatch = sir::DispatchDecision{
+                    "aot", cost.reason, cost.aot_us, cost.ort_us, cost.threshold_ratio, true};
             } else {
                 m.aot.reset();
-                m.aot_dispatch = sir::DispatchDecision{"onnxruntime_cpu", cost.reason, cost.aot_us, cost.ort_us, cost.threshold_ratio, true};
+                m.aot_dispatch =
+                    sir::DispatchDecision{"onnxruntime_cpu", cost.reason,          cost.aot_us,
+                                          cost.ort_us,       cost.threshold_ratio, true};
             }
         }
         program = std::move(candidate);

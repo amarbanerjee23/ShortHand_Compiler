@@ -70,7 +70,8 @@ class Envelope {
             if(wire==0) {
                 const auto value=integer(end);
                 if(ir && (++irs!=1 || value<8 || value>10)) fail();
-                if(version && (++versions!=1 || value<13 || value>21)) fail();
+                if (version && (++versions != 1 || value < 13 || value > 21))
+                    fail();
                 if(location && value!=0) fail();
             } else if(wire==1 || wire==5) {
                 const auto size=wire==1?8U:4U;
