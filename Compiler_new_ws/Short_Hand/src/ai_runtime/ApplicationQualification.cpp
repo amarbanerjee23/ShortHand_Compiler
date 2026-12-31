@@ -1,7 +1,9 @@
 #include "ApplicationQualification.h"
+#ifndef SHORTHAND_APPLICATION_HOST_ONLY
 #include "PlatformProbe.h"
 #include "energy/ExternalMeterCollector.h"
 #include "../module/Sha256.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -123,7 +125,12 @@ ClassificationApplication::ClassificationApplication(ApplicationConfiguration c)
     require(limits.qualification.model.input.shape==std::vector<std::int64_t>{batch,limits.features} &&
         limits.qualification.model.output.shape==std::vector<std::int64_t>{batch,limits.classes},"invalid_application_host_shapes");
     HardwareRoutingPolicy policy; policy.preference={DeviceClass::CPU}; policy.override_device=DeviceClass::CPU;
-    AIRuntime runtime(std::make_shared<SystemHardwareProbe>(),policy); std::string error;
+#ifdef SHORTHAND_APPLICATION_HOST_ONLY
+    AIRuntime runtime(nullptr, policy);
+#else
+    AIRuntime runtime(std::make_shared<SystemHardwareProbe>(), policy);
+#endif
+    std::string error;
     InferenceConfiguration p;
     p.threads = configuration_.threads;
     p.graph_optimization = configuration_.graph_optimization;
