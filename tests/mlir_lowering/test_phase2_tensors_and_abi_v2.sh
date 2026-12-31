@@ -139,7 +139,7 @@ grep -q "short_ai_infer_v2" "$TMP_DIR/multi_io_infer.ll" || { echo "FAIL: missin
 llc-18 -relocation-model=pic -filetype=obj "$TMP_DIR/multi_io_infer.ll" -o "$TMP_DIR/multi_io_infer.o"
 ORT_LINK_FLAGS=()
 if [[ -n "${ONNXRUNTIME_ROOT:-}" && -d "${ONNXRUNTIME_ROOT}/lib" ]]; then
-    ORT_LINK_FLAGS=(-L"${ONNXRUNTIME_ROOT}/lib" -Wl,-rpath,"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+    ORT_LINK_FLAGS=("-L${ONNXRUNTIME_ROOT}/lib" "-Wl,-rpath,${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
 fi
 gcc -fsanitize=address,undefined "$TMP_DIR/multi_io_infer.o" "$RUNTIME_V1" "$RUNTIME_V2" "${ORT_LINK_FLAGS[@]}" -lm -lstdc++ -o "$TMP_DIR/multi_io_infer_mlir"
 # Expect deterministic SHD7030 because dual_model.onnx is not present / ONNX Runtime not enabled
