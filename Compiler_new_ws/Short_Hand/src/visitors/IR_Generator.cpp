@@ -500,10 +500,12 @@ bool IR_Generator::modifiesFloatScalar(const std::vector<std::string> &modified)
     for (const auto &name : modified) {
         if (Value *lp = symbol_table_obj.return_locals(name)) {
             if (auto *ai = dyn_cast<AllocaInst>(lp)) {
-                if (ai->getAllocatedType()->isFloatingPointTy()) return true;
+                if (ai->getAllocatedType()->isFloatingPointTy())
+                    return true;
             }
         } else if (GlobalVariable *gv = module->getNamedGlobal(name)) {
-            if (gv->getValueType()->isFloatingPointTy()) return true;
+            if (gv->getValueType()->isFloatingPointTy())
+                return true;
         }
     }
     return false;
@@ -5177,7 +5179,8 @@ bool IR_Generator::tryEmitVersionedAffineForLoop(AST_FOR_LOOP_STATEMENT_RULE *fo
         ? Builder.CreateICmpSLT(fast_next, to_val, "for_v_fast_cont")
         : Builder.CreateICmpSGT(fast_next, to_val, "for_v_fast_cont");
     BranchInst *fast_latch = Builder.CreateCondBr(fast_cont, fast_body_BB, after_BB);
-    if (effectiveFpContractMode() == FpContractModeInternal::Fast || !modifiesFloatScalar(modified)) {
+    if (effectiveFpContractMode() == FpContractModeInternal::Fast ||
+        !modifiesFloatScalar(modified)) {
         attachLoopVectorizeMetadata(fast_latch);
     }
 
