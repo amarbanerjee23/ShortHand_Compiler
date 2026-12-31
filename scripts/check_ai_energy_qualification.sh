@@ -32,7 +32,7 @@ if [[ "${HOST_OS}" == Darwin ]]; then
 elif [[ -n "${EXE_SUFFIX}" ]]; then
   HOST_LINK_FLAGS=("-fuse-ld=lld" "-Wl,--gc-sections")
 fi
-"${CXX_BIN}" "${FLAGS[@]}" -ffunction-sections -fdata-sections -pthread -I"${ROOT_DIR}" \
+"${CXX_BIN}" "${FLAGS[@]}" -DSHORTHAND_APPLICATION_HOST_ONLY -ffunction-sections -fdata-sections -pthread -I"${ROOT_DIR}" \
   "${ROOT_DIR}/tests/ai_application/test_classification_host.cpp" \
   "${SRC_DIR}/ai_runtime/ApplicationQualification.cpp" "${SRC_DIR}/ai_runtime/AI_Types.cpp" \
   "${HOST_LINK_FLAGS[@]}" -o "${WORK_DIR}/test_classification_host${EXE_SUFFIX}"
