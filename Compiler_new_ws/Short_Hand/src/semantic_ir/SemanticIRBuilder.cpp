@@ -1,5 +1,6 @@
 #include "SemanticIRBuilder.h"
 #include "../ast/SourceRange.h"
+#include "../util/StringUnescape.h"
 #include <charconv>
 #include <iomanip>
 #include <sstream>
@@ -17,8 +18,7 @@ sir::ScalarType scalar(ShortType type) {
     return sir::ScalarType::Void;
 }
 std::string unquote(std::string s) {
-    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') return s.substr(1, s.size()-2);
-    return s;
+    return shorthand::util::unescapeShortStringLiteral(s);
 }
 sir::TensorShape shape(const std::string &text) {
     sir::TensorShape result;

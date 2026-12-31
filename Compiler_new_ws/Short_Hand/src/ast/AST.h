@@ -73,7 +73,7 @@ struct AST_TYPED_ARRAY_DECLARATION {
 };
 
 // Preserve decimal magnitude for tensor literals without changing legacy Int32 conversion.
-struct AST_INTEGER_TOKEN { int legacy; double tensor; operator int() const { return legacy; } };
+struct AST_INTEGER_TOKEN { int legacy; double tensor; bool exceeds_int32_max; bool overflows_int32; operator int() const { return legacy; } };
 
 union _NODE_
 {

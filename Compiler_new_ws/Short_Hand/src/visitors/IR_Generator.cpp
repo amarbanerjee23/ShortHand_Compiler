@@ -17,6 +17,7 @@
 #include "IR_Generator.h"
 #include "DiagnosticCodes.h"
 #include "Symbol_Table.h"
+#include "../util/StringUnescape.h"
 #include "../util/util.h"
 #include "../ai_runtime/AI_Types.h"
 
@@ -173,9 +174,7 @@ static AllocaInst *createEntryBlockAlloca(Function *function, Type *type, const 
 }
 
 static std::string stripQuotes(std::string value) {
-    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
-        return value.substr(1, value.length() - 2);
-    return value;
+    return shorthand::util::unescapeShortStringLiteral(value);
 }
 
 static std::string safeMetadataName(const std::string &value) {
@@ -5304,9 +5303,7 @@ int IR_Generator::visit(AST_PRINT_RULE *print_statement) {
         } else {
             if (Function *flush_fn = ensureFlushStdout()) Builder.CreateCall(flush_fn, {});
             p.string_literal->accept(*this);
-            string printable = str_;
-            if (printable.size() >= 2 && printable.front() == '"' && printable.back() == '"')
-                printable = printable.substr(1, printable.length() - 2);
+            string printable = stripQuotes(str_);
             args.push_back(Builder.CreateGlobalStringPtr(std::string("%s") + sep));
             args.push_back(Builder.CreateGlobalStringPtr(printable));
         }
@@ -5340,6 +5337,15 @@ int IR_Generator::visit(AST_GREENAI_REPORT_RULE *greenai_report) {
     greenai_report->seconds->accept(*this);
     Value *seconds = get_expression();
     Value *energy = Builder.CreateMul(watts, seconds, "greenai_energy_j");
+    Value *min_inferences = Builder.CreateICmpEQ(
+        inferences, ConstantInt::get(i32Ty(), std::numeric_limits<std::int32_t>::min(), true),
+        "greenai_min_inferences");
+    Value *negative_one_energy = Builder.CreateICmpEQ(
+        energy, ConstantInt::get(i32Ty(), -1, true), "greenai_negative_one_energy");
+    Value *div_overflow = Builder.CreateAnd(
+        min_inferences, negative_one_energy, "greenai_div_overflow");
+    emitRuntimeFailureIf(div_overflow, diag::RuntimeArithmeticDomainError,
+                         "greenai report division overflow for INT_MIN / -1");
     Value *zero_energy = Builder.CreateICmpEQ(energy, ConstantInt::get(i32Ty(), 0, true), "greenai_zero_energy");
     Value *safe_energy = Builder.CreateSelect(zero_energy, ConstantInt::get(i32Ty(), 1, true), energy);
     Value *raw_efficiency = Builder.CreateSDiv(inferences, safe_energy, "greenai_raw_inf_per_j");
@@ -5376,6 +5382,61 @@ int IR_Generator::visit(AST_BINARY_EXPRESSION_RULE *binary_operator_expression) 
     binary_operator_expression->left->accept(*this);
     Value *L = get_expression();
     const ShortType left_type = ret_type;
+
+    if (op == AND || op == OR) {
+        is_condition = is_expression = 0;
+        Value *lhs_bool = asBool(L);
+        BasicBlock *lhs_end_bb = Builder.GetInsertBlock();
+        if (!lhs_bool || !lhs_end_bb) {
+            ret = ShowError("invalid left operand in logical expression");
+            load_variable = 0;
+            return 0;
+        }
+        Function *function = lhs_end_bb->getParent();
+        BasicBlock *rhs_bb = BasicBlock::Create(
+            ShortGlobalContext, op == AND ? "and.rhs" : "or.rhs", function);
+        BasicBlock *merge_bb = BasicBlock::Create(
+            ShortGlobalContext, op == AND ? "and.merge" : "or.merge", function);
+        if (op == AND) {
+            Builder.CreateCondBr(lhs_bool, rhs_bb, merge_bb);
+        } else {
+            Builder.CreateCondBr(lhs_bool, merge_bb, rhs_bb);
+        }
+
+        Builder.SetInsertPoint(rhs_bb);
+        binary_operator_expression->right->accept(*this);
+        Value *R = get_expression();
+        const ShortType right_type = ret_type;
+        if (left_type != right_type) {
+            ret = ShowError("type mismatch reached lowering after semantic validation");
+            load_variable = 0;
+            return 0;
+        }
+        Value *rhs_bool = asBool(R);
+        BasicBlock *rhs_end_bb = Builder.GetInsertBlock();
+        if (!rhs_bool || !rhs_end_bb) {
+            ret = ShowError("invalid right operand in logical expression");
+            load_variable = 0;
+            return 0;
+        }
+        const bool rhs_terminated = (rhs_end_bb->getTerminator() != nullptr);
+        if (!rhs_terminated) {
+            Builder.CreateBr(merge_bb);
+        }
+
+        Builder.SetInsertPoint(merge_bb);
+        PHINode *phi = Builder.CreatePHI(i1Ty(), rhs_terminated ? 1 : 2, op == AND ? "andtmp" : "ortmp");
+        phi->addIncoming(ConstantInt::get(i1Ty(), op == AND ? 0 : 1), lhs_end_bb);
+        if (!rhs_terminated) {
+            phi->addIncoming(rhs_bool, rhs_end_bb);
+        }
+        ret = phi;
+        ret_type = ShortType::Boolean;
+        is_condition = 1;
+        load_variable = 0;
+        return 0;
+    }
+
     binary_operator_expression->right->accept(*this);
     Value *R = get_expression();
     const ShortType right_type = ret_type;
@@ -5482,8 +5543,6 @@ int IR_Generator::visit(AST_BINARY_EXPRESSION_RULE *binary_operator_expression) 
     else if (op == GREATER_OR_EQUAL) ret = Builder.CreateICmpSGE(L, R, "getmp"), ret_type = ShortType::Boolean, is_condition = 1;
     else if (op == EQUAL) ret = Builder.CreateICmpEQ(L, R, "eqtmp"), ret_type = ShortType::Boolean, is_condition = 1;
     else if (op == NOT_EQUAL) ret = Builder.CreateICmpNE(L, R, "netmp"), ret_type = ShortType::Boolean, is_condition = 1;
-    else if (op == OR) ret = Builder.CreateOr(asBool(L), asBool(R), "ortmp"), ret_type = ShortType::Boolean, is_condition = 1;
-    else if (op == AND) ret = Builder.CreateAnd(asBool(L), asBool(R), "andtmp"), ret_type = ShortType::Boolean, is_condition = 1;
     else ret = ShowError("Not a supported binary operator");
     load_variable = 0;
     return 0;
