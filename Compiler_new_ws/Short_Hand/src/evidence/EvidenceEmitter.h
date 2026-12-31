@@ -48,19 +48,22 @@ public:
     int visit(AST_GREENAI_MEASUREMENT*) override;
     int visit(AST_C3ECO_DECLARATION*) override;
     int visit(AST_INFER_STATEMENT*) override;
+    int visit(AST_LOAD_TENSOR_STATEMENT *) override;
     int visit(AST_CONTINUE*) override;
     int visit(AST_RETURN_STATEMENT*) override;
     int visit(AST_BINARY_EXPRESSION_RULE*) override;
     int visit(AST_UNARY_EXPRESSION_RULE*) override;
     int visit(AST_SIMPLE_VARIABLE*) override;
     int visit(AST_ARRAY_VARIABLE*) override;
+    int visit(AST_MEMBER_VARIABLE *) override;
     int visit(AST_LITERAL*) override;
     int visit(AST_STRING_LITERAL*) override;
     int visit(AST_BOOL_LITERAL*) override;
     int visit(AST_FLOAT_LITERAL*) override;
     int visit(AST_FUNCTION_CALL_EXPRESSION*) override;
+    int visit(AST_MEMBER_CALL_EXPRESSION *) override;
 
-private:
+  private:
     void collect(AST_PROGRAM *p);
     bool hasMinimumC3EcoEvidence() const;
     bool hasC3EcoProfileV2() const;
