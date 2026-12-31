@@ -19,7 +19,19 @@ require_text() {
   fi
 }
 
-workflow_text="$(cat "${WORKFLOW}")"
+top_permissions_block="$(awk '
+  /^permissions:/ { capture=1 }
+  capture && /^[A-Za-z0-9_-]+:/ && !/^permissions:/ { exit }
+  capture { print }
+' "${WORKFLOW}")"
+ubuntu_permissions_block="$(awk '
+  /^  ubuntu:/ { in_ubuntu=1; next }
+  in_ubuntu && /^  [A-Za-z0-9_-]+:/ { exit }
+  in_ubuntu && /^    steps:/ { exit }
+  in_ubuntu && /^    permissions:/ { capture=1 }
+  capture && /^    [A-Za-z0-9_-]+:/ && !/^    permissions:/ { exit }
+  capture { print }
+' "${WORKFLOW}")"
 concurrency_block="$(awk '
   /^concurrency:/ { capture=1 }
   capture && /^jobs:/ { exit }
@@ -30,17 +42,30 @@ publish_block="$(awk '
   capture { print }
 ' "${WORKFLOW}")"
 
+require_text "${top_permissions_block}" 'contents: read' \
+  "CI workflow top-level permissions must retain contents: read"
+if grep -Eq '^[[:space:]]*statuses:[[:space:]]*write\b' <<<"${top_permissions_block}"; then
+  echo "error: CI workflow top-level permissions must not grant statuses: write; scope it to the ubuntu job" >&2
+  exit 1
+fi
+require_text "${ubuntu_permissions_block}" 'statuses: write' \
+  "ubuntu aggregator job must declare statuses: write to publish commit statuses"
+
+# shellcheck disable=SC2016
 require_text "${concurrency_block}" 'group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}' \
   "CI concurrency must remain isolated by event and ref"
 require_text "${concurrency_block}" 'cancel-in-progress: true' \
   "superseded revisions must not accumulate full CI matrices"
 
+# shellcheck disable=SC2016
 if grep -Fq -- '${{ github.run_id }}' <<<"${concurrency_block}"; then
   echo "error: CI concurrency must not include run_id; that prevents stale revisions from cancelling" >&2
   exit 1
 fi
+# shellcheck disable=SC2016
 require_text "${publish_block}" 'if: ${{ always() && !cancelled() }}' \
   "cancelled runs must not publish a terminal commit status"
+# shellcheck disable=SC2016
 require_text "${publish_block}" 'TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}' \
   "event-specific status must target the intended source SHA"
 require_text "${publish_block}" 'ci / ubuntu (%s)' \

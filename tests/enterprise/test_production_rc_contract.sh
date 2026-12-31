@@ -20,8 +20,8 @@ jq -e '
   (.deployment.contract_checked == false)
 ' "${REPORT}" >/dev/null
 
-cp "${ROOT_DIR}/docs/production_rc_scope.tsv" "${WORK_DIR}/scope.tsv"
-sed -i 's/^production_scope\tlinux-x64-cpu-v1$/production_scope\tlinux-x64-gpu-v1/' "${WORK_DIR}/scope.tsv"
+awk 'BEGIN{FS=OFS="\t"} {sub(/\r$/, "")} $1=="production_scope" && $2=="linux-x64-cpu-v1"{$2="linux-x64-gpu-v1"} {print}' \
+  "${ROOT_DIR}/docs/production_rc_scope.tsv" > "${WORK_DIR}/scope.tsv"
 if SHORTHAND_PRODUCTION_RC_SCOPE_FILE="${WORK_DIR}/scope.tsv" \
   SHORTHAND_PRODUCTION_RC_REPORT="${WORK_DIR}/bad-scope.json" \
   bash "${ROOT_DIR}/scripts/check_production_rc.sh" --contract >/dev/null 2>&1; then
@@ -29,8 +29,8 @@ if SHORTHAND_PRODUCTION_RC_SCOPE_FILE="${WORK_DIR}/scope.tsv" \
   exit 1
 fi
 
-cp "${ROOT_DIR}/docs/production_rc_scope.tsv" "${WORK_DIR}/claim.tsv"
-sed -i 's/^production_claim\tfalse$/production_claim\ttrue/' "${WORK_DIR}/claim.tsv"
+awk 'BEGIN{FS=OFS="\t"} {sub(/\r$/, "")} $1=="production_claim" && $2=="false"{$2="true"} {print}' \
+  "${ROOT_DIR}/docs/production_rc_scope.tsv" > "${WORK_DIR}/claim.tsv"
 if SHORTHAND_PRODUCTION_RC_SCOPE_FILE="${WORK_DIR}/claim.tsv" \
   SHORTHAND_PRODUCTION_RC_REPORT="${WORK_DIR}/bad-claim.json" \
   bash "${ROOT_DIR}/scripts/check_production_rc.sh" --contract >/dev/null 2>&1; then
@@ -38,8 +38,8 @@ if SHORTHAND_PRODUCTION_RC_SCOPE_FILE="${WORK_DIR}/claim.tsv" \
   exit 1
 fi
 
-cp "${ROOT_DIR}/tests/coverage/compiler_test_coverage_matrix.tsv" "${WORK_DIR}/matrix.tsv"
-sed -i 's/^TST027\tproduction release-candidate gate\timplemented/TST027\tproduction release-candidate gate\topen/' "${WORK_DIR}/matrix.tsv"
+awk 'BEGIN{FS=OFS="\t"} {sub(/\r$/, "")} $1=="TST027" && $2=="production release-candidate gate" && $3=="implemented"{$3="open"} {print}' \
+  "${ROOT_DIR}/tests/coverage/compiler_test_coverage_matrix.tsv" > "${WORK_DIR}/matrix.tsv"
 if SHORTHAND_PRODUCTION_RC_MATRIX_FILE="${WORK_DIR}/matrix.tsv" \
   SHORTHAND_PRODUCTION_RC_REPORT="${WORK_DIR}/bad-matrix.json" \
   bash "${ROOT_DIR}/scripts/check_production_rc.sh" --contract >/dev/null 2>&1; then

@@ -17,7 +17,7 @@ for needle in \
   "CreateTensor<float>" \
   "InferenceStatus::Success" \
   "onnxruntime_exception" \
-  "onnxruntime_cpu_currently_requires_float32_input"; do
+  "onnxruntime_cpu_requires_onnx_model"; do
   if ! grep -Fq "${needle}" "${BACKEND}"; then
     echo "expected ONNX Runtime backend implementation to contain: ${needle}" >&2
     exit 1
@@ -42,6 +42,7 @@ if [[ -z "${env_line}" || -z "${session_line}" || -z "${memory_line}" ]] || (( e
   exit 1
 fi
 
+# shellcheck disable=SC2016
 for needle in \
   'AI_CXXFLAGS += -I$(ONNXRUNTIME_ROOT)/include' \
   'AI_LDLIBS += -L$(ONNXRUNTIME_ROOT)/lib -lonnxruntime' \

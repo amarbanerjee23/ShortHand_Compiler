@@ -9,3 +9,5 @@ ROB007	tests/parser/robustness/malformed_greenai_field.short	SHD2001	greenai-con
 ROB008	tests/parser/robustness/truncated_infer.short	SHD2001	ai-infer
 ROB009	tests/parser/robustness/misordered_top_level.short	SHD2001	program-order
 ROB010	tests/parser/robustness/stray_closer.short	SHD2001	delimiter
+ROB011	tests/parser/robustness/numeric_literal_overflow.short	SHD2017	lexical-int-overflow
+ROB012	tests/parser/robustness/float_literal_overflow.short	SHD2017	lexical-float-overflow

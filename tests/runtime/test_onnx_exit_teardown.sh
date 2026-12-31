@@ -62,7 +62,7 @@ fi
 CXX_BIN="${CXX:-g++}"
 EXTRA_FLAGS=()
 if [[ "${SANITIZERS}" == "1" ]]; then
-  EXTRA_FLAGS=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  EXTRA_FLAGS=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer)
 else
   EXTRA_FLAGS=(-O2)
 fi
@@ -76,7 +76,7 @@ if [[ -n "${BUILD_DIR}" ]]; then
     exit 1
   fi
   if [[ "${SANITIZERS}" == "1" ]]; then
-    if ! nm -u "${RUNTIME_LIB}" | grep -q '__asan_'; then
+    if ! nm -u "${RUNTIME_LIB}" | grep -F '__asan_' >/dev/null; then
       echo "error: sanitizer teardown test requires an instrumented runtime archive" >&2
       exit 1
     fi
@@ -113,7 +113,10 @@ else
     -Dshort_greenai_record_measurement=shimpl_greenai_record_measurement
     -Dshort_ai_infer=shimpl_ai_infer
     -Dshort_ai_infer_f32=shimpl_ai_infer_f32
+    -Dshort_ai_prepare_handle=shimpl_ai_prepare_handle
+    -Dshort_ai_infer_f32_handle=shimpl_ai_infer_f32_handle
     -Dshort_ai_infer_legacy=shimpl_ai_infer_legacy
+    -Dshorthand_ai_infer_typed=shimpl_ai_infer_typed
   )
   COMMON_DEFS=(
     -DSHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE=1

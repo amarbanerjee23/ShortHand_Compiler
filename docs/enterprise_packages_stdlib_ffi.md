@@ -14,7 +14,7 @@ c3eco_alignment: evidence_integrity_repeatability_security_and_no_quality_degrad
 
 This contract adds a bounded enterprise language and supply-chain surface without claiming that ShortHand as a whole is production ready or C3-ECO certified. It preserves the beta-0.5 executable compiler semantics and the frozen runtime ABI 1.0.0 with its existing 25 `short_*` symbols. The new core library has a separate C ABI and symbol allowlist.
 
-The `enterprise-check` compiler mode validates ABI schemas and ownership plans. It does not lower composite values into interpreter or LLVM execution. Records, enums, slices, options and results therefore become source-level, versioned ABI-design inputs, while by-value composite calls and owned string arrays remain unavailable. This distinction is intentional and fail closed.
+The `enterprise-check` compiler mode (`EnterpriseLanguage.cpp`) is retained as a **legacy compatibility surface** that validates ABI schemas and ownership plans without lowering composite values into interpreter or LLVM execution. Invoking `enterprise-check` emits a non-fatal deprecation notice (`SHD9001`) on `stderr` directing users to the unified core `.short` composite syntax (`record`, `enum`, `option`, `result`, `slice`) and alias-qualified module syntax (`alias.symbol`, `alias.fn(...)`), which execute identically across `run`, `compile-native`, and `compile-mlir`. By-value composite FFI and owned string arrays remain unavailable across the frozen 1.0.0 runtime/core ABIs.
 
 ## Enterprise source surface
 
