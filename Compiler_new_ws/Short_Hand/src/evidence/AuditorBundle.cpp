@@ -317,20 +317,22 @@ Json rules() {
                                     "G13", "G14"};
     Json mapping = makeJsonArray();
     for (int i = 0; i < 14; ++i)
-        mapping.array.push_back(makeJsonObject(
-            {{"canonical", makeJsonString("G" + std::to_string(i + 1))}, {"overlay", makeJsonString(aliases[i])}}));
-    return makeJsonObject({{"schema", makeJsonString(kRulesId)},
-                   {"normative_candidate", makeJsonString("draft-v0.6")},
-                   {"inclusion_overlay", makeJsonString("draft-v0.7-2026-07-18")},
-                   {"authority_review_draft", makeJsonBoolean(true)},
-                   {"gate_mapping", mapping},
-                   {"overlay_G6", makeJsonString("cost_if_claimed; canonical G5 workbook and G10 claims")},
-                   {"assessment_contract", makeJsonString("shorthand.c3eco.assessment.v1")},
-                   {"criteria_count", makeJsonNumber(76)},
-                   {"conflict_policy", makeJsonString("retain canonical v0.6 ids; apply stricter applicable "
-                                           "requirement; independent authority review")},
-                   {"estimated_intake",
-                    makeJsonString("separate readiness only; never inserted into measured workbook v1")}});
+        mapping.array.push_back(
+            makeJsonObject({{"canonical", makeJsonString("G" + std::to_string(i + 1))},
+                            {"overlay", makeJsonString(aliases[i])}}));
+    return makeJsonObject(
+        {{"schema", makeJsonString(kRulesId)},
+         {"normative_candidate", makeJsonString("draft-v0.6")},
+         {"inclusion_overlay", makeJsonString("draft-v0.7-2026-07-18")},
+         {"authority_review_draft", makeJsonBoolean(true)},
+         {"gate_mapping", mapping},
+         {"overlay_G6", makeJsonString("cost_if_claimed; canonical G5 workbook and G10 claims")},
+         {"assessment_contract", makeJsonString("shorthand.c3eco.assessment.v1")},
+         {"criteria_count", makeJsonNumber(76)},
+         {"conflict_policy", makeJsonString("retain canonical v0.6 ids; apply stricter applicable "
+                                            "requirement; independent authority review")},
+         {"estimated_intake",
+          makeJsonString("separate readiness only; never inserted into measured workbook v1")}});
 }
 void profileDates(const Json &profile, const Json &policy) {
     const auto &declarations = jsonMember(profile, "c3eco_declarations");
@@ -460,44 +462,46 @@ Json lifecycle(const Json &policy, const Json &assessment, const std::string &as
     const bool ready = eligible && !review && !unresolved && !expired && !due;
     const bool disposal = asOf > dateField(policy, "retain_until") &&
                           !jsonBoolean(policy, "legal_hold") && !review && !anyOpenFinding;
-    return makeJsonObject({{"as_of", makeJsonString(asOf)},
-                   {"status", makeJsonString(expired                             ? "expired"
-                                  : review || unresolved || !eligible ? "review_required"
-                                  : due                               ? "surveillance_due"
-                                                                      : "candidate_review_ready")},
-                   {"current_review_ready", makeJsonBoolean(ready)},
-                   {"next_surveillance_on", makeJsonString(next)},
-                   {"recertification_review_required", makeJsonBoolean(review)},
-                   {"blocking_nonconformity", makeJsonBoolean(unresolved)},
-                   {"legal_hold", makeJsonBoolean(jsonBoolean(policy, "legal_hold"))},
-                   {"retain_until", makeJsonString(dateField(policy, "retain_until"))},
-                   {"disposal_policy_eligible", makeJsonBoolean(disposal)},
-                   {"storage_retention_independently_verified", makeJsonBoolean(false)}});
+    return makeJsonObject(
+        {{"as_of", makeJsonString(asOf)},
+         {"status", makeJsonString(expired                             ? "expired"
+                                   : review || unresolved || !eligible ? "review_required"
+                                   : due                               ? "surveillance_due"
+                                                                       : "candidate_review_ready")},
+         {"current_review_ready", makeJsonBoolean(ready)},
+         {"next_surveillance_on", makeJsonString(next)},
+         {"recertification_review_required", makeJsonBoolean(review)},
+         {"blocking_nonconformity", makeJsonBoolean(unresolved)},
+         {"legal_hold", makeJsonBoolean(jsonBoolean(policy, "legal_hold"))},
+         {"retain_until", makeJsonString(dateField(policy, "retain_until"))},
+         {"disposal_policy_eligible", makeJsonBoolean(disposal)},
+         {"storage_retention_independently_verified", makeJsonBoolean(false)}});
 }
 Json inventory(const Files &contents) {
     Json items = makeJsonArray();
     for (const auto &entry : contents)
-        items.array.push_back(makeJsonObject({{"path", makeJsonString(entry.first)},
-                                      {"bytes", makeJsonNumber(static_cast<double>(entry.second.size()))},
-                                      {"sha256", makeJsonString(crypto::sha256(entry.second))}}));
+        items.array.push_back(
+            makeJsonObject({{"path", makeJsonString(entry.first)},
+                            {"bytes", makeJsonNumber(static_cast<double>(entry.second.size()))},
+                            {"sha256", makeJsonString(crypto::sha256(entry.second))}}));
     return items;
 }
 Json makeManifest(const Files &contents, const Json &policy, EVP_PKEY *key, const std::string &kind,
                   const std::string &source = "-") {
     return makeJsonObject({{"schema", makeJsonString(kSchema)},
-                   {"kind", makeJsonString(kind)},
-                   {"bundle_id", jsonMember(policy, "bundle_id")},
-                   {"signer_key_id", makeJsonString(keyId(key))},
-                   {"signature_algorithm", makeJsonString("Ed25519")},
-                   {"rules_id", makeJsonString(kRulesId)},
-                   {"created_on", jsonMember(policy, "created_on")},
-                   {"valid_until", jsonMember(policy, "valid_until")},
-                   {"source_manifest_sha256", makeJsonString(source)},
-                   {"artifacts", inventory(contents)},
-                   {"official_certification_granted", makeJsonBoolean(false)},
-                   {"level_claim_permitted", makeJsonBoolean(false)},
-                   {"comparative_energy_claim", makeJsonBoolean(false)},
-                   {"production_claim", makeJsonBoolean(false)}});
+                           {"kind", makeJsonString(kind)},
+                           {"bundle_id", jsonMember(policy, "bundle_id")},
+                           {"signer_key_id", makeJsonString(keyId(key))},
+                           {"signature_algorithm", makeJsonString("Ed25519")},
+                           {"rules_id", makeJsonString(kRulesId)},
+                           {"created_on", jsonMember(policy, "created_on")},
+                           {"valid_until", jsonMember(policy, "valid_until")},
+                           {"source_manifest_sha256", makeJsonString(source)},
+                           {"artifacts", inventory(contents)},
+                           {"official_certification_granted", makeJsonBoolean(false)},
+                           {"level_claim_permitted", makeJsonBoolean(false)},
+                           {"comparative_energy_claim", makeJsonBoolean(false)},
+                           {"production_claim", makeJsonBoolean(false)}});
 }
 void seal(Stage &stage, const Json &manifest, EVP_PKEY *key) {
     const auto bytes = canonicalJson(manifest) + '\n';
@@ -597,16 +601,16 @@ void pack(const fs::path &candidate, const fs::path &policyFile, const fs::path 
 }
 Json receipt(const Verified &v) {
     return makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.audit_verification.v1")},
-                   {"bundle_id", jsonMember(v.manifest, "bundle_id")},
-                   {"manifest_sha256", makeJsonString(v.digest)},
-                   {"signature_verified", makeJsonBoolean(true)},
-                   {"inventory_verified", makeJsonBoolean(true)},
-                   {"assessment_replayed", makeJsonBoolean(true)},
-                   {"lifecycle", v.state},
-                   {"official_certification_granted", makeJsonBoolean(false)},
-                   {"level_claim_permitted", makeJsonBoolean(false)},
-                   {"comparative_energy_claim", makeJsonBoolean(false)},
-                   {"production_claim", makeJsonBoolean(false)}});
+                           {"bundle_id", jsonMember(v.manifest, "bundle_id")},
+                           {"manifest_sha256", makeJsonString(v.digest)},
+                           {"signature_verified", makeJsonBoolean(true)},
+                           {"inventory_verified", makeJsonBoolean(true)},
+                           {"assessment_replayed", makeJsonBoolean(true)},
+                           {"lifecycle", v.state},
+                           {"official_certification_granted", makeJsonBoolean(false)},
+                           {"level_claim_permitted", makeJsonBoolean(false)},
+                           {"comparative_energy_claim", makeJsonBoolean(false)},
+                           {"production_claim", makeJsonBoolean(false)}});
 }
 void exportPublic(const Verified &v, const fs::path &secret, const fs::path &destination) {
     require(jsonBoolean(v.policy, "public_scope_approved"),
@@ -617,20 +621,20 @@ void exportPublic(const Verified &v, const fs::path &secret, const fs::path &des
             "public export requires the trusted bundle signer");
     const auto report =
         makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.public_audit_report.v1")},
-                {"bundle_id", jsonMember(v.manifest, "bundle_id")},
-                {"source_manifest_sha256", makeJsonString(v.digest)},
-                {"product", jsonMember(v.assessment, "product")},
-                {"as_of", jsonMember(v.state, "as_of")},
-                {"valid_until", jsonMember(v.policy, "valid_until")},
-                {"next_surveillance_on", jsonMember(v.state, "next_surveillance_on")},
-                {"report_status", makeJsonString("candidate_evidence_only")},
-                {"private_evidence_redacted", makeJsonBoolean(true)},
-                {"assessment_replayed_before_export", makeJsonBoolean(true)},
-                {"independent_certification_decision", makeJsonBoolean(false)},
-                {"official_certification_granted", makeJsonBoolean(false)},
-                {"level_claim_permitted", makeJsonBoolean(false)},
-                {"comparative_energy_claim", makeJsonBoolean(false)},
-                {"production_claim", makeJsonBoolean(false)}});
+                        {"bundle_id", jsonMember(v.manifest, "bundle_id")},
+                        {"source_manifest_sha256", makeJsonString(v.digest)},
+                        {"product", jsonMember(v.assessment, "product")},
+                        {"as_of", jsonMember(v.state, "as_of")},
+                        {"valid_until", jsonMember(v.policy, "valid_until")},
+                        {"next_surveillance_on", jsonMember(v.state, "next_surveillance_on")},
+                        {"report_status", makeJsonString("candidate_evidence_only")},
+                        {"private_evidence_redacted", makeJsonBoolean(true)},
+                        {"assessment_replayed_before_export", makeJsonBoolean(true)},
+                        {"independent_certification_decision", makeJsonBoolean(false)},
+                        {"official_certification_granted", makeJsonBoolean(false)},
+                        {"level_claim_permitted", makeJsonBoolean(false)},
+                        {"comparative_energy_claim", makeJsonBoolean(false)},
+                        {"production_claim", makeJsonBoolean(false)}});
     Stage stage(fs::absolute(destination).parent_path());
     writeJson(stage.path / "report.json", report);
     // No arbitrary assessment text, paths, evidence, contacts or scores enter public Markdown.
@@ -708,13 +712,14 @@ void verifyPublic(const fs::path &root, EVP_PKEY *key, const std::string &asOf) 
         "The approved product scope is in report.json.\n\nThis report grants no certification, "
         "level, production or comparative-energy claim.\n";
     require(all.at("report.md") == expectedMarkdown, "public Markdown violates redaction contract");
-    std::cout << canonicalJson(makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.public_verification.v1")},
-                                   {"signature_verified", makeJsonBoolean(true)},
-                                   {"private_assessment_replayed", makeJsonBoolean(false)},
-                                   {"official_certification_granted", makeJsonBoolean(false)},
-                                   {"level_claim_permitted", makeJsonBoolean(false)},
-                                   {"comparative_energy_claim", makeJsonBoolean(false)},
-                                   {"production_claim", makeJsonBoolean(false)}}))
+    std::cout << canonicalJson(makeJsonObject(
+                     {{"schema", makeJsonString("shorthand.c3eco.public_verification.v1")},
+                      {"signature_verified", makeJsonBoolean(true)},
+                      {"private_assessment_replayed", makeJsonBoolean(false)},
+                      {"official_certification_granted", makeJsonBoolean(false)},
+                      {"level_claim_permitted", makeJsonBoolean(false)},
+                      {"comparative_energy_claim", makeJsonBoolean(false)},
+                      {"production_claim", makeJsonBoolean(false)}}))
               << '\n';
 }
 void readiness(const fs::path &source) {
@@ -743,18 +748,19 @@ void readiness(const fs::path &source) {
                     !jsonString(estimate, "source_ref").empty(),
                 "transparent estimation provenance required");
     }
-    std::cout << canonicalJson(
-                     makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.readiness_result.v1")},
-                             {"product_id", jsonMember(input, "product_id")},
-                             {"readiness_state",
-                              makeJsonString(estimates.array.empty() ? "Registered" : "Candidate")},
-                             {"measurement_quality", makeJsonString(estimates.array.empty() ? "MQ0" : "MQ1")},
-                             {"evidence_kind", makeJsonString("estimated_readiness_only")},
-                             {"measured_workbook_produced", makeJsonBoolean(false)},
-                             {"official_certification_granted", makeJsonBoolean(false)},
-                             {"level_claim_permitted", makeJsonBoolean(false)},
-                             {"comparative_energy_claim", makeJsonBoolean(false)},
-                             {"production_claim", makeJsonBoolean(false)}}))
+    std::cout << canonicalJson(makeJsonObject(
+                     {{"schema", makeJsonString("shorthand.c3eco.readiness_result.v1")},
+                      {"product_id", jsonMember(input, "product_id")},
+                      {"readiness_state",
+                       makeJsonString(estimates.array.empty() ? "Registered" : "Candidate")},
+                      {"measurement_quality",
+                       makeJsonString(estimates.array.empty() ? "MQ0" : "MQ1")},
+                      {"evidence_kind", makeJsonString("estimated_readiness_only")},
+                      {"measured_workbook_produced", makeJsonBoolean(false)},
+                      {"official_certification_granted", makeJsonBoolean(false)},
+                      {"level_claim_permitted", makeJsonBoolean(false)},
+                      {"comparative_energy_claim", makeJsonBoolean(false)},
+                      {"production_claim", makeJsonBoolean(false)}}))
               << '\n';
 }
 // PR101 composes the existing signed-bundle verifier and assessment replay. The
@@ -839,7 +845,8 @@ int verifyPilot(const fs::path &root, const fs::path &trustPath, const std::stri
             "invalid pilot review dates");
     Json blockers = makeJsonArray();
     const auto block = [&](bool condition, const char *reason) {
-        if (condition) blockers.array.push_back(makeJsonString(reason));
+        if (condition)
+            blockers.array.push_back(makeJsonString(reason));
     };
     block(asOf > validUntil, "pilot_review_expired");
     const auto &runs = jsonMember(review, "runs");
@@ -985,19 +992,31 @@ int verifyPilot(const fs::path &root, const fs::path &trustPath, const std::stri
     blockers.array.erase(std::unique(blockers.array.begin(), blockers.array.end(),
         [](const Json &a, const Json &b) { return a.string == b.string; }), blockers.array.end());
     const bool consistent = blockers.array.empty();
-    std::cout << canonicalJson(makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.pilot_verification.v1")},
-        {"pilot_id", jsonMember(review, "pilot_id")}, {"as_of", makeJsonString(asOf)},
-        {"review_sha256", makeJsonString(crypto::sha256(bytes))}, {"trusted_policy_sha256", makeJsonString(crypto::sha256(canonicalJson(trust)))},
-        {"signature_verified", makeJsonBoolean(true)}, {"all_assessments_replayed", makeJsonBoolean(true)},
-        {"reference_runs", makeJsonNumber(counts[0])}, {"repeat_runs", makeJsonNumber(counts[1])},
-        {"reference_j_per_unit", makeJsonNumber(energy[0])}, {"repeat_j_per_unit", makeJsonNumber(energy[1])},
-        {"conservative_difference_percent", makeJsonNumber(difference)}, {"blockers", blockers},
-        {"decision", makeJsonString(consistent ? "candidate_reproduction_consistent" : "blocked_by_pilot_evidence")},
-        {"organizational_independence_authenticated", makeJsonBoolean(false)},
-        {"physical_measurements_independently_verified", makeJsonBoolean(false)},
-        {"storage_retention_independently_verified", makeJsonBoolean(false)},
-        {"official_certification_granted", makeJsonBoolean(false)}, {"level_claim_permitted", makeJsonBoolean(false)},
-        {"comparative_energy_claim", makeJsonBoolean(false)}, {"production_claim", makeJsonBoolean(false)}})) << '\n';
+    std::cout << canonicalJson(makeJsonObject(
+                     {{"schema", makeJsonString("shorthand.c3eco.pilot_verification.v1")},
+                      {"pilot_id", jsonMember(review, "pilot_id")},
+                      {"as_of", makeJsonString(asOf)},
+                      {"review_sha256", makeJsonString(crypto::sha256(bytes))},
+                      {"trusted_policy_sha256",
+                       makeJsonString(crypto::sha256(canonicalJson(trust)))},
+                      {"signature_verified", makeJsonBoolean(true)},
+                      {"all_assessments_replayed", makeJsonBoolean(true)},
+                      {"reference_runs", makeJsonNumber(counts[0])},
+                      {"repeat_runs", makeJsonNumber(counts[1])},
+                      {"reference_j_per_unit", makeJsonNumber(energy[0])},
+                      {"repeat_j_per_unit", makeJsonNumber(energy[1])},
+                      {"conservative_difference_percent", makeJsonNumber(difference)},
+                      {"blockers", blockers},
+                      {"decision", makeJsonString(consistent ? "candidate_reproduction_consistent"
+                                                             : "blocked_by_pilot_evidence")},
+                      {"organizational_independence_authenticated", makeJsonBoolean(false)},
+                      {"physical_measurements_independently_verified", makeJsonBoolean(false)},
+                      {"storage_retention_independently_verified", makeJsonBoolean(false)},
+                      {"official_certification_granted", makeJsonBoolean(false)},
+                      {"level_claim_permitted", makeJsonBoolean(false)},
+                      {"comparative_energy_claim", makeJsonBoolean(false)},
+                      {"production_claim", makeJsonBoolean(false)}}))
+              << '\n';
     return consistent ? 0 : 3;
 }
 int run(int argc, char **argv) {

@@ -34,10 +34,11 @@ require_literal 'static std::string resolveShortHandRuntimeLibrary()'
 require_literal 'static std::string resolveShortHandNativeLinker()'
 require_literal 'Linked ShortHand runtime library:'
 require_literal 'Native linker:'
-require_literal 'std::string cmd_obj = "llc -filetype=obj " + shellQuote(base + ".bc")'
-require_literal 'std::string cmd_bin = shellQuote(native_linker);'
-require_literal '#if !defined(_WIN32)'
-require_literal 'cmd_bin += " -no-pie";'
+require_literal 'static bool runToolProcess(const std::vector<std::string> &args)'
+require_literal 'std::vector<std::string> obj_args = {'
+require_literal 'std::vector<std::string> link_args = {native_linker};'
+require_literal '#if defined(__linux__)'
+require_literal 'link_args.push_back("-no-pie");'
 require_literal 'const std::string binary_file = base + ".exe";'
 require_literal 'module->getOrInsertFunction("_write", writeType)'
 require_literal 'module->getOrInsertFunction("write", writeType)'
@@ -46,6 +47,7 @@ forbid_literal 'BasicBlock *entry = BasicBlock::Create(ShortGlobalContext, "entr
 forbid_literal 'IRBuilder<> stubBuilder(entry);'
 forbid_literal 'stubBuilder.CreateRet(ConstantInt::get(i32Ty(), 0, true));'
 forbid_literal 'std::string cmd_bin = "clang -no-pie " + base + ".o -o " + base;'
+forbid_literal 'std::system('
 
 if grep -Eq 'python(3)?[[:space:]]+-' "$0"; then
   echo "error: runtime source-lowering guard must remain Python-free" >&2

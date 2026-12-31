@@ -84,9 +84,7 @@ template <typename Traits> class JsonParser {
     std::string_view source_;
     std::size_t position_ = 0;
 
-    [[noreturn]] void fail(const std::string &message) const {
-        Traits::fail(position_, message);
-    }
+    [[noreturn]] void fail(const std::string &message) const { Traits::fail(position_, message); }
 
     void skipWhitespace() {
         while (position_ < source_.size()) {

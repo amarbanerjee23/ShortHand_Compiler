@@ -249,6 +249,7 @@ class DifferentialFuzzerTests(unittest.TestCase):
                     cwd=str(case_dir),
                     capture_output=True,
                     timeout=15,
+                    check=False,
                 )
                 if interp.returncode != 0:
                     return seed, f"interpreter failed ({interp.returncode}): {interp.stderr.decode('utf-8', 'replace')}"
@@ -263,6 +264,7 @@ class DifferentialFuzzerTests(unittest.TestCase):
                     env=env,
                     capture_output=True,
                     timeout=30,
+                    check=False,
                 )
                 if comp_nat.returncode != 0:
                     return seed, f"compile-native failed ({comp_nat.returncode}): {comp_nat.stderr.decode('utf-8', 'replace')}"
@@ -273,10 +275,13 @@ class DifferentialFuzzerTests(unittest.TestCase):
                     cwd=str(case_dir),
                     capture_output=True,
                     timeout=15,
+                    check=False,
                 )
                 if nat_run.returncode != 0:
                     return seed, f"native failed ({nat_run.returncode}): {nat_run.stderr.decode('utf-8', 'replace')}"
-                if interp.stdout != nat_run.stdout:
+                interp_out = interp.stdout.replace(b"\r\n", b"\n")
+                nat_out = nat_run.stdout.replace(b"\r\n", b"\n")
+                if interp_out != nat_out:
                     return seed, f"interp != native-O3 stdout mismatch:\nINTERP:\n{interp.stdout!r}\nNATIVE:\n{nat_run.stdout!r}"
 
                 if lli_bin is not None:
@@ -285,6 +290,7 @@ class DifferentialFuzzerTests(unittest.TestCase):
                         cwd=str(case_dir),
                         capture_output=True,
                         timeout=20,
+                        check=False,
                     )
                     if comp_bc.returncode != 0:
                         return seed, f"compile-bc failed ({comp_bc.returncode}): {comp_bc.stderr.decode('utf-8', 'replace')}"
@@ -293,10 +299,11 @@ class DifferentialFuzzerTests(unittest.TestCase):
                         cwd=str(case_dir),
                         capture_output=True,
                         timeout=15,
+                        check=False,
                     )
                     if lli_run.returncode != 0:
                         return seed, f"lli failed ({lli_run.returncode}): {lli_run.stderr.decode('utf-8', 'replace')}"
-                    if interp.stdout != lli_run.stdout:
+                    if interp_out != lli_run.stdout.replace(b"\r\n", b"\n"):
                         return seed, f"interp != lli stdout mismatch:\nINTERP:\n{interp.stdout!r}\nLLI:\n{lli_run.stdout!r}"
 
                 return seed, None
@@ -306,7 +313,7 @@ class DifferentialFuzzerTests(unittest.TestCase):
                 results = list(pool.map(check_seed, range(FUZZ_CASES)))
 
             failures = [f"seed={s}: {err}" for s, err in results if err is not None]
-            self.assertEqual(failures, [], f"Differential fuzzer failures:\n" + "\n".join(failures))
+            self.assertEqual(failures, [], "Differential fuzzer failures:\n" + "\n".join(failures))
 
 
 if __name__ == "__main__":
