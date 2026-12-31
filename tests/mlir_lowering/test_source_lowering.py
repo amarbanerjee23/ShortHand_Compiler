@@ -1,14 +1,20 @@
 """Mandatory source/SDK differential execution and deterministic rejection."""
 from pathlib import Path
-import os, shutil, subprocess, sys, tempfile
+import os, platform, shutil, subprocess, sys, tempfile
 root, compiler, driver, probe = (Path(x).resolve() for x in sys.argv[1:5])
+exe_suffix=".exe" if (platform.system()=="Windows" or platform.system().startswith(("MINGW","MSYS","CYGWIN"))) else ""
 clang=os.environ.get("SHORTHAND_LLVM_CLANG","clang++")
 lli=os.environ.get("SHORTHAND_LLVM_LLI","lli")
+platform_flags=["-fuse-ld=lld"] if exe_suffix else []
+if sys.platform=="darwin":
+    darwin_sdk=os.environ.get("SDKROOT") or subprocess.check_output(["xcrun","--show-sdk-path"],text=True,timeout=20).strip()
+    if darwin_sdk:
+        platform_flags.extend(["-isysroot",darwin_sdk])
 checks=0
 
 def run(*args, success=True, stdin=""):
     global checks
-    r=subprocess.run(list(map(str,args)),input=stdin,text=True,capture_output=True,timeout=60); checks+=1
+    r=subprocess.run(list(map(str,args)),input=stdin,text=True,capture_output=True,timeout=60,check=False); checks+=1
     assert (r.returncode==0)==success and r.returncode>=0, (args,r.returncode,r.stderr)
     assert not any(x in r.stderr for x in ("AddressSanitizer","LeakSanitizer","runtime error:","PLEASE submit a bug report")),r.stderr
     return r
@@ -24,8 +30,8 @@ with tempfile.TemporaryDirectory(prefix="shorthand-lowering-") as tmp:
         r=run(lli,ir,success=not error,stdin=stdin)
         assert error in r.stderr if error else r.stdout==expected,r
         for level in ("-O0","-O2"):
-            flags=["-fsanitize=address,undefined","-fno-omit-frame-pointer"] if os.environ.get("SHORTHAND_MLIR_SANITIZERS")=="ON" else []
-            native=work/"native"; run(clang,ir,level,*flags,"-o",native); r=run(native,success=not error,stdin=stdin)
+            flags=(["-fsanitize=address,undefined","-fno-omit-frame-pointer"] if os.environ.get("SHORTHAND_MLIR_SANITIZERS")=="ON" else [])+platform_flags
+            native=work/("native"+exe_suffix); run(clang,ir,level,*flags,"-o",native); r=run(native,success=not error,stdin=stdin)
             assert error in r.stderr if error else r.stdout==expected,r
         text=work/"source.mlir"; run(compiler,source,"emit-mlir","--output",text); assert "loc(" in text.read_text()
         lowered=work/"lowered.mlir"; run(driver,text,"--lower-shorthand-to-llvm","--canonicalize","--cse","-o",lowered)
@@ -74,6 +80,6 @@ with tempfile.TemporaryDirectory(prefix="shorthand-lowering-") as tmp:
         source=work/(name+".short"); source.write_text(header+body); execute(source,error=code)
     for name in ("api","bad-tag","inactive","missing-return"):
         for level in ("O0","O2"):
-            ir=work/"api.ll"; run(probe,name,ir,level); run(clang,ir,"-"+level,"-o",work/"api"); r=run(work/"api",success=name=="api")
+            ir=work/"api.ll"; api_bin=work/("api"+exe_suffix); run(probe,name,ir,level); run(clang,ir,"-"+level,*platform_flags,"-o",api_bin); r=run(api_bin,success=name=="api")
             assert r.stdout=="42\n" if name=="api" else ("SHD7004" if name=="missing-return" else "SHD7031") in r.stderr
 print(f"PASS source, modules, composites, optimization and deterministic failures ({checks} commands)")

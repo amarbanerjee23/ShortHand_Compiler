@@ -17,7 +17,7 @@ PR65 turned compiler diagnostics into a versioned and testable contract. PR67 ad
 
 | Range | Stage | Purpose |
 | --- | --- | --- |
-| `SHD2001` to `SHD2016` | Parser | Syntax, lexical, module-preamble and parser-resource failures |
+| `SHD2001` to `SHD2017` | Parser | Syntax, lexical, module-preamble and parser-resource failures |
 | `SHD2020` to `SHD2034` | Module | Package manifest, deterministic resolution, graph, lockfile, dependency integrity, license, version and reproducible-SBOM failures |
 | `SHD3001` to `SHD3999` | Semantic | Core executable-language semantic failures |
 | `SHD4001` to `SHD4999` | AI | Model, tensor, backend and inference validation |
@@ -38,6 +38,7 @@ The authoritative catalogue is `tests/diagnostics/diagnostics_coverage_matrix.ts
 | `SHD2008` | Unexpected source byte |
 | `SHD2009` | Unterminated block comment |
 | `SHD2010` | Unterminated string literal |
+| `SHD2017` | Numeric literal out of range |
 
 These codes are executed by `scripts/check_parser_robustness.sh`.
 

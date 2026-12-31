@@ -64,7 +64,7 @@ POST_PR102_PLAN_TSV="${ROOT_DIR}/docs/post_pr102_evidence_plan.tsv"
 
 require_file() { [[ -s "$1" ]] || { echo "error: missing or empty production truth evidence: $1" >&2; exit 1; }; }
 require_contains() { require_file "$1"; grep -Fq -- "$2" "$1" || { echo "error: $1 missing production truth anchor: $2" >&2; exit 1; }; }
-truth_value() { awk -F '\t' -v key="$1" 'NR > 1 && $1 == key { print $2 }' "${TRUTH}"; }
+truth_value() { awk -F '\t' -v key="$1" '{ sub(/\r$/, "") } NR > 1 && $1 == key { print $2 }' "${TRUTH}"; }
 
 for file in "${TRUTH}" "${TRACE}" "${TRUTH_DOC}" "${PLAN}" "${STATUS}" "${STRATEGY}" "${MATRIX}" \
   "${LANGUAGE_SPEC}" "${LANGUAGE_COMPATIBILITY}" "${LIMITATIONS}" "${RELEASE_STATUS}" \
@@ -86,7 +86,7 @@ for file in "${OBJECTIVES}" "${ENTERPRISE_STRATEGY}" "${HISTORICAL_RELEASE_PLAN}
   require_file "${file}"
 done
 
-[[ "$(head -n 1 "${TRUTH}")" == $'key\tvalue' ]] || { echo "error: invalid production truth header" >&2; exit 1; }
+[[ "$(head -n 1 "${TRUTH}" | tr -d '\r')" == $'key\tvalue' ]] || { echo "error: invalid production truth header" >&2; exit 1; }
 awk -F '\t' 'NF != 2 { print "error: production truth row " NR " has " NF " fields" > "/dev/stderr"; bad=1 } END { exit bad }' "${TRUTH}"
 duplicate_keys="$(tail -n +2 "${TRUTH}" | cut -f1 | sort | uniq -d)"
 [[ -z "${duplicate_keys}" ]] || { echo "error: duplicate production truth keys: ${duplicate_keys}" >&2; exit 1; }
@@ -161,6 +161,9 @@ expected_truth=(
   'enterprise_ga_status=blocked_by_retained_evidence'
   'lowest_carbon_claim_status=not_substantiated'
   'ga_publication_authorized=false'
+  'accelerator_ep_wiring_status=wired_pending_live_parity_qualification'
+  'energy_execution_plan_contract=shorthand.energy.execution_plan.v1'
+  'energy_execution_plan_status=implemented_fail_closed_pending_physical_telemetry'
 )
 for expected in "${expected_truth[@]}"; do
   key="${expected%%=*}"
@@ -169,7 +172,7 @@ for expected in "${expected_truth[@]}"; do
   [[ "${actual}" == "${value}" ]] || { echo "error: production truth ${key} expected ${value}, found ${actual:-<missing>}" >&2; exit 1; }
 done
 
-[[ "$(head -n 1 "${TRACE}")" == $'id\tcategory\trequirement\tsource\tstatus\timplementation_evidence\tverification_evidence\towner\tclosure_target\tproduction_blocker' ]] || { echo "error: invalid C3-ECO traceability header" >&2; exit 1; }
+[[ "$(head -n 1 "${TRACE}" | tr -d '\r')" == $'id\tcategory\trequirement\tsource\tstatus\timplementation_evidence\tverification_evidence\towner\tclosure_target\tproduction_blocker' ]] || { echo "error: invalid C3-ECO traceability header" >&2; exit 1; }
 awk -F '\t' 'NF != 10 { print "error: C3-ECO traceability row " NR " has " NF " fields" > "/dev/stderr"; bad=1 } END { exit bad }' "${TRACE}"
 duplicate_ids="$(tail -n +2 "${TRACE}" | cut -f1 | sort | uniq -d)"
 [[ -z "${duplicate_ids}" ]] || { echo "error: duplicate C3-ECO traceability IDs: ${duplicate_ids}" >&2; exit 1; }
@@ -208,6 +211,7 @@ for mapping in "${required_gate_mappings[@]}"; do
 done
 
 while IFS=$'\t' read -r id category requirement source status implementation verification owner closure blocker; do
+  blocker="${blocker%$'\r'}"
   [[ "${id}" == "id" ]] && continue
   [[ "${category}" == "mandatory_gate" || "${category}" == "scoring_domain" || "${category}" == "software_class" ]] || { echo "error: invalid category for ${id}: ${category}" >&2; exit 1; }
   [[ "${status}" == "implemented" || "${status}" == "partial" || "${status}" == "open" ]] || { echo "error: invalid traceability status for ${id}: ${status}" >&2; exit 1; }
@@ -228,13 +232,13 @@ while IFS=$'\t' read -r id category requirement source status implementation ver
 done < "${TRACE}"
 
 for id in G4 G5; do
-  status="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { print $5 }' "${TRACE}")"
-  blocker="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { print $10 }' "${TRACE}")"
+  status="$(awk -F '\t' -v id="${id}" '{ sub(/\r$/, "") } NR > 1 && $1 == id { print $5 }' "${TRACE}")"
+  blocker="$(awk -F '\t' -v id="${id}" '{ sub(/\r$/, "") } NR > 1 && $1 == id { print $10 }' "${TRACE}")"
   [[ "${status}" == "implemented" && "${blocker}" == "no" ]] || { echo "error: PR89 requires ${id} implemented and non-blocking" >&2; exit 1; }
 done
 for id in G7 G13 G14 A E F G H J; do
-  status="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { print $5 }' "${TRACE}")"
-  blocker="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { print $10 }' "${TRACE}")"
+  status="$(awk -F '\t' -v id="${id}" '{ sub(/\r$/, "") } NR > 1 && $1 == id { print $5 }' "${TRACE}")"
+  blocker="$(awk -F '\t' -v id="${id}" '{ sub(/\r$/, "") } NR > 1 && $1 == id { print $10 }' "${TRACE}")"
   [[ "${status}" == "implemented" && "${blocker}" == "no" ]] || { echo "error: PR90 requires ${id} implemented and non-blocking" >&2; exit 1; }
 done
 
@@ -274,6 +278,7 @@ for anchor in \
   require_contains "${PLAN}" "${anchor}"
 done
 
+# shellcheck disable=SC2016
 for anchor in \
   'feature_status_version: 2026-09-22-pr103' \
   'current_github_pr: 103' \
@@ -316,10 +321,12 @@ require_contains "${MATRIX}" $'TST027\tproduction release-candidate gate\timplem
 require_contains "${MATRIX}" $'TST024\tMLIR dialect and lowering\timplemented\tGitHub PR94 Linux x64 LLVM18'
 require_contains "${ROOT_DIR}/mlir/README.md" 'mlir_contract: shorthand.mlir.v1'
 require_contains "${ROOT_DIR}/scripts/check_mlir_dialect.sh" 'PASS PR92 generated MLIR dialect lit verifiers roundtrip installed consumer and freshness gate'
+# shellcheck disable=SC2016
 require_contains "${ROOT_DIR}/.github/workflows/ci.yml" 'test "${{ needs.mlir.result }}" = "success"'
 require_contains "${ROOT_DIR}/.github/workflows/ci.yml" 'ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1'
 
 require_contains "${MEASUREMENT_CONTRACT}" 'shorthand.c3eco.measurement_workbook.v1'
+# shellcheck disable=SC2016
 require_contains "${MEASUREMENT_CONTRACT}" '`modelled`, `declared_budget_only`'
 require_contains "${MEASUREMENT_CONTRACT}" 'cumulative allocation must not exceed 1.0'
 require_contains "${MEASUREMENT_CONTRACT}" 'PR95 owns equivalent-workload ShortHand/Python performance and energy comparison'
@@ -328,6 +335,7 @@ require_contains "${MEASUREMENT_SCHEMA}" 'official_certification_granted'
 require_contains "${MEASUREMENT_TOOL}" 'double counting detected'
 require_contains "${MEASUREMENT_TOOL}" 'base_footprint_not_reduced_by_offsets'
 require_contains "${MEASUREMENT_GATE}" 'PASS: PR89 C3-ECO measurement, carbon accounting and cost workbook gate'
+# shellcheck disable=SC2016
 require_contains "${LIFECYCLE_BOUNDARY_CONTRACT}" 'contract: `shorthand.c3eco.lifecycle_cloud_boundary.v1`'
 require_contains "${LIFECYCLE_BOUNDARY_SCHEMA}" 'shorthand.c3eco.lifecycle_cloud_boundary.v1'
 require_contains "${LIFECYCLE_BOUNDARY_TOOL}" 'double counting detected: allocation sum exceeds 1.0'
@@ -370,7 +378,7 @@ for anchor in \
   'A global statement such as “ShortHand is the lowest-carbon programming language” is not authorized'; do
   require_contains "${POST_PR102_PLAN}" "${anchor}"
 done
-header="$(awk -F '\t' 'NR == 1 { print NF ":" $1 ":" $2 ":" $3 ":" $4 ":" $5 }' "${POST_PR102_PLAN_TSV}")"
+header="$(awk -F '\t' '{ sub(/\r$/, "") } NR == 1 { print NF ":" $1 ":" $2 ":" $3 ":" $4 ":" $5 }' "${POST_PR102_PLAN_TSV}")"
 [[ "${header}" == '5:id:phase:status:primary_blockers:exit_summary' ]] || { echo "error: invalid post-PR102 evidence-plan header" >&2; exit 1; }
 for id in G0 E1 E2 E3 E4 E5 E6 C5; do
   count="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { n++ } END { print n+0 }' "${POST_PR102_PLAN_TSV}")"
@@ -396,10 +404,12 @@ require_contains "${ROOT_DIR}/scripts/check_thread_sanitizer.sh" 'SERVING_TSAN c
 require_contains "${C3ECO_CONTRACT}" 'normative_candidate: C3-ECO draft v0.6'
 require_contains "${C3ECO_CONTRACT}" 'inclusion_overlay: C3-ECO draft v0.7 dated 2026-07-18'
 require_contains "${C3ECO_CONTRACT}" 'A programming language, framework, cloud, backend or model is not inherently green.'
+# shellcheck disable=SC2016
 require_contains "${README}" 'Current maturity: `controlled_beta`. Production claim: `false`.'
 require_contains "${README}" 'Active language: beta-0.7'
 require_contains "${README}" 'shorthand.control_flow.v1'
 require_contains "${README}" 'shorthand.serving.runtime.v1'
+# shellcheck disable=SC2016
 require_contains "${README}" 'The only qualified backend scope is `linux-x64-cpu-v1`'
 require_contains "${OBJECTIVES}" 'Production truth and certification traceability: PR83.'
 require_contains "${OBJECTIVES}" 'Production type and memory model: PR84.'
@@ -460,12 +470,13 @@ for schema in independent_pilot pilot_trust pilot_run pilot_operations pilot_ver
   require_contains "${ROOT_DIR}/schemas/c3eco/${schema}_v1.schema.json" "shorthand.c3eco.${schema}.v1"
 done
 for id in G6 G9 G12 I K; do
-  status="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { print $5 }' "${TRACE}")"
-  blocker="$(awk -F '\t' -v id="${id}" 'NR > 1 && $1 == id { print $10 }' "${TRACE}")"
+  status="$(awk -F '\t' -v id="${id}" '{ sub(/\r$/, "") } NR > 1 && $1 == id { print $5 }' "${TRACE}")"
+  blocker="$(awk -F '\t' -v id="${id}" '{ sub(/\r$/, "") } NR > 1 && $1 == id { print $10 }' "${TRACE}")"
   [[ "${status}" == "implemented" && "${blocker}" == "no" ]] || { echo "error: PR91 requires ${id} implemented and non-blocking" >&2; exit 1; }
 done
 
 require_contains "${ROOT_DIR}/docs/mlir_lowering.md" 'qualified_lowering_scope: linux-x64-llvm18'
+# shellcheck disable=SC2016
 require_contains "${ROOT_DIR}/scripts/check_mlir_dialect.sh" 'bash "${ROOT_DIR}/scripts/check_mlir_lowering.sh"'
 
 [[ "$(truth_value ai_qualification_contract)" == shorthand.ai.cpu_qualification.v1 ]]
