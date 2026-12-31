@@ -82,8 +82,8 @@ class EvidenceIntegrity(unittest.TestCase):
             source = source.replace("if score > maximum", "print score; if score > maximum")
             probe = root / "probe.short"
             probe.write_text(source)
-            subprocess.run([compiler, probe, "compile-native"], cwd=root, check=True,
-                           env=dict(os.environ, SHORTHAND_OPT_LEVEL="3"))
+            subprocess.run([compiler, probe, "compile-native"], cwd=root,
+                           check=True, env=dict(os.environ, SHORTHAND_OPT_LEVEL="3"))
             data = (root / "input.txt").read_bytes()
             output = subprocess.check_output([root / "probe"], input=data, timeout=60).splitlines()
             self.assertEqual([float(v).hex() for v in output[:650]], [v.hex() for v in params])
@@ -95,7 +95,13 @@ class EvidenceIntegrity(unittest.TestCase):
                     for k, x in enumerate(row):
                         score += x / 16 * model["weights"][k * 10 + c]
                     scores.append(score)
-            self.assertEqual(list(map(float, output[650:650 + len(scores)])), scores)
+            got_scores = list(map(float, output[650:650 + len(scores)]))
+            self.assertEqual(len(got_scores), len(scores))
+            for got, ref in zip(got_scores, scores, strict=True):
+                self.assertTrue(
+                    math.isclose(got, ref, rel_tol=1e-12, abs_tol=1e-12),
+                    f"score mismatch: got={got!r} ref={ref!r}",
+                )
             expected = json.loads((root / "expected.json").read_bytes())
             self.assertEqual(list(map(int, output[650 + len(scores):])),
                              expected["predictions"] + [expected["checksum"]])

@@ -276,6 +276,17 @@ class GeneratedEvidenceTest(unittest.TestCase):
                              ('clock_pair_median_ns', True), ('instrumented', False)]:
             corrupt = profile(); corrupt[field] = value
             with self.subTest(field=field), self.assertRaises(ValueError): evidence.validate_profile(corrupt, 1)
+        handle_prof = profile()
+        for row in handle_prof['phase_samples']:
+            for p in ('policy_refresh', 'hardware_probe', 'routing', 'runtime_validation',
+                      'snapshot', 'backend_other', 'runtime_telemetry'):
+                row['visits'][p] = 0
+                row['phases'][p] = 0
+            row['visits']['registration'] = 4
+            row['visits']['facade_lock'] = 5
+            row['total_ns'] = sum(row['phases'].values())
+        handle_result = evidence.validate_profile(handle_prof, 1)
+        self.assertEqual(handle_result['completed_calls'], 64)
 
     def test_replay_requires_separate_complete_profile_matrix(self):
         with tempfile.TemporaryDirectory() as tmp:

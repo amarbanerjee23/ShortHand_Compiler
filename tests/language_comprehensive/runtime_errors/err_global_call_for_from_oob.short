@@ -1,0 +1,12 @@
+int a[4], n, i, x;
+
+def int mutate_n() {
+    n = 8;
+    return 0;
+};
+
+n = 4;
+loop i = mutate_n(), 1, n {
+    x = a[i];
+}
+print x;

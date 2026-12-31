@@ -15,6 +15,7 @@ SHD2013	parser	error	required	tests/modules/invalid/duplicate_import_alias.short
 SHD2014	parser	error	required	tests/modules/invalid/duplicate_import_path.short	parse	module_scaffold_gate
 SHD2015	parser	error	required	tests/modules/invalid/import_before_module.short	parse	module_scaffold_gate
 SHD2016	parser	error	required	tests/modules/invalid/package_without_module.short	parse	module_scaffold_gate
+SHD2017	parser	error	required	tests/parser/robustness/numeric_literal_overflow.short	parse	parser_robustness_gate
 SHD2020	module	error	required	generated_missing_manifest	lock	module_resolution_gate
 SHD2021	module	error	required	generated_invalid_manifest	lock	module_resolution_gate
 SHD2022	module	error	required	generated_missing_import	lock	module_resolution_gate

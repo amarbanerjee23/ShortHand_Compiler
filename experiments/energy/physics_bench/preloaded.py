@@ -64,7 +64,7 @@ def collect(bundle, output, compiler, revision):
         if name == "shorthand":
             src = output / "shorthand.short"
             src.write_text(insert_markers((fixture / "classifier.short").read_text(), True))
-            subprocess.run([compiler, src, "compile-native"], cwd=output,
+            subprocess.run([compiler, src, "compile-native", "-mcpu=x86-64", "-ffp-contract=off"], cwd=output,
                            env=dict(os.environ, SHORTHAND_OPT_LEVEL="3"), check=True)
         else:
             src = output / (name+".cpp")
