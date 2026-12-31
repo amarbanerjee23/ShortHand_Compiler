@@ -669,7 +669,7 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         session_options.AppendExecutionProvider_CUDA(cuda_options);
 
         const auto native_path = std::filesystem::u8path(model_path);
-        Ort::Session session(ortEnv(), native_path.c_str(), session_options);
+        Ort::Session session(*ortEnv(), native_path.c_str(), session_options);
         Ort::AllocatorWithDefaultOptions allocator;
 
         if (session.GetInputCount() == 0 || session.GetOutputCount() == 0) {
@@ -679,8 +679,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
             return r;
         }
 
-        std::string input_name = firstInputName(session, allocator);
-        std::string output_name = firstOutputName(session, allocator);
+        std::string input_name = sessionInputName(session, 0, allocator);
+        std::string output_name = sessionOutputName(session, 0, allocator);
         if (input_name.empty() || output_name.empty()) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_failed_to_read_io_names";

@@ -405,7 +405,7 @@ DECLARATION_STATEMENT_LIST_RULE:
       DECLARATION_STATEMENT_LIST_RULE DECLARATION_STATEMENT_RULE ';' { $$=$1; $$->push_back($2); located($$, @$); }
     | DECLARATION_STATEMENT_RULE ';' { $$=$1; located($$, @$); };
 
-ShortType: INT {$$=ShortType::Int;} | FLOAT {$$=ShortType::Float;} | DOUBLE {$$=ShortType::Float;} | STRING {$$=ShortType::String;} | VOID {$$=ShortType::Void;} | BOOL {$$=ShortType::Boolean;};
+ShortType: INT {$$=ShortType::Int;} | INT32 {$$=ShortType::Int;} | FLOAT {$$=ShortType::Float;} | DOUBLE {$$=ShortType::Float;} | STRING {$$=ShortType::String;} | VOID {$$=ShortType::Void;} | BOOL {$$=ShortType::Boolean;};
 
 COMPOSITE_TYPE_DECLARATION:
       RECORD IDENTIFIER '{' { current_composite = AST_COMPOSITE_TYPE_DECLARATION(); current_composite.kind = CompositeTypeKind::Record; current_composite.name = string($2); } RECORD_FIELD_LIST '}'

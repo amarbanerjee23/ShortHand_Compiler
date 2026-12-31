@@ -117,8 +117,9 @@ static int shorthand_lookup_keyword(const char *text) {
         {"energy_budget_j", ENERGY_BUDGET_J}, {"carbon_budget_gco2e", CARBON_BUDGET_GCO2E},
         {"evidence_retention", EVIDENCE_RETENTION}, {"claims_mode", CLAIMS_MODE},
         {"evidence_only", EVIDENCE_ONLY}, {"greenai_measure", GREENAI_MEASURE},
-        {"infer", INFER}, {"tensor", TENSOR},
-        {"int8", INT8}, {"fp16", FP16}, {"fp32", FP32}, {"bf16", BF16},
+        {"infer", INFER}, {"load_tensor", LOAD_TENSOR}, {"tensor", TENSOR},
+        {"int8", INT8}, {"uint8", UINT8}, {"int32", INT32}, {"int64", INT64},
+        {"fp16", FP16}, {"fp32", FP32}, {"bf16", BF16},
         {"int4", INT4}, {"fp64", FP64},
         {"onnx", ONNX}, {"engine", ENGINE}, {"torchscript", TORCHSCRIPT},
         {"openvino_ir", OPENVINO_IR}, {"gguf", GGUF},
@@ -131,7 +132,7 @@ static int shorthand_lookup_keyword(const char *text) {
         {"location", LOCATION}, {"ci_cd", CI_CD}, {"thirdparty", THIRDPARTY},
         {"accelerator", ACCELERATOR}, {"compute", COMPUTE}, {"storage", STORAGE},
         {"network", NETWORK},
-        {"int", INT}, {"int32", INT}, {"float", FLOAT}, {"float64", DOUBLE},
+        {"int", INT}, {"float", FLOAT}, {"float64", DOUBLE},
         {"string", STRING}, {"bool", BOOL}, {"void", VOID},
         {"loop", LOOP}, {"while", WHILE}, {"if", IF}, {"else", ELSE},
         {"goto", GOTO}, {"print", PRINT}, {"read", READ}, {"break", BREAK},
@@ -250,7 +251,6 @@ C3OPTGAP [ \t\r\n]*
 "storage" return STORAGE;
 "network" return NETWORK;
 "int" return INT;
-"int32" return INT;
 "float" return FLOAT;
 "float64" return DOUBLE;
 "string" return STRING;
