@@ -49,6 +49,10 @@ with tempfile.TemporaryDirectory(prefix="shorthand-mlir-install-") as tmp:
         native = root / f"api-{level}{exe}"
         clang = Path(mlir_dir).resolve().parents[2] / f"bin/clang++{exe}"
         link_flags = ["-fuse-ld=lld"] if os.name == "nt" else []
+        if sys.platform == "darwin" and not os.environ.get("SDKROOT"):
+            sdk = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True, timeout=20).strip()
+            if sdk:
+                link_flags.extend(["-isysroot", sdk])
         run(str(clang), str(ir), f"-{level}", *link_flags, "-o", str(native))
         result = subprocess.run([str(native)], check=True, capture_output=True, text=True, timeout=20)
         if result.stdout != "42\n": raise AssertionError("installed composite call/return changed")

@@ -118,6 +118,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          SDKROOT="$(xcrun --show-sdk-path)"
+          export SDKROOT
           cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/stage-release" -DLLVM_CONFIG="$(brew --prefix llvm@18)/bin/llvm-config" -DSHORTHAND_BUILD_MLIR=ON -DMLIR_DIR="$(brew --prefix llvm@18)/lib/cmake/mlir" -DSHORTHAND_MLIR_TESTING=OFF -DSHORTHAND_ENABLE_ONNXRUNTIME=ON -DSHORTHAND_STRICT_OPTIONAL_BACKENDS=ON -DONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu"
           cmake --build build-release --parallel 2
           cmake --install build-release

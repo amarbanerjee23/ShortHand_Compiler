@@ -1,6 +1,7 @@
 """Synthetic validator fixtures only; never retained as workload measurements."""
 import copy
 import json
+import os
 import pathlib
 import shutil
 import statistics
@@ -21,7 +22,7 @@ instrument = dict(id='synthetic-validator-fixture', calibration_id='not-a-real-c
 
 
 def native(*args, good=True):
-    result = subprocess.run([str(tool), *map(str, args)], text=True, capture_output=True, timeout=120)
+    result = subprocess.run([str(tool), *map(str, args)], check=False, text=True, capture_output=True, timeout=120)
     assert result.returncode == (0 if good else 2), result.stderr
     assert not any(x in result.stderr for x in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:')), result.stderr
     return result
@@ -146,7 +147,7 @@ expect_failure(lambda: assess(fixture('short', duration=.05)))
 expect_failure(lambda: assess(fixture('sparse', sample_step=.5)))
 expect_failure(lambda: assess(fixture('source-gap', duration=1.5, sample_step=.11)))
 expect_failure(lambda: assess(fixture('noisy', variable=True)), 'uncertainty')
-for name, key, value in [('bool', 'minimum_pairs', True), ('odd', 'minimum_pairs', 5),
+for _name, key, value in [('bool', 'minimum_pairs', True), ('odd', 'minimum_pairs', 5),
                          ('loose_gap', 'maximum_relative_sample_gap', .5), ('nan', 'maximum_uncertainty_percent', float('nan')),
                          ('clock', 'maximum_clock_skew_seconds', 1), ('unknown', 'unknown', 1)]:
     bad = dict(policy); bad[key] = value
@@ -197,7 +198,17 @@ for name, change in [
 ]:
     expect_failure(lambda name=name, change=change: assess(altered(name, change_manifest=change)))
 symlink = altered('symlink')
-path = symlink / '0-native.json'; path.unlink(); path.symlink_to(good / '0-native.json')
+path = symlink / '0-native.json'; path.unlink()
+if os.name == 'nt':
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create_link = kernel.CreateSymbolicLinkW
+    create_link.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+    create_link.restype = ctypes.c_ubyte
+    assert create_link(str(path), str(good / '0-native.json'), 2), ctypes.get_last_error()
+else:
+    path.symlink_to(good / '0-native.json')
 expect_failure(lambda: assess(symlink))
 oversize = altered('oversize')
 with (oversize / '0-native.json').open('wb') as stream:
@@ -214,9 +225,9 @@ native('meter-window', good / 'meter.csv', good / 'instrument.json', 1780000000,
 checks += 2
 cli = [sys.executable, str(root / 'scripts/assess_ai_application_comparison.py'), '--tool', str(tool), '--bundle', str(good),
        '--comparison-sha256', sha(good / 'comparison.json'), '--policy-sha256', sha(good / 'policy.json'), '--output', str(work / 'assessment.json')]
-assert subprocess.run(cli, capture_output=True, text=True, timeout=120).returncode == 0
+assert subprocess.run(cli, check=False, capture_output=True, text=True, timeout=120).returncode == 0
 cli[cli.index('--comparison-sha256') + 1] = '0' * 64
-assert subprocess.run(cli, capture_output=True, text=True, timeout=120).returncode == 2
+assert subprocess.run(cli, check=False, capture_output=True, text=True, timeout=120).returncode == 2
 assert json.loads((work / 'assessment.json').read_text())['success'] is False
 checks += 2
 print(f'PASS {checks} comparison integrity, native replay, sampling, policy and regression cases; synthetic fixtures only')

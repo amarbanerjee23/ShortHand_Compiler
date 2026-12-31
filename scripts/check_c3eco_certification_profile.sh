@@ -38,7 +38,7 @@ fi
 
 "${SHORT}" "${VALID}" parse
 "${SHORT}" "${VALID}" print >"${WORK_DIR}/ast.out"
-grep -Eq '^certification_profile product_profile fields=9$' "${WORK_DIR}/ast.out"
+tr -d '\r' < "${WORK_DIR}/ast.out" | grep -Eq '^certification_profile product_profile fields=9$'
 
 "${SHORT}" "${VALID}" c3eco-report --output "${WORK_DIR}/report.json"
 jq -e '

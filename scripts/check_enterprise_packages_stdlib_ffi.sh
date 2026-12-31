@@ -188,8 +188,8 @@ cmp -s "${WORK_DIR}/first.lock" "${PACKAGE}/shorthand.lock" || {
 }
 grep -Fq 'format shorthand.lock.v2' "${PACKAGE}/shorthand.lock"
 grep -Fq "dependency acme.math 2.1.0 vendor/acme.math sha256:${dependency_sha} MIT" "${PACKAGE}/shorthand.lock"
-grep -Eq '^module acme.app.main src/main.short sha256:[0-9a-f]{64}$' "${PACKAGE}/shorthand.lock"
-grep -Eq '^module acme.math.ops vendor/acme.math/src/ops.short sha256:[0-9a-f]{64}$' "${PACKAGE}/shorthand.lock"
+tr -d '\r' < "${PACKAGE}/shorthand.lock" | grep -Eq '^module acme.app.main src/main.short sha256:[0-9a-f]{64}$'
+tr -d '\r' < "${PACKAGE}/shorthand.lock" | grep -Eq '^module acme.math.ops vendor/acme.math/src/ops.short sha256:[0-9a-f]{64}$'
 "${SHORT}" "${PACKAGE}/src/main.short" module-graph >"${WORK_DIR}/graph.json"
 grep -Fq '"schema":"shorthand.module.graph.v2"' "${WORK_DIR}/graph.json"
 grep -Fq '"offline_only":true' "${WORK_DIR}/graph.json"
