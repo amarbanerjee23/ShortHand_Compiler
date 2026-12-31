@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import os
+import platform
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -18,11 +20,13 @@ from workloads import (
     EXTRA_WORKLOAD_FAMILIES,
     QUALITY_FLOORS,
     cpp_source,
-    evaluate_python_reference,
     fixture,
     short_source,
     verify_quality,
 )
+
+IS_WINDOWS = platform.system() == "Windows" or platform.system().startswith(("MINGW", "MSYS", "CYGWIN"))
+EXE_SUFFIX = ".exe" if IS_WINDOWS else ""
 
 
 def _find_compiler() -> Path:
@@ -30,8 +34,8 @@ def _find_compiler() -> Path:
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin).resolve()
     for candidate in (
-        ROOT / "build/short_hand",
-        ROOT / "build-mlir-source/short_hand",
+        ROOT / ("build/short_hand" + EXE_SUFFIX),
+        ROOT / ("build-mlir-source/short_hand" + EXE_SUFFIX),
     ):
         if candidate.is_file():
             return candidate
@@ -41,6 +45,10 @@ def _find_compiler() -> Path:
 class MultiFamilyWorkloadsTest(unittest.TestCase):
     def test_three_families_compile_match_cpp_and_pass_quality_floors(self) -> None:
         compiler = _find_compiler()
+        cxx_cmd = shlex.split(os.environ.get("CXX", "clang++" if IS_WINDOWS else "g++"))
+        compile_env = dict(os.environ)
+        if IS_WINDOWS and "SHORTHAND_NATIVE_LINKER" not in compile_env:
+            compile_env["SHORTHAND_NATIVE_LINKER"] = cxx_cmd[0]
         with tempfile.TemporaryDirectory(prefix="sh-workloads-") as tmp:
             work = Path(tmp)
             for family in EXTRA_WORKLOAD_FAMILIES:
@@ -56,9 +64,11 @@ class MultiFamilyWorkloadsTest(unittest.TestCase):
                 sh_compile = subprocess.run(
                     [str(compiler), str(sh_src), "compile-native"],
                     cwd=fdir,
+                    env=compile_env,
                     capture_output=True,
                     text=True,
                     timeout=60,
+                    check=False,
                 )
                 if sh_compile.returncode != 0:
                     self.fail(
@@ -66,27 +76,32 @@ class MultiFamilyWorkloadsTest(unittest.TestCase):
                         f"stdout:\n{sh_compile.stdout[-2000:]}\n"
                         f"stderr:\n{sh_compile.stderr[-2000:]}"
                     )
-                sh_exe = fdir / family
+                sh_exe = fdir / (family + EXE_SUFFIX)
                 sh_out = subprocess.check_output([str(sh_exe)], input=data, timeout=60)
+                if IS_WINDOWS:
+                    sh_out = sh_out.replace(b"\r\n", b"\n")
                 verify_quality(family, sh_out, expected_out, quality)
 
                 # Compile and execute strict C++17 baseline (-O3 -fno-math-errno -ffp-contract=off).
                 cpp_file = fdir / f"{family}.cpp"
                 cpp_file.write_text(cpp_source(family), encoding="utf-8")
-                cpp_exe = fdir / f"{family}_cpp17"
+                cpp_exe = fdir / (f"{family}_cpp17" + EXE_SUFFIX)
                 cpp_compile = subprocess.run(
-                    ["g++", "-std=c++17", "-O3", "-fno-math-errno", "-ffp-contract=off", str(cpp_file), "-o", str(cpp_exe)],
+                    [*cxx_cmd, "-std=c++17", "-O3", "-fno-math-errno", "-ffp-contract=off", str(cpp_file), "-o", str(cpp_exe)],
                     capture_output=True,
                     text=True,
                     timeout=60,
+                    check=False,
                 )
                 if cpp_compile.returncode != 0:
                     self.fail(
-                        f"{family} g++ compile failed (rc={cpp_compile.returncode}):\n"
+                        f"{family} {cxx_cmd[0]} compile failed (rc={cpp_compile.returncode}):\n"
                         f"stdout:\n{cpp_compile.stdout[-2000:]}\n"
                         f"stderr:\n{cpp_compile.stderr[-2000:]}"
                     )
                 cpp_out = subprocess.check_output([str(cpp_exe)], input=data, timeout=60)
+                if IS_WINDOWS:
+                    cpp_out = cpp_out.replace(b"\r\n", b"\n")
                 verify_quality(family, cpp_out, expected_out, quality)
 
                 # Quality gate fails closed on corrupted predictions.

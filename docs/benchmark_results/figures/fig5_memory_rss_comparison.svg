@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="100%" height="100%">
-  <title>SOTA Memory Footprint Comparison (Peak RSS in MB)</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="100%" height="100%" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">SOTA Memory Footprint Comparison (Peak RSS in MB)</title>
+  <desc id="fig-desc">Horizontal bar chart comparing peak Resident Set Size (RSS in MB) across 15 cross-language binaries and runtimes on Linux x86_64. Footprints range from ISO C11 Native Source Binary (GCC -O3) (2.52 MB) to Python 3.12 + PyTorch 2.9.1+cpu Baseline (226.75 MB). ShortHand Static Affine AOT uses 3.35 MB, ShortHand Native Source uses 3.64 MB, and ShortHand AIRuntime uses 31.31 MB compared to 71.05 MB for Python ONNX Runtime and 226.75 MB for Python PyTorch.</desc>
   <style>
     .bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
     .panel { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.2; rx: 8; }
@@ -35,13 +36,13 @@
   <rect x="310" y="108" width="4.5" height="14" fill="#ea580c" rx="3"/>
   <text class="val" x="320.5" y="119">2.93 MB  <tspan class="note">(rustc 1.99.1 #![forbid(unsafe_code)])</tspan></text>
   <text class="axis-label" x="300" y="140" text-anchor="end">ISO C11 Native Source Binary (Clang -O3)</text>
-  <rect x="310" y="128" width="4.6" height="14" fill="#10b981" rx="3"/>
+  <rect x="310" y="128" width="4.6" height="14" fill="#047857" rx="3"/>
   <text class="val" x="320.6" y="139">2.99 MB  <tspan class="note">(Static arrays + restrict pointers)</tspan></text>
   <text class="axis-label" x="300" y="160" text-anchor="end">ShortHand Static Affine AOT Binary (b16)</text>
   <rect x="310" y="148" width="5.2" height="14" fill="#0d9488" rx="3"/>
   <text class="val" x="321.2" y="159">3.35 MB  <tspan class="note">(Zero ORT dependency; 640 B caller workspace)</tspan></text>
   <text class="axis-label" x="300" y="180" text-anchor="end">Go 1.27.3 Native Source Binary (go build)</text>
-  <rect x="310" y="168" width="5.3" height="14" fill="#06b6d4" rx="3"/>
+  <rect x="310" y="168" width="5.3" height="14" fill="#0e7490" rx="3"/>
   <text class="val" x="321.3" y="179">3.45 MB  <tspan class="note">(Go runtime + GC heap)</tspan></text>
   <text class="axis-label" x="300" y="200" text-anchor="end">ShortHand Native Source Binary (LLVM -O2)</text>
   <rect x="310" y="188" width="5.6" height="14" fill="#0284c7" rx="3"/>
@@ -50,13 +51,13 @@
   <rect x="310" y="208" width="6.1" height="14" fill="#2563eb" rx="3"/>
   <text class="val" x="322.1" y="219">3.93 MB  <tspan class="note">(constexpr std::array + iostream)</tspan></text>
   <text class="axis-label" x="300" y="240" text-anchor="end">ISO C11 Direct OrtApi Resident Runner (b16)</text>
-  <rect x="310" y="228" width="38.4" height="14" fill="#14b8a6" rx="3"/>
+  <rect x="310" y="228" width="38.4" height="14" fill="#0f766e" rx="3"/>
   <text class="val" x="354.4" y="239">24.91 MB  <tspan class="note">(Pure C11 OrtGetApiBase() + pre-bound OrtValue)</tspan></text>
   <text class="axis-label" x="300" y="260" text-anchor="end">Native Rust OrtApi FFI Resident Runner (b16)</text>
-  <rect x="310" y="248" width="40.0" height="14" fill="#f97316" rx="3"/>
+  <rect x="310" y="248" width="40.0" height="14" fill="#c2410c" rx="3"/>
   <text class="val" x="356.0" y="259">25.95 MB  <tspan class="note">(Rust 1.99.1 RAII Drop guard over OrtApi)</tspan></text>
   <text class="axis-label" x="300" y="280" text-anchor="end">ShortHand Compiled Bridge + Session Cache</text>
-  <rect x="310" y="268" width="40.5" height="14" fill="#0ea5e9" rx="3"/>
+  <rect x="310" y="268" width="40.5" height="14" fill="#0369a1" rx="3"/>
   <text class="val" x="356.5" y="279">26.25 MB  <tspan class="note">(short_ai_infer_f32 + OnnxPreparedSession)</tspan></text>
   <text class="axis-label" x="300" y="300" text-anchor="end">C++17 ONNX Runtime Optdigits Baseline</text>
   <rect x="310" y="288" width="40.6" height="14" fill="#475569" rx="3"/>
@@ -68,7 +69,7 @@
   <rect x="310" y="328" width="62.5" height="14" fill="#8b5cf6" rx="3"/>
   <text class="val" x="378.5" y="339">40.51 MB  <tspan class="note">(source_workload.py --baseline numpy)</tspan></text>
   <text class="axis-label" x="300" y="360" text-anchor="end">Python 3.12 + ONNX Runtime 1.30.0 Baseline</text>
-  <rect x="310" y="348" width="109.5" height="14" fill="#f59e0b" rx="3"/>
+  <rect x="310" y="348" width="109.5" height="14" fill="#b45309" rx="3"/>
   <text class="val" x="425.5" y="359">71.05 MB  <tspan class="note">(compare_ai_application_baselines.py worker)</tspan></text>
   <text class="axis-label" x="300" y="380" text-anchor="end">Python 3.12 + PyTorch 2.9.1+cpu Baseline</text>
   <rect x="310" y="368" width="349.6" height="14" fill="#e11d48" rx="3"/>

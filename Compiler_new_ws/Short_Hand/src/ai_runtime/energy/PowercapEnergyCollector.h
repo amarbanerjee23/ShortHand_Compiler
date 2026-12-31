@@ -9,6 +9,7 @@ public:
     explicit PowercapEnergyCollector(Instrument = {});
     // Arbitrary filesystem input is always synthetic, never claim eligible.
     static PowercapEnergyCollector forTesting(const std::filesystem::path &, Instrument = {}, Clock = {});
+    static bool platformSupported();
     EnergySample begin() override;
     EnergyMeasurement end(const EnergySample &, std::uint64_t) override;
 private:
