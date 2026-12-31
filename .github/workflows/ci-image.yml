@@ -12,14 +12,18 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   ubuntu-qualification-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
 
       - name: Build and publish immutable CI image
         env:
