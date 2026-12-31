@@ -112,25 +112,40 @@ if [[ -n "${RUNTIME_LIB}" && -s "${RUNTIME_LIB}" ]]; then
       fi
     fi
 
+    LINKER_CMD=()
     if [[ -n "${NATIVE_LINKER_ENV}" ]]; then
-      ORIG_LINKER="${NATIVE_LINKER_ENV}"
+      LINKER_CMD=("${NATIVE_LINKER_ENV}")
     elif [[ -n "${SANITIZER_FLAGS}" ]]; then
-      ORIG_LINKER="${CXX:-g++}"
+      if [[ -n "${CXX:-}" ]]; then
+        if [[ -x "${CXX}" ]] || command -v "${CXX}" >/dev/null 2>&1; then
+          LINKER_CMD=("${CXX}")
+        else
+          read -r -a LINKER_CMD <<< "${CXX}"
+        fi
+      fi
+      if [[ "${#LINKER_CMD[@]}" -eq 0 ]]; then
+        if command -v g++ >/dev/null 2>&1; then
+          LINKER_CMD=("g++")
+        else
+          LINKER_CMD=("clang++")
+        fi
+      fi
     else
-      ORIG_LINKER="clang++"
+      LINKER_CMD=("clang++")
     fi
 
     LINKER_DIR="linker dir %PATH%"
     mkdir -p "${LINKER_DIR}"
+    LINKER_EXEC="$(printf '%q ' "${LINKER_CMD[@]}")"
     if [[ -n "${SANITIZER_FLAGS}" ]]; then
       cat > "${LINKER_DIR}/wrap linker.sh" <<EOF
 #!/usr/bin/env bash
-exec "${ORIG_LINKER}" "${SANITIZER_FLAGS}" "\$@"
+exec ${LINKER_EXEC}"${SANITIZER_FLAGS}" "\$@"
 EOF
     else
       cat > "${LINKER_DIR}/wrap linker.sh" <<EOF
 #!/usr/bin/env bash
-exec "${ORIG_LINKER}" "\$@"
+exec ${LINKER_EXEC}"\$@"
 EOF
     fi
     chmod +x "${LINKER_DIR}/wrap linker.sh"
