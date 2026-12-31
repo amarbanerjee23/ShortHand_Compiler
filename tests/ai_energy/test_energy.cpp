@@ -1,7 +1,9 @@
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/ExecutionPlan.h"
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/TorchTrainer.h"
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/energy/ExternalMeterCollector.h"
+#include "Compiler_new_ws/Short_Hand/src/ai_runtime/energy/NvmlEnergyCollector.h"
 #include "Compiler_new_ws/Short_Hand/src/ai_runtime/energy/PowercapEnergyCollector.h"
+#include "Compiler_new_ws/Short_Hand/src/module/Sha256.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -59,6 +61,62 @@ int main(int argc,char **argv) {
         rejects([&]{integratePowerSamples({{1780000000,-1},{1780000001,2}},1,instrument(),EvidenceClass::SyntheticTest);},"negative_watts");
         check(validDate("2024-02-29") && !validDate("2026-02-29") && !validDate("2026-13-01"),"calendar");
         fs::path root=argv[1]; fs::create_directories(root/"intel-rapl_0"/"intel-rapl_0_0");
+        // Verify LF and CRLF external meter CSV parsing preserves raw-byte trace_sha256.
+        {
+            const std::string lf_csv =
+                "unix_time_s,power_w\n1780000000,20\n1780000001,40\n1780000003,60\n";
+            const std::string crlf_csv =
+                "unix_time_s,power_w\r\n1780000000,20\r\n1780000001,40\r\n1780000003,60\r\n";
+            const auto lf_path = root / "meter_lf.csv";
+            const auto crlf_path = root / "meter_crlf.csv";
+            {
+                std::ofstream f(lf_path, std::ios::binary);
+                f.write(lf_csv.data(), static_cast<std::streamsize>(lf_csv.size()));
+            }
+            {
+                std::ofstream f(crlf_path, std::ios::binary);
+                f.write(crlf_csv.data(), static_cast<std::streamsize>(crlf_csv.size()));
+            }
+            const auto m_lf = importPhysicalMeter(lf_path.string(), 2, instrument());
+            const auto m_crlf = importPhysicalMeter(crlf_path.string(), 2, instrument());
+            check(m_lf.available && m_lf.joules == 130 &&
+                      m_lf.trace_sha256 == shorthand::crypto::sha256(lf_csv),
+                  "meter_lf_csv");
+            check(m_crlf.available && m_crlf.joules == 130 &&
+                      m_crlf.trace_sha256 == shorthand::crypto::sha256(crlf_csv),
+                  "meter_crlf_csv");
+            check(m_lf.trace_sha256 != m_crlf.trace_sha256, "meter_raw_bytes_hash_distinct");
+            const auto bad_hdr = root / "meter_bad_hdr.csv";
+            const std::string bad_hdr_csv =
+                "unix_time_s,power_w\r\r\n1780000000,20\r\n1780000001,40\r\n";
+            {
+                std::ofstream f(bad_hdr, std::ios::binary);
+                f.write(bad_hdr_csv.data(), static_cast<std::streamsize>(bad_hdr_csv.size()));
+            }
+            rejects([&] { importPhysicalMeter(bad_hdr.string(), 1, instrument()); },
+                    "meter_bad_crlf_header");
+            const auto bad_row = root / "meter_bad_row.csv";
+            const std::string bad_row_csv =
+                "unix_time_s,power_w\r\n1780000000,20\r\n1780000001,bad\r\n";
+            {
+                std::ofstream f(bad_row, std::ios::binary);
+                f.write(bad_row_csv.data(), static_cast<std::streamsize>(bad_row_csv.size()));
+            }
+            rejects([&] { importPhysicalMeter(bad_row.string(), 1, instrument()); },
+                    "meter_bad_crlf_row");
+        }
+#ifdef __linux__
+        check(PowercapEnergyCollector::platformSupported(), "rapl_platform_supported_linux");
+#else
+        check(!PowercapEnergyCollector::platformSupported(), "rapl_platform_unsupported_non_linux");
+        {
+            PowercapEnergyCollector native_rapl(instrument());
+            const auto unsupported_sample = native_rapl.begin();
+            check(!unsupported_sample.available &&
+                      unsupported_sample.reason == "powercap_unsupported_platform",
+                  "rapl_non_linux_unavailable_reason");
+        }
+#endif
         auto package=root/"intel-rapl_0", dram=package/"intel-rapl_0_0";
         write(package/"name","package-0\n"); write(package/"energy_uj","9000000\n"); write(package/"max_energy_range_uj","10000000\n");
         write(dram/"name","dram\n"); write(dram/"energy_uj","100\n"); write(dram/"max_energy_range_uj","10000000\n");
@@ -149,6 +207,231 @@ int main(int argc,char **argv) {
         tc.epochs=1; tc.learning_rate=1e-7f; tc.target_accuracy=1;
         check(!trainer.trainQualification(tc,unavailable).success,"training_quality_failure");
         tc.learning_rate=NAN; rejects([&]{trainer.trainQualification(tc,unavailable);},"training_invalid_hyperparameter");
+
+        // NVML collector tests (synthetic test double + live fail-closed check)
+        {
+            Instrument gpu_inst = instrument();
+            gpu_inst.id = "nvml-gpu-0";
+            gpu_inst.boundary = "gpu_package";
+            gpu_inst.maximum_power_w = 350;
+            std::uint64_t mj = 100000;
+            auto t0 = std::chrono::steady_clock::now();
+            auto now = t0;
+            auto nvml = NvmlEnergyCollector::forTesting([&](unsigned) { return mj; }, gpu_inst,
+                                                        [&] { return now; }, 0);
+            auto s0 = nvml.begin();
+            mj = 110000;
+            now = t0 + std::chrono::seconds(1); // +10 J in 1 s = 10 W
+            auto r_nvml = nvml.end(s0, 5);
+            check(r_nvml.available && r_nvml.source_kind == "accelerator_counter" &&
+                      r_nvml.evidence_class == EvidenceClass::SyntheticTest &&
+                      !r_nvml.claimEligible(),
+                  "nvml_synthetic_valid");
+            check(std::abs(r_nvml.joules - 10.0) < 1e-6 &&
+                      std::abs(r_nvml.joules_per_fu - 2.0) < 1e-6,
+                  "nvml_joules_delta");
+
+            // Non-monotonic counter fails closed
+            auto s_dec = nvml.begin();
+            mj = 105000;
+            now += std::chrono::seconds(1);
+            auto r_dec = nvml.end(s_dec, 5);
+            check(!r_dec.available && !r_dec.claimEligible(), "nvml_nonmonotonic_rejected");
+
+            // Implausible power bound fails closed
+            Instrument tight_inst = gpu_inst;
+            tight_inst.maximum_power_w = 10.0;
+            std::uint64_t mj2 = 200000;
+            auto nvml_tight = NvmlEnergyCollector::forTesting([&](unsigned) { return mj2; },
+                                                              tight_inst, [&] { return now; }, 0);
+            auto s_tight = nvml_tight.begin();
+            mj2 = 5000000;
+            now += std::chrono::seconds(1); // +4800 J in 1 s = 4800 W > 10 W
+            auto r_tight = nvml_tight.end(s_tight, 5);
+            check(!r_tight.available &&
+                      r_tight.reason == "counter_delta_exceeds_validated_power_bound",
+                  "nvml_power_bound_rejected");
+
+            // Live NVML without GPU hardware must fail closed without throwing
+            NvmlEnergyCollector live_nvml(gpu_inst, 0);
+            auto s_live = live_nvml.begin();
+            auto r_live = live_nvml.end(s_live, 5);
+            check(!r_live.claimEligible(), "nvml_live_fail_closed");
+        }
+
+        // Heterogeneous FAST / BALANCED / ECO policy selection across CPU, CUDA, OpenVINO, AOT vs
+        // ORT, threads, graph opt levels
+        {
+            auto makeHetero = [&](const std::string &id, const std::string &backend,
+                                  const std::string &device, const std::string &path,
+                                  const std::string &opt_level, unsigned threads, double joules,
+                                  double latency, const std::string &boundary = "wall_meter",
+                                  const std::string &source = "physical_meter",
+                                  const std::string &inst_id = "wall-meter-0") {
+                auto c = candidate(threads, joules, latency);
+                c.candidate.id = id;
+                c.candidate.backend = backend;
+                c.candidate.device = device;
+                c.candidate.execution_path = path;
+                c.candidate.graph_optimization_level = opt_level;
+                c.candidate.backend_version = backend + "-1.0";
+                c.candidate.hardware_fingerprint = "hw_fp_abc";
+                for (auto &t : c.trials) {
+                    t.energy.source_kind = source;
+                    t.energy.instrument.id = inst_id;
+                    t.energy.instrument.boundary = boundary;
+                }
+                return c;
+            };
+            // Baseline CPU ORT 1t: 20 ms/FU, 100 J total (20 J/FU)
+            auto c_cpu_base =
+                makeHetero("cpu_ort_1t", "onnxruntime_cpu", "cpu", "ort", "basic", 1, 100.0, 20.0);
+            // CUDA GPU ORT: fastest (2 ms/FU), higher energy (90 J total = 18 J/FU)
+            auto c_cuda_fast =
+                makeHetero("cuda_ort_all", "onnxruntime_cuda", "gpu", "ort", "all", 1, 90.0, 2.0);
+            // OpenVINO CPU 4t extended: balanced knee (5 ms/FU, 55 J total = 11 J/FU)
+            auto c_ov_balanced =
+                makeHetero("openvino_4t_ext", "openvino", "cpu", "ort", "extended", 4, 55.0, 5.0);
+            // CPU AOT 4t all: lowest energy (12 ms/FU, 35 J total = 7 J/FU)
+            auto c_aot_eco =
+                makeHetero("cpu_aot_4t", "onnxruntime_cpu", "cpu", "aot", "all", 4, 35.0, 12.0);
+
+            QualificationProtocol proto;
+            proto.workload = "hetero_policy_test";
+            proto.device_policy = "heterogeneous";
+            proto.guardrail_evidence_ref = "ev-ref";
+
+            proto.execution_policy = ExecutionPolicy::Fast;
+            auto plan_fast =
+                simulateEnergyPlan({c_cpu_base, c_cuda_fast, c_ov_balanced, c_aot_eco}, proto);
+            check(plan_fast.selected_candidate &&
+                      plan_fast.candidates[*plan_fast.selected_candidate].candidate.id ==
+                          "cuda_ort_all",
+                  "fast_selects_cuda_min_latency");
+            check(plan_fast.policy == ExecutionPolicy::Fast && !plan_fast.comparative_energy_claim,
+                  "fast_policy_and_synthetic_no_claim");
+
+            proto.execution_policy = ExecutionPolicy::Balanced;
+            auto plan_bal =
+                simulateEnergyPlan({c_cpu_base, c_cuda_fast, c_ov_balanced, c_aot_eco}, proto);
+            check(plan_bal.selected_candidate &&
+                      plan_bal.candidates[*plan_bal.selected_candidate].candidate.id ==
+                          "openvino_4t_ext",
+                  "balanced_selects_pareto_knee");
+
+            proto.execution_policy = ExecutionPolicy::Eco;
+            auto plan_eco =
+                simulateEnergyPlan({c_cpu_base, c_cuda_fast, c_ov_balanced, c_aot_eco}, proto);
+            check(plan_eco.selected_candidate &&
+                      plan_eco.candidates[*plan_eco.selected_candidate].candidate.id ==
+                          "cpu_aot_4t",
+                  "eco_selects_min_energy_aot");
+            check(plan_fast.candidates[*plan_fast.selected_candidate].candidate.id !=
+                          plan_bal.candidates[*plan_bal.selected_candidate].candidate.id &&
+                      plan_bal.candidates[*plan_bal.selected_candidate].candidate.id !=
+                          plan_eco.candidates[*plan_eco.selected_candidate].candidate.id &&
+                      plan_fast.candidates[*plan_fast.selected_candidate].candidate.id !=
+                          plan_eco.candidates[*plan_eco.selected_candidate].candidate.id,
+                  "distinct_fast_balanced_eco_plans");
+
+            // Energy budget enforcement rejects candidates over budget
+            QualificationProtocol budget_proto = proto;
+            budget_proto.execution_policy = ExecutionPolicy::Fast;
+            budget_proto.energy_budget_j =
+                12.0; // per-FU budget: cuda (18) and base (20) exceed; ov (11) & aot (7) pass
+            auto plan_budget = simulateEnergyPlan(
+                {c_cpu_base, c_cuda_fast, c_ov_balanced, c_aot_eco}, budget_proto);
+            // Because baseline exceeded budget, baseline energy_valid is false -> fail closed to
+            // baseline without promotion
+            check(plan_budget.selected_candidate &&
+                      plan_budget.candidates[*plan_budget.selected_candidate].candidate.id ==
+                          "cpu_ort_1t" &&
+                      !plan_budget.comparative_energy_claim,
+                  "budget_fail_closed_when_baseline_exceeds");
+
+            budget_proto.energy_budget_j = 25.0;
+            // Tight carbon budget: 18 J/FU * 400 g/kWh = 0.002 gCO2e; set budget to 0.0015 ->
+            // rejects cuda (18 J/FU), allows ov (11 J/FU)
+            budget_proto.carbon_factor_gco2e_per_kwh = 400.0;
+            budget_proto.carbon_budget_gco2e = 0.0015;
+            auto c_cpu_within = makeHetero("cpu_ort_1t", "onnxruntime_cpu", "cpu", "ort", "basic",
+                                           1, 65.0, 20.0); // 13 J/FU -> 0.00144 gCO2e
+            auto plan_carbon = simulateEnergyPlan(
+                {c_cpu_within, c_cuda_fast, c_ov_balanced, c_aot_eco}, budget_proto);
+            check(plan_carbon.selected_candidate &&
+                      plan_carbon.candidates[*plan_carbon.selected_candidate].candidate.id ==
+                          "openvino_4t_ext",
+                  "carbon_budget_filters_cuda");
+
+            // Mismatched measurement boundary (e.g., NVML accelerator_counter vs wall_meter) cannot
+            // promote ECO
+            auto c_cuda_nvml =
+                makeHetero("cuda_nvml", "onnxruntime_cuda", "gpu", "ort", "all", 1, 10.0, 1.0,
+                           "gpu_package", "accelerator_counter", "nvml-0");
+            QualificationProtocol eco_proto = proto;
+            eco_proto.execution_policy = ExecutionPolicy::Eco;
+            auto plan_mismatch = simulateEnergyPlan({c_cpu_base, c_cuda_nvml}, eco_proto);
+            check(plan_mismatch.selected_candidate &&
+                      plan_mismatch.candidates[*plan_mismatch.selected_candidate].candidate.id ==
+                          "cpu_ort_1t",
+                  "mismatched_boundary_rejected");
+            check(plan_mismatch.candidates[1].reason ==
+                      "model_or_measurement_boundary_not_comparable",
+                  "mismatched_boundary_reason");
+
+            // Fail-closed when energy telemetry unavailable: ECO retains CPU baseline &
+            // comparative_energy_claim=false
+            auto c_unavail_base = c_cpu_base;
+            auto c_unavail_cuda = c_cuda_fast;
+            for (auto &t : c_unavail_base.trials) {
+                t.energy.available = false;
+            }
+            for (auto &t : c_unavail_cuda.trials) {
+                t.energy.available = false;
+            }
+            auto plan_unavail = selectEnergyPlan({c_unavail_base, c_unavail_cuda}, eco_proto);
+            check(plan_unavail.selected_candidate &&
+                      plan_unavail.candidates[*plan_unavail.selected_candidate].candidate.id ==
+                          "cpu_ort_1t",
+                  "unavail_retains_cpu_baseline");
+            check(!plan_unavail.comparative_energy_claim &&
+                      !plan_unavail.energy_telemetry_available &&
+                      !plan_unavail.fallback_reason.empty(),
+                  "unavail_fail_closed_claim_false");
+
+            // Plan cache invalidation checks
+            check(isPlanCacheValid(plan_eco, "same_model", "hw_fp_abc", "onnxruntime_cpu-1.0", 1.0),
+                  "cache_valid_matching_identity");
+            check(!isPlanCacheValid(plan_eco, "changed_model", "hw_fp_abc", "onnxruntime_cpu-1.0",
+                                    1.0),
+                  "cache_invalid_on_model_hash");
+            check(
+                !isPlanCacheValid(plan_eco, "same_model", "changed_hw", "onnxruntime_cpu-1.0", 1.0),
+                "cache_invalid_on_hw_fp");
+            check(
+                !isPlanCacheValid(plan_eco, "same_model", "hw_fp_abc", "onnxruntime_cpu-2.0", 1.0),
+                "cache_invalid_on_backend_version");
+            check(
+                !isPlanCacheValid(plan_eco, "same_model", "hw_fp_abc", "onnxruntime_cpu-1.0", 0.99),
+                "cache_invalid_on_quality_threshold");
+
+            // Serialized shorthand.energy.execution_plan.v1 JSON check
+            const auto plan_json = serializeEnergyExecutionPlanJson(plan_eco);
+            check(plan_json.find("\"schema\":\"shorthand.energy.execution_plan.v1\"") !=
+                      std::string::npos,
+                  "plan_json_schema");
+            check(plan_json.find("\"policy\":\"ECO\"") != std::string::npos, "plan_json_policy");
+            check(plan_json.find("\"selected_candidate_id\":\"cpu_aot_4t\"") != std::string::npos,
+                  "plan_json_selected");
+            check(plan_json.find("\"selected_execution_path\":\"aot\"") != std::string::npos,
+                  "plan_json_path");
+            check(plan_json.find("\"selected_graph_optimization_level\":\"all\"") !=
+                      std::string::npos,
+                  "plan_json_opt_level");
+            check(plan_json.find("\"comparative_energy_claim\":false") != std::string::npos,
+                  "plan_json_no_claim");
+            rejects([] { parseExecutionPolicy("TURBO"); }, "invalid_policy_rejected");
+        }
         std::cout<<"PASS "<<assertions<<" native energy, planner and CPU CNN assertions; accuracy="<<train.validation_accuracy<<" loss="<<train.final_loss<<'\n';
     } catch (const std::exception &e) { std::cerr<<"FAIL "<<e.what()<<'\n'; return 1; }
 }

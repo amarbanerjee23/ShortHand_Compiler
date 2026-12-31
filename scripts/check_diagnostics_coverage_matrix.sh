@@ -127,8 +127,8 @@ if ! diff -u "${WORK_DIR}/header-codes.txt" "${WORK_DIR}/matrix-codes.txt"; then
   exit 1
 fi
 
-[[ "$(wc -l <"${WORK_DIR}/header-codes.txt")" -eq 102 ]] || {
-  echo "error: expected 102 stable diagnostics after the PR94 lowering expansion" >&2
+[[ "$(wc -l <"${WORK_DIR}/header-codes.txt")" -eq 103 ]] || {
+  echo "error: expected 103 stable diagnostics after adding SHD2017" >&2
   exit 1
 }
 
@@ -142,7 +142,7 @@ awk -F '\t' '
   $2 !~ /^(parser|module|semantic|ai|greenai|lowering|runtime)$/ { exit 13 }
   $3 !~ /^(error|warning)$/ { exit 14 }
   $4 != "required" { exit 15 }
-  END { if (NR != 103) exit 16 }
+  END { if (NR != 104) exit 16 }
 ' "${MATRIX}" || {
   echo "error: malformed diagnostics coverage matrix" >&2
   exit 1

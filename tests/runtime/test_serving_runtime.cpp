@@ -412,7 +412,8 @@ void mixedDeadlinesCancellationEvictionAndConcurrentWait() {
                 gate_cv.notify_all();
                 gate_cv.wait(lock, [&] { return release_blocker || token.stopRequested(); });
             }
-            if (token.stopRequested()) return HandlerResult::failed("cancelled");
+            if (token.stopRequested())
+                return HandlerResult::failed("cancelled");
             return HandlerResult::succeeded(value.payload);
         });
 
@@ -509,10 +510,11 @@ void mixedDeadlinesCancellationEvictionAndConcurrentWait() {
             return HandlerResult::succeeded("out-" + value.payload);
         });
         for (int i = 0; i < 6; ++i) {
-            require(runtime.submit(request("evict-" + std::to_string(i), "fifo-evict",
-                                           std::to_string(i)))
-                        .accepted(),
-                    "fifo eviction request rejected");
+            require(
+                runtime
+                    .submit(request("evict-" + std::to_string(i), "fifo-evict", std::to_string(i)))
+                    .accepted(),
+                "fifo eviction request rejected");
         }
         const ResultLookup last = runtime.wait("fifo-evict", "evict-5", 1s);
         require(last.status == LookupStatus::Ready && last.result.output == "out-5",
@@ -556,7 +558,8 @@ void mixedDeadlinesCancellationEvictionAndConcurrentWait() {
             started = true;
             gate_cv.notify_all();
             gate_cv.wait(lock, [&] { return release || token.stopRequested(); });
-            if (token.stopRequested()) return HandlerResult::failed("cancelled");
+            if (token.stopRequested())
+                return HandlerResult::failed("cancelled");
             return HandlerResult::succeeded(value.payload);
         });
 
@@ -585,7 +588,8 @@ void mixedDeadlinesCancellationEvictionAndConcurrentWait() {
             release = true;
         }
         gate_cv.notify_all();
-        for (auto &waiter : waiters) waiter.join();
+        for (auto &waiter : waiters)
+            waiter.join();
 
         for (int i = 0; i < kWaiters; ++i) {
             const auto &lookup = results[static_cast<std::size_t>(i)];
@@ -626,7 +630,8 @@ void backlogScaleNoQuadraticGrowth() {
                 gate_cv.notify_all();
                 gate_cv.wait(lock, [&] { return release_gates || token.stopRequested(); });
             }
-            if (token.stopRequested()) return HandlerResult::failed("cancelled");
+            if (token.stopRequested())
+                return HandlerResult::failed("cancelled");
             return HandlerResult::succeeded(value.payload);
         });
 
@@ -640,7 +645,8 @@ void backlogScaleNoQuadraticGrowth() {
 
         std::vector<std::string> ids;
         ids.reserve(static_cast<std::size_t>(count));
-        for (int i = 0; i < count; ++i) ids.push_back("scale-" + std::to_string(i));
+        for (int i = 0; i < count; ++i)
+            ids.push_back("scale-" + std::to_string(i));
         const std::string payload(256, 's');
 
         const auto start = std::chrono::steady_clock::now();
@@ -666,8 +672,7 @@ void backlogScaleNoQuadraticGrowth() {
 
         // Wait in reverse order to exercise O(1) completed_order unlinking.
         for (int i = count - 1; i >= 0; --i) {
-            const ResultLookup res =
-                runtime.wait("scale", ids[static_cast<std::size_t>(i)], 15s);
+            const ResultLookup res = runtime.wait("scale", ids[static_cast<std::size_t>(i)], 15s);
             require(res.status == LookupStatus::Ready, "scale wait timed out");
             if (i % 8 == 0) {
                 require(res.result.status == TerminalStatus::Cancelled,

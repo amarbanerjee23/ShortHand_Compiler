@@ -87,7 +87,8 @@ struct DeadlineEntry {
 
 struct DeadlineGreater {
     bool operator()(const DeadlineEntry &lhs, const DeadlineEntry &rhs) const noexcept {
-        if (lhs.deadline != rhs.deadline) return lhs.deadline > rhs.deadline;
+        if (lhs.deadline != rhs.deadline)
+            return lhs.deadline > rhs.deadline;
         return lhs.sequence > rhs.sequence;
     }
 };
@@ -175,7 +176,8 @@ struct ServingRuntimeImpl {
     }
 
     bool unlinkQueuedLocked(const std::shared_ptr<RequestState> &state) {
-        if (!state->in_queue) return false;
+        if (!state->in_queue)
+            return false;
         queue.erase(state->queue_it);
         state->in_queue = false;
         return true;
@@ -183,7 +185,8 @@ struct ServingRuntimeImpl {
 
     void compactDeadlineHeapLocked() {
         deadline_heap.clear();
-        if (queue.empty()) return;
+        if (queue.empty())
+            return;
         for (const auto &state : queue) {
             deadline_heap.push_back(DeadlineEntry{state->deadline, state->queue_seq, state});
         }
@@ -192,7 +195,8 @@ struct ServingRuntimeImpl {
 
     void maybeCompactDeadlineHeapLocked() {
         if (queue.empty()) {
-            if (!deadline_heap.empty()) deadline_heap.clear();
+            if (!deadline_heap.empty())
+                deadline_heap.clear();
             return;
         }
         if (deadline_heap.size() > queue.size() &&
@@ -243,13 +247,16 @@ struct ServingRuntimeImpl {
         std::string{}.swap(state->request.payload);
         recordTerminalLocked(status);
         retainCompletedLocked(state);
-        if (state->active_waiters > 0) state->done_cv.notify_all();
-        if (draining && in_flight == 0) drain_cv.notify_all();
+        if (state->active_waiters > 0)
+            state->done_cv.notify_all();
+        if (draining && in_flight == 0)
+            drain_cv.notify_all();
     }
 
     void expireQueuedLocked(Clock::time_point now) {
         if (queue.empty()) {
-            if (!deadline_heap.empty()) deadline_heap.clear();
+            if (!deadline_heap.empty())
+                deadline_heap.clear();
             return;
         }
         while (!deadline_heap.empty()) {
@@ -259,13 +266,13 @@ struct ServingRuntimeImpl {
                 deadline_heap.pop_back();
                 continue;
             }
-            if (deadline_heap.front().deadline > now) break;
+            if (deadline_heap.front().deadline > now)
+                break;
             std::pop_heap(deadline_heap.begin(), deadline_heap.end(), DeadlineGreater{});
             deadline_heap.pop_back();
             unlinkQueuedLocked(state);
             if (state->cancellation.stop_requested.load(std::memory_order_acquire)) {
-                completeLocked(state, TerminalStatus::Cancelled, {}, "cancelled_while_queued",
-                               now);
+                completeLocked(state, TerminalStatus::Cancelled, {}, "cancelled_while_queued", now);
             } else {
                 completeLocked(state, TerminalStatus::DeadlineExceeded, {},
                                "deadline_exceeded_while_queued", now);
@@ -282,19 +289,21 @@ struct ServingRuntimeImpl {
                 work_available.wait(lock, [this] { return stopping || !queue.empty(); });
                 --idle_workers;
             }
-            if (stopping && queue.empty()) return;
+            if (stopping && queue.empty())
+                return;
             const auto now = Clock::now();
             expireQueuedLocked(now);
             if (queue.empty()) {
-                if (stopping) return;
+                if (stopping)
+                    return;
                 continue;
             }
             std::shared_ptr<RequestState> state = queue.front();
             queue.pop_front();
             state->in_queue = false;
             if (state->cancellation.stop_requested.load(std::memory_order_acquire)) {
-                completeLocked(state, TerminalStatus::Cancelled, {},
-                               "cancelled_before_execution", now);
+                completeLocked(state, TerminalStatus::Cancelled, {}, "cancelled_before_execution",
+                               now);
                 continue;
             }
             if (state->deadline <= now) {
@@ -428,8 +437,7 @@ ServingRuntime::~ServingRuntime() {
         impl_->stopping = true;
         for (auto &entry : impl_->requests)
             if (!entry.second->done)
-                entry.second->cancellation.stop_requested.store(true,
-                                                                  std::memory_order_release);
+                entry.second->cancellation.stop_requested.store(true, std::memory_order_release);
         const auto now = Clock::now();
         while (!impl_->queue.empty()) {
             const auto state = impl_->queue.front();
@@ -511,7 +519,8 @@ Admission ServingRuntime::submit(Request request) {
     ++impl_->in_flight;
     impl_->in_flight_request_bytes += state->request.payload.size();
     ++impl_->counters.accepted;
-    if (impl_->idle_workers > 0) impl_->work_available.notify_one();
+    if (impl_->idle_workers > 0)
+        impl_->work_available.notify_one();
     return Admission{AdmissionStatus::Accepted, "accepted"};
 }
 
@@ -588,8 +597,8 @@ bool ServingRuntime::shutdown(std::chrono::milliseconds grace_period) {
     std::unique_lock<std::mutex> lock(impl_->mutex);
     impl_->accepting = false;
     impl_->draining = true;
-    const bool graceful = impl_->drain_cv.wait_for(
-        lock, grace_period, [this] { return impl_->in_flight == 0; });
+    const bool graceful =
+        impl_->drain_cv.wait_for(lock, grace_period, [this] { return impl_->in_flight == 0; });
     if (!graceful) {
         for (auto &entry : impl_->requests)
             if (!entry.second->done)

@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import pathlib
 import re
 import shutil
@@ -93,7 +92,7 @@ def meter(out, name, argv):
         sampler = ComponentEnergySampler()
         sampler.start()
         active = True
-    except Exception as error:
+    except (OSError, RuntimeError, ValueError) as error:
         reason = str(error)
     try:
         execute(out, name, argv)
@@ -102,7 +101,7 @@ def meter(out, name, argv):
             try:
                 joules, samples = sampler.stop()
                 reason = 'component_energy_not_process_attributed'
-            except Exception as error:
+            except (OSError, RuntimeError, ValueError) as error:
                 reason, joules = str(error), None
     available = type(joules) in (int, float) and math.isfinite(joules) and joules > 0 and samples >= 2
     write(out / (name + '.energy.json'), dict(available=available, evidence_class='E1' if available else None,
@@ -228,9 +227,15 @@ def replay(out, expected_digest):
         if row['available']:
             validate_run(name, mode, 'benchmark-1m', TRACE_ITERATIONS, traced=True)
             counts = trace_counts(raw)
-            require(counts['model_io_syscalls'] == 0 if mode == 'immutable' else
-                    counts['model_opens'] >= TRACE_ITERATIONS and counts['model_reads'] >= TRACE_ITERATIONS,
-                    'model-I/O trace contract or positive control failed')
+            if mode == 'immutable':
+                require(counts['model_io_syscalls'] == 0, 'model-I/O trace contract or positive control failed')
+            elif mode == 'mutable':
+                require(counts['model_io_syscalls'] >= TRACE_ITERATIONS and
+                        counts['model_opens'] == 0 and counts['model_reads'] == 0,
+                        'model-I/O trace contract or positive control failed')
+            else:
+                require(counts['model_opens'] >= TRACE_ITERATIONS and counts['model_reads'] >= TRACE_ITERATIONS,
+                        'model-I/O trace contract or positive control failed')
             trace_results.append(dict(**row, **counts))
         else:
             require(status['returncode'] != 0 and ('Operation not permitted' in error or 'Permission denied' in error), 'unqualified trace failure')
