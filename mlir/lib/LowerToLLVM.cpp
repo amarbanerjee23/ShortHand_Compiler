@@ -11,6 +11,7 @@
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/Passes.h"
 #include "mlir/IR/Verifier.h"
+#include <cctype>
 #include <iomanip>
 #include <sstream>
 
@@ -18,6 +19,70 @@ using namespace mlir;
 namespace shorthand::lowering {
 namespace {
 std::string number(double value) { std::ostringstream s; s<<std::setprecision(17)<<value; return s.str(); }
+std::string jsonEscape(StringRef value) {
+    std::string out;
+    out.reserve(value.size()+8);
+    for(unsigned char c:value) {
+        if(c=='"'||c=='\\') { out.push_back('\\'); out.push_back(static_cast<char>(c)); }
+        else if(c=='\n') out+="\\n";
+        else if(c=='\r') out+="\\r";
+        else if(c=='\t') out+="\\t";
+        else if(c>=32&&c!=127) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+std::string resolveContractPolicy(ir::GreenAIContractOp contract) {
+    std::string raw;
+    if(auto attr=contract->getAttrOfType<StringAttr>("policy")) raw=attr.str();
+    else {
+        const std::string mode=contract.getEvidence().getClaimsMode().str();
+        const auto pos=mode.find("policy=");
+        if(pos!=std::string::npos) {
+            const auto end=mode.find(';',pos+7);
+            raw=mode.substr(pos+7,end==std::string::npos?std::string::npos:end-(pos+7));
+        }
+    }
+    std::string upper;
+    for(unsigned char c:raw) upper.push_back(static_cast<char>(std::toupper(c)));
+    if(upper=="FAST"||upper=="BALANCED"||upper=="ECO") return upper;
+    return "ECO";
+}
+std::string buildContractClaimsDirective(ir::GreenAIContractOp contract) {
+    std::string directive=contract.getEvidence().getClaimsMode().str();
+    directive+=";energy_budget_j="+number(contract.getEnergyBudgetJ().convertToDouble());
+    directive+=";carbon_budget_gco2e="+number(contract.getCarbonBudgetGco2e().convertToDouble());
+    directive+=";quality_guardrail="+contract.getQualityGuardrail().str();
+    directive+=";policy="+resolveContractPolicy(contract);
+    return directive;
+}
+std::string buildExecutionPlanArtifactJson(ir::GreenAIContractOp contract) {
+    auto evidence=contract.getEvidence();
+    std::ostringstream out;
+    out<<"{\"schema\":\"shorthand.energy.execution_plan.v1\""
+       <<",\"workload\":\""<<jsonEscape(contract.getSymName())<<"\""
+       <<",\"functional_unit\":\""<<jsonEscape(contract.getFunctionalUnit())<<"\""
+       <<",\"success_criteria\":\""<<jsonEscape(contract.getSuccessCriteria())<<"\""
+       <<",\"quality_guardrail\":\""<<jsonEscape(contract.getQualityGuardrail())<<"\""
+       <<",\"policy\":\""<<resolveContractPolicy(contract)<<"\""
+       <<",\"energy_budget_j\":"<<number(contract.getEnergyBudgetJ().convertToDouble())
+       <<",\"carbon_budget_gco2e\":"<<number(contract.getCarbonBudgetGco2e().convertToDouble())
+       <<",\"carbon_factor_gco2e_per_kwh\":"<<number(contract.getCarbonFactor().convertToDouble())
+       <<",\"measurement_quality\":\""<<jsonEscape(evidence.getMeasurementQuality())<<"\""
+       <<",\"data_quality\":\""<<jsonEscape(evidence.getDataQuality())<<"\""
+       <<",\"claims_mode\":\""<<jsonEscape(evidence.getClaimsMode())<<"\""
+       <<",\"boundary\":[";
+    bool first=true;
+    for(auto part:contract.getBoundary()) {
+        if(!first) out<<",";
+        first=false;
+        out<<"\""<<jsonEscape(cast<StringAttr>(part).str())<<"\"";
+    }
+    out<<"]"
+       <<",\"comparative_energy_claim\":false"
+       <<",\"fallback_candidate_id\":\"cpu_fp32_baseline\""
+       <<",\"fallback_reason\":\"physical_energy_telemetry_pending_runtime_qualification\"}";
+    return out.str();
+}
 void failIf(ConversionPatternRewriter &r,CodeBuilder &c,Value condition,StringRef reason,StringRef code="SHD7030") {
     Block *current=r.getInsertionBlock();
     Block *next=r.splitBlock(current,r.getInsertionPoint());
@@ -98,7 +163,7 @@ struct MeasurePattern:OpConversionPattern<ir::GreenAIMeasureOp> {
         std::string boundary; for(auto part:contract.getBoundary()) { if(!boundary.empty()) boundary+=','; boundary+=cast<StringAttr>(part).str(); }
         auto evidence=contract.getEvidence();
         auto status=callStrings(c,"short_greenai_register_contract",{contract.getSymName().str(),contract.getFunctionalUnit().str(),contract.getSuccessCriteria().str(),boundary,
-            evidence.getMeasurementQuality().str(),evidence.getDataQuality().str(),number(contract.getCarbonFactor().convertToDouble()),evidence.getClaimsMode().str()});
+            evidence.getMeasurementQuality().str(),evidence.getDataQuality().str(),number(contract.getCarbonFactor().convertToDouble()),buildContractClaimsDirective(contract)});
         checkStatus(r,c,status,"contract registration failed");
         status=callStrings(c,"short_greenai_record_measurement",{contract.getSymName().str(),op.getBackend().getName().str(),std::to_string(op.getInferencesAttr().getInt()),
             number(op.getWatts().convertToDouble()),number(op.getSeconds().convertToDouble())});
@@ -218,7 +283,12 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
         module.walk([&](Operation *op) { if(isa<ir::ModelOp,ir::GreenAIContractOp>(op)) declarations.push_back(op); });
         for(auto *op:declarations) {
             b.setInsertionPoint(op); CodeBuilder c{b,module,op->getLoc()}; std::string text; llvm::raw_string_ostream stream(text); op->print(stream);
-            auto global=c.stringGlobal(text,"__sh_declaration_"); global.setSectionAttr(b.getStringAttr(metadataSection(module))); op->erase();
+            auto global=c.stringGlobal(text,"__sh_declaration_"); global.setSectionAttr(b.getStringAttr(metadataSection(module)));
+            if(auto contract=dyn_cast<ir::GreenAIContractOp>(op)) {
+                auto planGlobal=c.stringGlobal(buildExecutionPlanArtifactJson(contract),"__sh_energy_plan_");
+                planGlobal.setSectionAttr(b.getStringAttr(metadataSection(module)));
+            }
+            op->erase();
         }
         SmallVector<LLVM::GlobalOp> metadata;
         for(auto global:module.getOps<LLVM::GlobalOp>()) if(global.getSection().value_or("")==metadataSection(module)) metadata.push_back(global);

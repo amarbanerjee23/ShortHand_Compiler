@@ -23,6 +23,8 @@ struct InferenceConfiguration {
     GraphOptimizationPolicy graph_optimization = GraphOptimizationPolicy::Basic;
     TelemetryMode telemetry_mode = TelemetryMode::Disabled;
     std::uint64_t telemetry_sample_every = 1;
+    std::string graph_optimization_level = "basic";
+    std::string target_device = "cpu";
     // Optional immutable, self-contained ONNX snapshot. Session construction
     // consumes these exact bytes; it must not reopen a potentially changed path.
     std::vector<unsigned char> model_bytes;

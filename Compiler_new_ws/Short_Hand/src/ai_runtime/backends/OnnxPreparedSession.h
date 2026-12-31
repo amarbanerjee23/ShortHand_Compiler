@@ -64,9 +64,10 @@ public:
       std::uint64_t bind_count_ = 0;
   };
 
-  OnnxPreparedSession(const ModelSpec &m, const InferenceConfiguration &c)
+  OnnxPreparedSession(const ModelSpec &m, const InferenceConfiguration &c, bool use_cuda = false)
       : env_(ortEnv()), maximum_(c.maximum_tensor_elements),
-        memory_(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)) {
+        memory_(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
+        use_cuda_(use_cuda) {
       if (m.format != ModelFormat::Onnx)
           throw std::runtime_error("prepared_execution_requires_onnx_model");
       if (!m.precision.empty() && !isSupportedCpuElementType(parseElementType(m.precision)))
@@ -76,7 +77,15 @@ public:
           throw std::runtime_error("invalid_prepared_configuration");
       if (!validTelemetryMode(c.telemetry_mode))
           throw std::runtime_error("invalid_telemetry_mode");
-      const auto opt_level = toOrtGraphOptimizationLevel(c.graph_optimization);
+      auto opt_level = toOrtGraphOptimizationLevel(c.graph_optimization);
+      if (c.graph_optimization_level == "disable")
+          opt_level = GraphOptimizationLevel::ORT_DISABLE_ALL;
+      else if (c.graph_optimization_level == "extended" &&
+               c.graph_optimization == GraphOptimizationPolicy::Basic)
+          opt_level = GraphOptimizationLevel::ORT_ENABLE_EXTENDED;
+      else if (c.graph_optimization_level == "all" &&
+               c.graph_optimization == GraphOptimizationPolicy::Basic)
+          opt_level = GraphOptimizationLevel::ORT_ENABLE_ALL;
       if (m.path.empty())
           throw std::runtime_error("missing_model_path");
       Ort::SessionOptions o;
@@ -86,6 +95,13 @@ public:
       o.SetGraphOptimizationLevel(opt_level);
       o.AddConfigEntry("session.intra_op.allow_spinning", "0");
       o.AddConfigEntry("session.inter_op.allow_spinning", "0");
+      if (use_cuda_) {
+          if (!ortCudaProviderAvailable())
+              throw std::runtime_error("onnxruntime_cuda_provider_unavailable");
+          OrtCUDAProviderOptions cuda_options{};
+          cuda_options.device_id = 0;
+          o.AppendExecutionProvider_CUDA(cuda_options);
+      }
       if (c.model_bytes.empty()) {
           const auto path = std::filesystem::u8path(m.path);
           session_ = std::make_unique<Ort::Session>(*env_, path.c_str(), o);
@@ -493,8 +509,12 @@ private:
         using Clock=std::chrono::steady_clock;
         Clock::time_point begin{},validation{},tensor_setup{},invoke{},copy{},telemetry{};
         if constexpr (Profiled) begin=Clock::now();
-        InferenceResult r; r.backend=BackendKind::OnnxRuntimeCPU; r.backend_name=r.provider_name="onnxruntime_cpu";
-        r.selected_device_class="cpu"; r.selected_device_id="cpu:0"; TelemetryTimer timer("onnxruntime_cpu","prepared_inference");
+        InferenceResult r;
+        r.backend=use_cuda_?BackendKind::OnnxRuntimeCUDA:BackendKind::OnnxRuntimeCPU;
+        r.backend_name=r.provider_name=use_cuda_?"onnxruntime_cuda":"onnxruntime_cpu";
+        r.selected_device_class=use_cuda_?"gpu":"cpu";
+        r.selected_device_id=use_cuda_?"gpu:0":"cpu:0";
+        TelemetryTimer timer(r.backend_name,"prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
             if (ins_.size() != 1 || outs_.size() != 1 || in_.element_type != ElementType::Float32 ||
@@ -590,8 +610,12 @@ private:
         using Clock=std::chrono::steady_clock;
         Clock::time_point begin{},validation{},tensor_setup{},invoke{},copy{},telemetry{};
         if constexpr (Profiled) begin=Clock::now();
-        InferenceResult r; r.backend=BackendKind::OnnxRuntimeCPU; r.backend_name=r.provider_name="onnxruntime_cpu";
-        r.selected_device_class="cpu"; r.selected_device_id="cpu:0"; TelemetryTimer timer("onnxruntime_cpu","prepared_inference");
+        InferenceResult r;
+        r.backend=use_cuda_?BackendKind::OnnxRuntimeCUDA:BackendKind::OnnxRuntimeCPU;
+        r.backend_name=r.provider_name=use_cuda_?"onnxruntime_cuda":"onnxruntime_cpu";
+        r.selected_device_class=use_cuda_?"gpu":"cpu";
+        r.selected_device_id=use_cuda_?"gpu:0":"cpu:0";
+        TelemetryTimer timer(r.backend_name,"prepared_inference");
         try {
             if constexpr (Profiled) validation=Clock::now();
             validateRuntimeInput(input);
@@ -739,6 +763,7 @@ private:
     // Ort::Env.
     std::shared_ptr<Ort::Env> env_;
     std::unique_ptr<Ort::Session> session_; std::size_t maximum_; Ort::MemoryInfo memory_;
+    bool use_cuda_=false;
     TensorSpec in_,out_; std::string in_name_,out_name_;
     std::vector<TensorSpec> ins_, outs_;
     std::vector<std::string> in_names_, out_names_;
@@ -747,10 +772,19 @@ private:
 #endif
 std::unique_ptr<PreparedInference> OnnxRuntimeBackend::prepare(const ModelSpec &m,const InferenceConfiguration &c,std::string &error) {
 #if SHORTHAND_HAS_ONNXRUNTIME
-    try { auto p=std::make_unique<OnnxPreparedSession>(m,c); error.clear(); return p; }
+    try { auto p=std::make_unique<OnnxPreparedSession>(m,c,false); error.clear(); return p; }
     catch (const std::exception &e) { error=e.what(); }
 #else
     (void)m; (void)c; error="onnxruntime_sdk_unavailable";
+#endif
+    return nullptr;
+}
+std::unique_ptr<PreparedInference> OnnxRuntimeCudaBackend::prepare(const ModelSpec &m,const InferenceConfiguration &c,std::string &error) {
+#if SHORTHAND_HAS_ONNXRUNTIME
+    try { auto p=std::make_unique<OnnxPreparedSession>(m,c,true); error.clear(); return p; }
+    catch (const std::exception &e) { error=e.what(); }
+#else
+    (void)m; (void)c; error="onnxruntime_cuda_sdk_unavailable";
 #endif
     return nullptr;
 }
