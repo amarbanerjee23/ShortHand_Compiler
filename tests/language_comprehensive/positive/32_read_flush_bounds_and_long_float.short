@@ -1,0 +1,15 @@
+int imin, imax, izero, ipos, split_i;
+float split_f, long_fast, long_strtod, very_long;
+bool flag;
+
+print "prompt-int";
+read imin, imax, izero, ipos;
+print imin, imax, izero, ipos;
+
+print 101;
+read split_i, split_f;
+print split_i, split_f;
+
+print "prompt-long-floats";
+read long_fast, long_strtod, very_long, flag;
+print long_fast, long_strtod, very_long, flag;

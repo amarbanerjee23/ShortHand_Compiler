@@ -13,6 +13,8 @@ struct ApplicationConfiguration {
     unsigned features=0, classes=0, top_k=1, threads=1, workers=1;
     unsigned request_timeout_ms=1000;
     double input_min=0, input_max=1, offset=0, scale=1, minimum_accuracy=0;
+    GraphOptimizationPolicy graph_optimization = GraphOptimizationPolicy::Basic;
+    TelemetryMode telemetry_mode = TelemetryMode::Disabled;
 };
 struct LabeledDataset {
     std::vector<float> values;
@@ -27,6 +29,23 @@ struct ClassificationBatch {
 class ClassificationWorkspace {
     friend class ClassificationApplication;
     TensorBuffer input_;
+    std::vector<float> output_scratch_;
+    std::unique_ptr<PreparedInferenceBinding> binding_;
+    SampledTelemetry telemetry_;
+    const PreparedInference *bound_session_ = nullptr;
+    std::size_t configured_input_elements_ = 0;
+    std::size_t configured_output_elements_ = 0;
+    bool telemetry_configured_ = false;
+
+  public:
+    const SampledTelemetry &telemetry() const noexcept { return telemetry_; }
+    void configureTelemetry(TelemetryMode mode, std::uint64_t sample_every = 1) noexcept {
+        telemetry_ = SampledTelemetry{};
+        telemetry_.mode = mode;
+        telemetry_.sample_every = sample_every ? sample_every : 1;
+        telemetry_configured_ = true;
+    }
+    std::uint64_t bindingCount() const noexcept { return binding_ ? binding_->bindCount() : 0; }
 };
 ApplicationConfiguration readApplicationConfiguration(const std::string &);
 LabeledDataset readLabeledDataset(const ApplicationConfiguration &);
@@ -57,6 +76,9 @@ public:
 private:
     ApplicationConfiguration configuration_;
     std::unique_ptr<PreparedInference> session_;
+    bool normalization_guaranteed_finite_ = false;
+    bool exact_f32_scale_only_ = false;
+    float input_min_f32_ = 0.0f, input_max_f32_ = 0.0f, scale_f32_ = 1.0f;
 };
 shorthand::c3eco::Json profileApplication(const ApplicationConfiguration &);
 shorthand::c3eco::Json evaluateApplication(const ApplicationConfiguration &,bool serving);

@@ -3,6 +3,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 CXX_BIN="${CXX:-c++}"
+read -r -a CXX_CMD <<<"${CXX_BIN}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 for tool in openssl python3 jq; do
@@ -12,7 +13,7 @@ TOOL="${SHORTHAND_C3ECO_AUDIT_BIN:-${WORK_DIR}/shorthand_c3eco_audit}"
 if [[ -z "${SHORTHAND_C3ECO_AUDIT_BIN:-}" ]]; then
   # Intentional flag-vector splitting, matching the native assessment gate.
   # shellcheck disable=SC2086
-  "${CXX_BIN}" ${C3ECO_AUDIT_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
+  "${CXX_CMD[@]}" ${C3ECO_AUDIT_CXXFLAGS:--std=c++17 -Wall -Wextra -Wpedantic -Werror} \
     -DSHORTHAND_C3ECO_ASSESS_LIBRARY \
     "${SRC_DIR}/evidence/AuditorBundle.cpp" \
     "${SRC_DIR}/evidence/CertificationAssessment.cpp" \

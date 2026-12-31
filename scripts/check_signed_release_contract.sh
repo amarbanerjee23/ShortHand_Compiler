@@ -55,15 +55,21 @@ require_workflow 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6'
 require_workflow 'check_protected_release_environment.sh'
 require_workflow 'gh attestation verify'
 require_workflow '--predicate-type https://spdx.dev/Document/v2.3'
+# shellcheck disable=SC2016
 require_workflow '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"'
+# shellcheck disable=SC2016
 require_workflow '--source-digest "$GITHUB_SHA"'
+# shellcheck disable=SC2016
 require_workflow 'gh release create "$VERSION"'
 require_workflow '--draft --verify-tag'
+# shellcheck disable=SC2016
 require_workflow 'gh release delete "$VERSION"'
+# shellcheck disable=SC2016
 require_workflow 'gh release edit "$VERSION"'
 require_workflow 'DRY_RUN_ONLY: workflow_dispatch can build and verify candidates but cannot publish.'
 require_workflow 'Validate release claims and block unauthorized GA publication'
 require_workflow 'args+=(--github --require-ga)'
+# shellcheck disable=SC2016
 require_workflow 'python3 scripts/release_closeout.py "${args[@]}"'
 
 require_version_policy 'refs/remotes/origin/master'

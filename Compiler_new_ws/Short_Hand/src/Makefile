@@ -36,6 +36,7 @@ SHORTHAND_HAS_TENSORRT := 1
 endif
 ifneq ($(OPENVINO_ROOT),)
 SHORTHAND_HAS_OPENVINO := 1
+AI_LDLIBS += -L$(OPENVINO_ROOT)/lib -lopenvino
 endif
 ifneq ($(LIBTORCH_ROOT),)
 SHORTHAND_HAS_LIBTORCH := 1
@@ -63,9 +64,12 @@ endif
 ifneq ($(LIBTORCH_ROOT),)
 AI_CXXFLAGS += -I$(LIBTORCH_ROOT)/include -I$(LIBTORCH_ROOT)/include/torch/csrc/api/include
 endif
+ifneq ($(OPENVINO_ROOT),)
+AI_CXXFLAGS += -I$(OPENVINO_ROOT)/include
+endif
 
 AI_RUNTIME_CORE_SRC := ai_runtime/AI_Runtime.cpp ai_runtime/AI_Types.cpp ai_runtime/AI_Telemetry.cpp ai_runtime/AI_Backend.cpp ai_runtime/backends/FallbackBackend.cpp ai_runtime/backends/OnnxRuntimeBackend.cpp ai_runtime/backends/TensorRTBackend.cpp ai_runtime/backends/OpenVINOBackend.cpp ai_runtime/backends/LibTorchBackend.cpp ai_runtime/backends/LlamaCppBackend.cpp
-SRC := main.cpp parser.tab.cc lex.yy.c ast/AST.cpp module/ModuleResolver.cpp module/Sha256.cpp type_system/ProductionTypeSystem.cpp enterprise/EnterpriseLanguage.cpp visitors/AST_Printer.cpp visitors/Interpreter.cpp visitors/IR_Generator.cpp visitors/IR_Generator_Module.cpp visitors/SemanticAnalyzer.cpp visitors/Diagnostics.cpp evidence/EvidenceEmitter.cpp $(AI_RUNTIME_CORE_SRC)
+SRC := main.cpp parser.tab.cc lex.yy.c ast/AST.cpp module/ModuleResolver.cpp module/Sha256.cpp type_system/ProductionTypeSystem.cpp enterprise/EnterpriseLanguage.cpp visitors/AST_Printer.cpp visitors/Interpreter.cpp visitors/IR_Generator.cpp visitors/IR_Generator_Module.cpp visitors/SemanticAnalyzer.cpp visitors/Diagnostics.cpp evidence/EvidenceEmitter.cpp runtime/TensorLoader.cpp $(AI_RUNTIME_CORE_SRC)
 BIN := ../build/short_hand
 AI_RUNTIME_SRC := $(AI_RUNTIME_CORE_SRC)
 AI_TRAIN_SRC := ai_runtime/TorchTrainer.cpp
@@ -83,8 +87,10 @@ C3ECO_AUDIT_BIN := ../build/shorthand_c3eco_audit
 C3ECO_AUDIT_SRC := evidence/AuditorBundle.cpp $(C3ECO_ASSESS_SRC) module/Sha256.cpp
 SHORTHAND_RUNTIME_SRC := runtime/ShorthandRuntime.cpp
 SHORTHAND_RUNTIME_FACADE_SRC := runtime/RuntimeThreadSafeFacade.cpp
+SHORTHAND_TENSOR_LOADER_SRC := runtime/TensorLoader.cpp
 SHORTHAND_RUNTIME_OBJ := ../build/ShorthandRuntimeImpl.o
 SHORTHAND_RUNTIME_FACADE_OBJ := ../build/RuntimeThreadSafeFacade.o
+SHORTHAND_TENSOR_LOADER_OBJ := ../build/TensorLoader.o
 SHORTHAND_RUNTIME_LIB := ../build/libshorthand_runtime.a
 SHORTHAND_SERVING_SRC := serving/ServingRuntime.cpp
 SHORTHAND_SERVING_WORKER_SRC := serving/ServingWorkerMain.cpp
@@ -116,7 +122,10 @@ RUNTIME_ABI_RENAME_DEFS := \
 	-Dshort_greenai_record_measurement=shimpl_greenai_record_measurement \
 	-Dshort_ai_infer=shimpl_ai_infer \
 	-Dshort_ai_infer_f32=shimpl_ai_infer_f32 \
-	-Dshort_ai_infer_legacy=shimpl_ai_infer_legacy
+	-Dshort_ai_prepare_handle=shimpl_ai_prepare_handle \
+	-Dshort_ai_infer_f32_handle=shimpl_ai_infer_f32_handle \
+	-Dshort_ai_infer_legacy=shimpl_ai_infer_legacy \
+	-Dshorthand_ai_infer_typed=shimpl_ai_infer_typed
 
 all: compiler
 
@@ -152,11 +161,12 @@ short_hand: patch-generated-parser runtime-source-lowering $(SRC)
 
 runtime_lib: $(SHORTHAND_RUNTIME_LIB)
 
-$(SHORTHAND_RUNTIME_LIB): $(SHORTHAND_RUNTIME_SRC) $(SHORTHAND_RUNTIME_FACADE_SRC) runtime/ShorthandRuntime.h
+$(SHORTHAND_RUNTIME_LIB): $(SHORTHAND_RUNTIME_SRC) $(SHORTHAND_RUNTIME_FACADE_SRC) $(SHORTHAND_TENSOR_LOADER_SRC) runtime/ShorthandRuntime.h runtime/TensorLoader.h
 	@mkdir -p ../build
 	$(CXX) $(CXXFLAGS) $(RUNTIME_ABI_RENAME_DEFS) -c $(SHORTHAND_RUNTIME_SRC) -o $(SHORTHAND_RUNTIME_OBJ)
 	$(CXX) $(CXXFLAGS) -c $(SHORTHAND_RUNTIME_FACADE_SRC) -o $(SHORTHAND_RUNTIME_FACADE_OBJ)
-	ar rcs $(SHORTHAND_RUNTIME_LIB) $(SHORTHAND_RUNTIME_OBJ) $(SHORTHAND_RUNTIME_FACADE_OBJ)
+	$(CXX) $(CXXFLAGS) -c $(SHORTHAND_TENSOR_LOADER_SRC) -o $(SHORTHAND_TENSOR_LOADER_OBJ)
+	ar rcs $(SHORTHAND_RUNTIME_LIB) $(SHORTHAND_RUNTIME_OBJ) $(SHORTHAND_RUNTIME_FACADE_OBJ) $(SHORTHAND_TENSOR_LOADER_OBJ)
 
 serving_runtime_lib: $(SHORTHAND_SERVING_LIB)
 
@@ -288,7 +298,7 @@ test-enterprise-language: short_hand
 	SHORTHAND_BIN=$(BIN) bash ../../../scripts/check_enterprise_packages_stdlib_ffi.sh
 
 test-serving: serving_worker
-	CXX=$(CXX) bash ../../../scripts/check_concurrent_serving_runtime.sh
+	CXX="$(CXX)" bash ../../../scripts/check_concurrent_serving_runtime.sh
 
 test-fuzz-sanitizers: short_hand
 	bash ../../../scripts/check_fuzz_sanitizers.sh
@@ -318,9 +328,10 @@ sanitize:
 
 format-check:
 	@if ! command -v clang-format >/dev/null 2>&1; then \
-	  echo "warning: clang-format is not installed; format check is environment-limited"; \
+	  echo "error: clang-format is not installed" >&2; \
+	  exit 1; \
 	elif [ "$${CLANG_FORMAT_STRICT:-0}" = "1" ]; then \
 	  clang-format --dry-run --Werror main.cpp ast/*.h ast/*.cpp module/*.h module/*.cpp visitors/*.h visitors/*.cpp ai_runtime/*.h ai_runtime/*.cpp green_ai/*.cpp evidence/*.cpp runtime/*.h runtime/*.cpp semantic_ir/*.h; \
 	else \
-	  echo "clang-format available; set CLANG_FORMAT_STRICT=1 to enforce full legacy formatting"; \
+	  bash ../../../scripts/check_cpp_format.sh; \
 	fi
