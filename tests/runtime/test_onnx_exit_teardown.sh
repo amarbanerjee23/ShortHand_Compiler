@@ -76,7 +76,7 @@ if [[ -n "${BUILD_DIR}" ]]; then
     exit 1
   fi
   if [[ "${SANITIZERS}" == "1" ]]; then
-    if ! nm -u "${RUNTIME_LIB}" | grep -q '__asan_'; then
+    if ! nm -u "${RUNTIME_LIB}" | grep -F '__asan_' >/dev/null; then
       echo "error: sanitizer teardown test requires an instrumented runtime archive" >&2
       exit 1
     fi
