@@ -46,6 +46,17 @@ if [[ "${SHORTHAND_AI_ENERGY_REQUIRE_ONNX:-0}" == 1 ]]; then
   if [[ -n "${EXE_SUFFIX}" ]]; then
     SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
     export PATH="${ONNXRUNTIME_ROOT}/lib:${ONNXRUNTIME_ROOT}/bin:${PATH}"
+    # Windows searches System32 before PATH; copy pinned SDK DLLs beside
+    # executables built in WORK_DIR (e.g. test_benchmark_runtime.exe).
+    for dll_dir in "${ONNXRUNTIME_ROOT}/lib" "${ONNXRUNTIME_ROOT}/bin"; do
+      if [[ -d "${dll_dir}" ]]; then
+        for dll in "${dll_dir}"/*.dll; do
+          if [[ -f "${dll}" ]]; then
+            cp -f "${dll}" "${WORK_DIR}/"
+          fi
+        done
+      fi
+    done
   else
     SDK_LIBS=(-L"${ONNXRUNTIME_ROOT}/lib" "-Wl,-rpath,${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
     if [[ "$(uname -s)" == Darwin ]]; then
