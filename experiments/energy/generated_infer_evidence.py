@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import pathlib
 import platform
 import statistics
@@ -47,7 +46,7 @@ def command(argv, out, stem):
     write(out / (stem + '.command.json'), list(map(str, argv)))
     with (out / (stem + '.stdout')).open('w') as stdout, (out / (stem + '.stderr')).open('w') as stderr:
         start = time.perf_counter()
-        result = subprocess.run(list(map(str, argv)), stdout=stdout, stderr=stderr, timeout=240)
+        result = subprocess.run(list(map(str, argv)), stdout=stdout, stderr=stderr, timeout=240, check=False)
         elapsed = time.perf_counter() - start
     if result.returncode:
         raise ValueError(f'{stem} failed ({result.returncode}); see retained stderr')
@@ -106,9 +105,18 @@ def validate_profile(sample, batch):
                 or sum(times.values()) != row['total_ns']
                 or type(row.get('clock_reads')) is not int or row['clock_reads'] < 2):
             raise ValueError('invalid exclusive phase partition')
-        required = set(PHASES) - {'entry_residual', 'session_prepare'}
-        if (any(visits[p] < 1 for p in required) or visits['registration'] != 3
-                or visits['facade_lock'] != 4 or visits['ort_run'] != 1 or visits['oracle'] != 1
+        legacy_warm = (
+            visits['registration'] == 3 and visits['facade_lock'] == 4
+            and all(visits[p] >= 1 for p in set(PHASES) - {'entry_residual', 'session_prepare'})
+        )
+        handle_warm = (
+            visits['registration'] == 4 and visits['facade_lock'] == 5
+            and all(visits[p] >= 1 for p in (
+                'bridge_validation', 'descriptor_input', 'ort_run',
+                'bridge_output', 'bridge_telemetry_log', 'oracle'))
+        )
+        if ((not legacy_warm and not handle_warm)
+                or visits['ort_run'] != 1 or visits['oracle'] != 1
                 or visits['session_prepare'] != 0 or times['session_prepare'] != 0):
             raise ValueError('profile did not follow the warm compiled path')
     totals = {p: sum(r['phases'][p] for r in rows) for p in PHASES}
@@ -244,8 +252,13 @@ infer classifier(input) -> output;
                     out / 'event-sources/generated_infer_probe.cpp']
             if not runner.startswith('direct'):
                 archive = profiled_library if runner == 'profiled' else (base if runner == 'base' else build) / 'libshorthand_runtime.a'
-                argv += [cell / 'inference.o', archive,
-                         '-Wl,--wrap=short_ai_infer_f32']
+                defined_syms = subprocess.check_output(['nm', '-g', '--defined-only', str(archive)], text=True)
+                has_handle_api = ' short_ai_infer_f32_handle' in defined_syms
+                if has_handle_api:
+                    argv += ['-DSHORTHAND_WRAP_HANDLE=1', cell / 'inference.o', archive,
+                             '-Wl,--wrap=short_ai_infer_f32_handle']
+                else:
+                    argv += ['-DSHORTHAND_BASE_HANDLE_SHIM=1', cell / 'inference.o', archive]
             if runner == 'profiled':
                 # Retain executable code and symbols, without duplicating the
                 # large archive's DWARF in every diagnostic artifact binary.
@@ -259,8 +272,8 @@ infer classifier(input) -> output;
             sequence += runners + list(reversed(runners))
         for index, runner in enumerate(sequence):
             stem = f'latency-{index:02}-{runner}'
-            sample = sample_run([binaries[runner], model, str(batch), cell / 'expected.bin', str(args.iterations), str(args.blocks)],
-                                cell, stem, batch, args.iterations, args.blocks, runner=runner)
+            sample_run([binaries[runner], model, str(batch), cell / 'expected.bin', str(args.iterations), str(args.blocks)],
+                       cell, stem, batch, args.iterations, args.blocks, runner=runner)
             manifest['observations'].append(dict(cell=cell.name, runner=runner, sequence=index, path=f'{cell.name}/{stem}.stdout'))
         # Same head/base binaries, with all four JSON observers consumed inside
         # each timed call. These measurements never mix with inference-only cells.
@@ -425,7 +438,7 @@ def replay_observers(out, manifest):
         if len(matches) != len(sequence):
             raise ValueError('incomplete observer cell')
         values = {'head': [], 'base': []}
-        for index, (record, runner) in enumerate(zip(matches, sequence)):
+        for index, (record, runner) in enumerate(zip(matches, sequence, strict=True)):
             if (record.get('runner') != runner or type(record.get('sequence')) is not int
                     or record['sequence'] != index or record['path'] not in manifest['hashes']):
                 raise ValueError('invalid observer pairing or unhashed sample')

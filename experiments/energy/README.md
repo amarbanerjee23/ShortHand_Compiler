@@ -395,15 +395,124 @@ minimum measurement-window duration; execution-only timings do not waive it.
 
 ### SOTA Comparison Graphs (`2026-11-09-antigravity-run`)
 
-![Tier 1 Source Workload Comparison](results/2026-11-09-antigravity-run/figures/fig1_source_workload_comparison.svg)
+![Tier 1 source workload latency and paired reduction chart (see adjacent data table)](results/2026-11-09-antigravity-run/figures/fig1_source_workload_comparison.svg)
 
-![Tier 2 Resident ONNX Runtime Comparison](results/2026-11-09-antigravity-run/figures/fig2_resident_onnx_runtime_comparison.svg)
+<details>
+<summary>View data table: Tier 1 Source Workload Latency & Paired Reduction (Optdigits FP64)</summary>
 
-![Tier 3 Phase Isolation & Immutable Model Envelope](results/2026-11-09-antigravity-run/figures/fig3_phase_isolation_and_immutable_envelope.svg)
+**Panel A — Mean Process Latency per Image (ms/image, 89.371% Optdigits FP64 accuracy):**
 
-![Tiers 4 & 5 Static Affine AOT & Persistent Training Workers](results/2026-11-09-antigravity-run/figures/fig4_aot_and_persistent_training.svg)
+| Runner | R=10 (ms/image) | R=100 (ms/image) |
+| --- | ---: | ---: |
+| ShortHand (LLVM -O2) | 0.000864 | 0.000362 |
+| C++17 (-O3) | 0.000948 | 0.000334 |
+| NumPy (FP64) | 0.005786 | 0.000711 |
+| PyTorch Eager | 0.066109 | 0.006857 |
+| torch.compile | 0.405883 | 0.041279 |
 
-![Cross-Tier Peak RSS Memory Comparison](results/2026-11-09-antigravity-run/figures/fig5_memory_rss_comparison.svg)
+**Panel B — Paired Latency Reduction vs. Baseline (%, 95% Bootstrap CI):**
+
+| Baseline Comparison | R=10 Reduction (%) | R=10 95% CI (%) | R=100 Reduction (%) | R=100 95% CI (%) |
+| --- | ---: | --- | ---: | --- |
+| vs. NumPy | +85.07% | [84.9, 85.2] | +49.09% | [48.8, 49.4] |
+| vs. C++17 (-O3) | +9.20% | [8.0, 10.4] | -8.26% | [-9.8, -6.3] |
+| vs. PyTorch Eager | +98.68% | [98.7, 98.7] | +94.72% | [94.7, 94.7] |
+| vs. torch.compile | +99.78% | [99.8, 99.8] | +99.12% | [99.1, 99.1] |
+
+</details>
+
+![Tier 2 resident ONNX Runtime latency and reduction chart (see adjacent data table)](results/2026-11-09-antigravity-run/figures/fig2_resident_onnx_runtime_comparison.svg)
+
+<details>
+<summary>View data table: Tier 2 Resident FP32 ONNX Runtime 1.30.0 Host Comparison</summary>
+
+| Cell | C++ ORT (µs/img) | ShortHand (µs/img) | Python ORT (µs/img) | Reduction vs. Python (%) | Reduction vs. C++ (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| b1-t1 (live) | 1.647 | 2.700 | 21.729 | +87.6% | -61.7% |
+| b16-t1 (live) | 0.313 | 0.576 | 1.738 | +66.9% | -86.3% |
+| b16-t2 (live) | 0.322 | 0.590 | 1.789 | +67.0% | -84.3% |
+| b32-t1 (live) | 0.271 | 0.509 | 1.047 | +51.3% | -86.2% |
+| b16-t4 (4vCPU ref) | 0.449 | 0.809 | 3.184 | +74.6% | -78.9% |
+
+</details>
+
+![Tier 3 phase attribution and immutable model envelope chart (see adjacent data table)](results/2026-11-09-antigravity-run/figures/fig3_phase_isolation_and_immutable_envelope.svg)
+
+<details>
+<summary>View data table: Tier 3 Phase Attribution & Immutable Model Envelope</summary>
+
+**Panel A — Compiled Bridge Warm Call Attribution (`b16-t1`, ns/call):**
+
+| Phase | Mean Exclusive Duration (ns/call) |
+| --- | ---: |
+| snapshot (file read+SHA) | 16562.0 |
+| hardware_probe | 7417.2 |
+| ort_run (ONNX kernel+API) | 2758.2 |
+| backend_other | 2286.1 |
+| runtime_telemetry | 2017.8 |
+| oracle (output check) | 1033.3 |
+| registration & routing | 442.2 |
+| runtime+bridge validation | 582.1 |
+| session_prepare (cached!) | 0.0 |
+
+**Panel B — Immutable vs. Mutable Model Envelope (µs/call):**
+
+| Model Size | Immutable (µs/call) | Mutable (µs/call) | Paired Ratio Median |
+| ---: | ---: | ---: | ---: |
+| 88 B | 10.62 | 30.06 | 0.3553× |
+| 65,536 B | 10.44 | 33.04 | 0.3174× |
+| 1,048,576 B | 10.71 | 148.83 | 0.0721× |
+
+`strace -f -yy` warm model-I/O verification: Immutable = 0 syscalls (0 opens, 0 reads); Mutable control = 48 syscalls (16 opens, 32 reads).
+
+</details>
+
+![Tiers 4 and 5 static affine AOT and persistent training workers chart (see adjacent data table)](results/2026-11-09-antigravity-run/figures/fig4_aot_and_persistent_training.svg)
+
+<details>
+<summary>View data table: Tiers 4 & 5 Static Affine AOT & Persistent Training Workers</summary>
+
+**Panel A — Static Affine AOT vs. ONNX Runtime Latency (µs/vector):**
+
+| Batch | AOT (µs/vector) | ORT BASIC (µs/vector) | ORT ALL (µs/vector) | Paired Ratio vs. BASIC |
+| ---: | ---: | ---: | ---: | ---: |
+| Batch 1 | 0.277 | 1.290 | 1.310 | 0.21× |
+| Batch 16 | 0.351 | 0.154 | 0.151 | 2.28× |
+| Batch 32 | 0.340 | 0.122 | 0.119 | 2.82× |
+
+**Panel B — Persistent Training Workers: Heap Allocations & Paired Time Ratio:**
+
+| Threads | Cold Base (allocs) | Persistent (allocs) | Allocation Reduction | Paired Time Ratio Median | Time Delta | Ratio Range |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 Thread | 10,729 | 521 | -95.14% | 0.8257× | +17.43% | 0.796–0.874 |
+| 2 Threads | 11,241 | 527 | -95.31% | 0.8659× | +13.41% | 0.638–1.048 |
+
+</details>
+
+![Cross-tier peak RSS memory footprint comparison chart (see adjacent data table)](results/2026-11-09-antigravity-run/figures/fig5_memory_rss_comparison.svg)
+
+<details>
+<summary>View data table: Cross-Language Peak RSS Memory Footprint (MB)</summary>
+
+| Runner / Binary | Peak RSS (MB) | Notes |
+| --- | ---: | --- |
+| ISO C11 Native Source Binary (GCC -O3) | 2.52 | Static arrays + strtod; zero runtime SDK |
+| Optimized Safe Rust Source Binary (rustc -O3) | 2.93 | rustc 1.99.1 #![forbid(unsafe_code)] |
+| ISO C11 Native Source Binary (Clang -O3) | 2.99 | Static arrays + restrict pointers |
+| ShortHand Static Affine AOT Binary (b16) | 3.35 | Zero ORT dependency; 640 B caller workspace |
+| Go 1.27.3 Native Source Binary (go build) | 3.45 | Go runtime + GC heap |
+| ShortHand Native Source Binary (LLVM -O2) | 3.64 | Embedded FP64 centroids; zero runtime SDK |
+| C++17 Native Source Baseline (Clang++ -O3) | 3.93 | constexpr std::array + iostream |
+| ISO C11 Direct OrtApi Resident Runner (b16) | 24.91 | Pure C11 OrtGetApiBase() + pre-bound OrtValue |
+| Native Rust OrtApi FFI Resident Runner (b16) | 25.95 | Rust 1.99.1 RAII Drop guard over OrtApi |
+| ShortHand Compiled Bridge + Session Cache | 26.25 | short_ai_infer_f32 + OnnxPreparedSession |
+| C++17 ONNX Runtime Optdigits Baseline | 26.36 | cpp_onnx_baseline.cpp Ort::Session |
+| ShortHand AIRuntime Resident App (b16) | 31.31 | shorthand_ai_qualify application runner |
+| Python 3.12 + NumPy 2.3.5 Source Baseline | 40.51 | source_workload.py --baseline numpy |
+| Python 3.12 + ONNX Runtime 1.30.0 Baseline | 71.05 | compare_ai_application_baselines.py worker |
+| Python 3.12 + PyTorch 2.9.1+cpu Baseline | 226.75 | source_workload.py --baseline torch-eager |
+
+</details>
 
 The capture workflow is manually dispatched so ordinary report edits do not
 automatically launch another statistical experiment. To reproduce the full

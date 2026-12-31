@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
 
 namespace shorthand::tooling {
 namespace {
@@ -97,6 +98,10 @@ void scanCode(const std::string &line, ScanState &state) {
             continue;
         }
         if (c == '{') {
+            if (static_cast<std::size_t>(state.braceDepth) >= kMaxBraceDepth) {
+                throw std::length_error("brace nesting depth exceeds maximum " +
+                                        std::to_string(kMaxBraceDepth));
+            }
             ++state.braceDepth;
         } else if (c == '}') {
             state.braceDepth = std::max(0, state.braceDepth - 1);
@@ -115,6 +120,11 @@ void addDiagnostic(std::vector<LintDiagnostic> &out,
 } // namespace
 
 std::string formatSource(const std::string &source) {
+    if (source.size() > kMaxSourceBytes) {
+        throw std::length_error("source size exceeds maximum " + std::to_string(kMaxSourceBytes) +
+                                " bytes");
+    }
+
     const std::string normalized = normalizeNewlines(source);
     const std::vector<std::string> lines = splitLines(normalized);
     std::vector<std::string> formatted;
@@ -122,13 +132,21 @@ std::string formatSource(const std::string &source) {
 
     ScanState state;
     bool previousBlank = false;
+    std::size_t totalFormattedBytes = 0;
     for (const std::string &raw : lines) {
         const std::string trimmedRight = rtrimHorizontal(raw);
         const std::size_t prefixLength = leadingWhitespace(trimmedRight);
         const std::string content = trimmedRight.substr(prefixLength);
 
         if (content.empty()) {
-            if (!formatted.empty() && !previousBlank) formatted.emplace_back();
+            if (!formatted.empty() && !previousBlank) {
+                if (totalFormattedBytes >= kMaxFormattedBytes) {
+                    throw std::length_error("formatted output size exceeds maximum " +
+                                            std::to_string(kMaxFormattedBytes) + " bytes");
+                }
+                ++totalFormattedBytes;
+                formatted.emplace_back();
+            }
             previousBlank = true;
             continue;
         }
@@ -138,18 +156,36 @@ std::string formatSource(const std::string &source) {
         if (!state.inBlockComment && beginsWithClosingBrace(content))
             targetDepth = std::max(0, targetDepth - 1);
 
-        formatted.push_back(std::string(static_cast<std::size_t>(targetDepth) * 4, ' ') + content);
+        const std::size_t indentSpaces = static_cast<std::size_t>(targetDepth) * 4;
+        const std::size_t lineBytes = indentSpaces + content.size() + 1;
+        if (lineBytes > kMaxFormattedBytes ||
+            totalFormattedBytes > kMaxFormattedBytes - lineBytes) {
+            throw std::length_error("formatted output size exceeds maximum " +
+                                    std::to_string(kMaxFormattedBytes) + " bytes");
+        }
+        totalFormattedBytes += lineBytes;
+
+        formatted.push_back(std::string(indentSpaces, ' ') + content);
         scanCode(content, state);
     }
 
     while (!formatted.empty() && formatted.back().empty()) formatted.pop_back();
 
-    std::ostringstream out;
-    for (const std::string &line : formatted) out << line << '\n';
-    return out.str();
+    std::string out;
+    out.reserve(totalFormattedBytes);
+    for (const std::string &line : formatted) {
+        out += line;
+        out.push_back('\n');
+    }
+    return out;
 }
 
 std::vector<LintDiagnostic> lintSource(const std::string &source) {
+    if (source.size() > kMaxSourceBytes) {
+        throw std::length_error("source size exceeds maximum " + std::to_string(kMaxSourceBytes) +
+                                " bytes");
+    }
+
     std::vector<LintDiagnostic> diagnostics;
 
     std::size_t crLine = 1;
@@ -191,8 +227,11 @@ std::vector<LintDiagnostic> lintSource(const std::string &source) {
         int targetDepth = state.braceDepth;
         if (!state.inBlockComment && beginsWithClosingBrace(content))
             targetDepth = std::max(0, targetDepth - 1);
-        const std::string expected(static_cast<std::size_t>(targetDepth) * 4, ' ');
-        if (prefix != expected)
+        const std::size_t expectedSpaces = static_cast<std::size_t>(targetDepth) * 4;
+        const bool canonicalIndent =
+            prefix.size() == expectedSpaces &&
+            std::all_of(prefix.begin(), prefix.end(), [](char c) { return c == ' '; });
+        if (!canonicalIndent)
             addDiagnostic(diagnostics, "SHL003", "non-canonical indentation", lineNumber, 1);
 
         scanCode(content, state);
@@ -217,8 +256,7 @@ void writeDiagnosticsJson(const std::string &path,
         if (i != 0) out << ',';
         const LintDiagnostic &d = diagnostics[i];
         out << "{\"code\":\"" << shorthand::util::jsonEscape(d.code)
-            << "\",\"severity\":\"warning\",\"line\":" << d.line
-            << ",\"column\":" << d.column
+            << "\",\"severity\":\"warning\",\"line\":" << d.line << ",\"column\":" << d.column
             << ",\"message\":\"" << shorthand::util::jsonEscape(d.message)
             << "\",\"fixable\":" << (d.fixable ? "true" : "false") << '}';
     }

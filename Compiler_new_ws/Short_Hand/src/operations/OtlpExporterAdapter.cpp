@@ -12,6 +12,7 @@ int main() {
 #else
 
 #include "../util/JsonEscape.h"
+#include <operations/AdapterUtils.h>
 
 #include <cerrno>
 #include <chrono>
@@ -29,7 +30,6 @@ int main() {
 #include <sstream>
 #include <string>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <thread>
 #include <unistd.h>
 
@@ -62,16 +62,6 @@ struct DeliveryResult {
 
 bool containsNewline(const std::string &value) {
     return value.find('\r') != std::string::npos || value.find('\n') != std::string::npos;
-}
-
-bool parseUnsigned(const char *text, unsigned long maximum, unsigned long &value) {
-    if (text == nullptr || *text == '\0' || *text == '-') return false;
-    errno = 0;
-    char *end = nullptr;
-    const unsigned long parsed = std::strtoul(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || parsed > maximum) return false;
-    value = parsed;
-    return true;
 }
 
 bool validEnvironmentName(const std::string &name) {
@@ -125,7 +115,9 @@ bool parseArguments(int argc, char **argv, Config &config) {
         if (argument == "--host") {
             config.host = value_string;
         } else if (argument == "--port") {
-            if (!parseUnsigned(value_text, 65535, value) || value == 0) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 65535, value) || value == 0) {
+                return false;
+            }
             config.port = static_cast<std::uint16_t>(value);
         } else if (argument == "--path") {
             config.path = value_string;
@@ -134,19 +126,29 @@ bool parseArguments(int argc, char **argv, Config &config) {
         } else if (argument == "--input-file") {
             config.input_file = value_string;
         } else if (argument == "--max-attempts") {
-            if (!parseUnsigned(value_text, 10, value) || value == 0) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 10, value) || value == 0) {
+                return false;
+            }
             config.max_attempts = static_cast<unsigned>(value);
         } else if (argument == "--connect-timeout-ms") {
-            if (!parseUnsigned(value_text, 60000, value) || value == 0) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 60000, value) || value == 0) {
+                return false;
+            }
             config.connect_timeout_ms = static_cast<unsigned>(value);
         } else if (argument == "--io-timeout-ms") {
-            if (!parseUnsigned(value_text, 60000, value) || value == 0) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 60000, value) || value == 0) {
+                return false;
+            }
             config.io_timeout_ms = static_cast<unsigned>(value);
         } else if (argument == "--retry-backoff-ms") {
-            if (!parseUnsigned(value_text, 60000, value)) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 60000, value))
+                return false;
             config.retry_backoff_ms = static_cast<unsigned>(value);
         } else if (argument == "--snapshot-limit-bytes") {
-            if (!parseUnsigned(value_text, 16UL * 1024UL * 1024UL, value) || value < 256) return false;
+            if (!shorthand::operations::parseUnsigned(value_text, 16UL * 1024UL * 1024UL, value) ||
+                value < 256) {
+                return false;
+            }
             config.snapshot_limit_bytes = static_cast<std::size_t>(value);
         } else if (argument == "--authorization-env") {
             config.authorization_env = value_string;
@@ -262,20 +264,23 @@ std::string buildOtlpPayload(const Config &config, const std::string &snapshot, 
 
     std::ostringstream out;
     out << "{\"resourceSpans\":[{\"resource\":{\"attributes\":["
-        << "{\"key\":\"service.name\",\"value\":{\"stringValue\":\"" << shorthand::util::jsonEscape(config.service_name) << "\"}},"
+        << "{\"key\":\"service.name\",\"value\":{\"stringValue\":\""
+        << shorthand::util::jsonEscape(config.service_name) << "\"}},"
         << "{\"key\":\"service.version\",\"value\":{\"stringValue\":\"1.0.0\"}},"
-        << "{\"key\":\"telemetry.sdk.name\",\"value\":{\"stringValue\":\"shorthand-otlp-exporter\"}}"
-        << "]},\"scopeSpans\":[{\"scope\":{\"name\":\"shorthand.runtime.otlp_exporter\",\"version\":\"1.0.0\"},"
+        << "{\"key\":\"telemetry.sdk.name\",\"value\":{\"stringValue\":\"shorthand-otlp-exporter\"}"
+           "}"
+        << "]},\"scopeSpans\":[{\"scope\":{\"name\":\"shorthand.runtime.otlp_exporter\","
+           "\"version\":\"1.0.0\"},"
         << "\"spans\":[{\"traceId\":\"" << hex64(trace_high) << hex64(trace_low)
         << "\",\"spanId\":\"" << hex64(span_id)
-        << "\",\"name\":\"shorthand.runtime.snapshot\",\"kind\":1"
-        << ",\"startTimeUnixNano\":\"" << unix_nano << "\""
-        << ",\"endTimeUnixNano\":\"" << (unix_nano + 1) << "\""
+        << "\",\"name\":\"shorthand.runtime.snapshot\",\"kind\":1" << ",\"startTimeUnixNano\":\""
+        << unix_nano << "\"" << ",\"endTimeUnixNano\":\"" << (unix_nano + 1) << "\""
         << ",\"attributes\":["
-        << "{\"key\":\"shorthand.runtime.snapshot.schema\",\"value\":{\"stringValue\":\"" << kSnapshotSchema << "\"}},"
-        << "{\"key\":\"shorthand.runtime.snapshot.source\",\"value\":{\"stringValue\":\"" << source << "\"}},"
-        << "{\"key\":\"shorthand.runtime.snapshot\",\"value\":{\"stringValue\":\"" << shorthand::util::jsonEscape(snapshot) << "\"}}"
-        << "],\"status\":{\"code\":1}}]}]}]}";
+        << "{\"key\":\"shorthand.runtime.snapshot.schema\",\"value\":{\"stringValue\":\""
+        << kSnapshotSchema << "\"}},"
+        << "{\"key\":\"shorthand.runtime.snapshot.source\",\"value\":{\"stringValue\":\"" << source
+        << "\"}}," << "{\"key\":\"shorthand.runtime.snapshot\",\"value\":{\"stringValue\":\""
+        << shorthand::util::jsonEscape(snapshot) << "\"}}" << "],\"status\":{\"code\":1}}]}]}]}";
     return out.str();
 }
 
@@ -325,11 +330,7 @@ int connectWithTimeout(const Config &config, std::string &reason) {
 
         if (status == 0) {
             ::fcntl(fd, F_SETFL, original_flags);
-            timeval timeout{};
-            timeout.tv_sec = config.io_timeout_ms / 1000;
-            timeout.tv_usec = (config.io_timeout_ms % 1000) * 1000;
-            ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-            ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+            shorthand::operations::setSocketTimeouts(fd, config.io_timeout_ms);
             connected = fd;
             break;
         }
@@ -339,21 +340,6 @@ int connectWithTimeout(const Config &config, std::string &reason) {
     ::freeaddrinfo(addresses);
     if (connected < 0) reason = "connect_failed_or_timed_out";
     return connected;
-}
-
-bool sendAll(int fd, const std::string &data) {
-    std::size_t offset = 0;
-    while (offset < data.size()) {
-#ifdef MSG_NOSIGNAL
-        const ssize_t sent = ::send(fd, data.data() + offset, data.size() - offset, MSG_NOSIGNAL);
-#else
-        const ssize_t sent = ::send(fd, data.data() + offset, data.size() - offset, 0);
-#endif
-        if (sent < 0 && errno == EINTR) continue;
-        if (sent <= 0) return false;
-        offset += static_cast<std::size_t>(sent);
-    }
-    return true;
 }
 
 std::string hostHeader(const Config &config) {
@@ -383,7 +369,7 @@ DeliveryResult deliverOnce(const Config &config, const std::string &payload, con
     if (!authorization.empty()) request << "Authorization: " << authorization << "\r\n";
     request << "\r\n" << payload;
 
-    if (!sendAll(fd, request.str())) {
+    if (!shorthand::operations::sendAll(fd, request.str())) {
         result.reason = "request_send_failed_or_timed_out";
         ::close(fd);
         return result;

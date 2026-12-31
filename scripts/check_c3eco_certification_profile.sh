@@ -9,14 +9,15 @@ LEGACY="${ROOT_DIR}/tests/c3eco/c3eco_all_blocks.short"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}" "${ROOT_DIR}/c3eco_profile_v2.bc"' EXIT
 
-if [[ "${SHORT}" != /* ]]; then
+if [[ "${SHORT}" != /* && ! "${SHORT}" =~ ^[A-Za-z]:[/\\] ]]; then
   SHORT="$(pwd)/${SHORT}"
 fi
 if ! command -v jq >/dev/null 2>&1; then
   echo "error: jq is required for typed C3-ECO profile JSON validation" >&2
   exit 1
 fi
-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror \
+read -r -a CXX_CMD <<<"${CXX:-c++}"
+"${CXX_CMD[@]}" -std=c++17 -Wall -Wextra -Wpedantic -Werror \
   -I"${ROOT_DIR}/Compiler_new_ws/Short_Hand/src" \
   "${ROOT_DIR}/tests/c3eco/profile/test_c3eco_profile_unit.cpp" \
   "${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/ast/AST.cpp" \
@@ -37,7 +38,7 @@ fi
 
 "${SHORT}" "${VALID}" parse
 "${SHORT}" "${VALID}" print >"${WORK_DIR}/ast.out"
-grep -Eq '^certification_profile product_profile fields=9$' "${WORK_DIR}/ast.out"
+tr -d '\r' < "${WORK_DIR}/ast.out" | grep -Eq '^certification_profile product_profile fields=9$'
 
 "${SHORT}" "${VALID}" c3eco-report --output "${WORK_DIR}/report.json"
 jq -e '
@@ -127,8 +128,14 @@ jq -e '.properties.schema.const == "shorthand.c3eco.profile_migration.v1"' \
 for artifact in "${WORK_DIR}/report.json" "${WORK_DIR}/check.json" \
                 "${WORK_DIR}/legacy-report.json" "${WORK_DIR}/legacy-check.json" \
                 "${WORK_DIR}/legacy-migration.json"; do
-  ! grep -Fq '"official_certification_granted": true' "${artifact}"
-  ! grep -Fq 'C3-ECO Certified' "${artifact}"
+  if grep -Fq '"official_certification_granted": true' "${artifact}"; then
+    echo "error: unexpected official_certification_granted=true in ${artifact}" >&2
+    exit 1
+  fi
+  if grep -Fq 'C3-ECO Certified' "${artifact}"; then
+    echo "error: unexpected C3-ECO Certified claim in ${artifact}" >&2
+    exit 1
+  fi
 done
 
 echo "PASS typed C3-ECO profile identity units links boundary materiality lifecycle validity migration and claim-safety gate"

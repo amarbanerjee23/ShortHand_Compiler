@@ -2,6 +2,7 @@
 
 #include "AI_Types.h"
 #include "../util/JsonEscape.h"
+#include "PlatformProbe.h"
 
 #include <algorithm>
 #include <array>
@@ -95,22 +96,16 @@ inline bool environmentHasDeviceValue(const char *name) {
     return !value.empty() && value != "-1" && value != "none" && value != "void" && value != "false";
 }
 
-inline std::size_t hostMemoryMb() {
-    std::ifstream input("/proc/meminfo");
-    std::string key;
-    std::size_t value_kb = 0;
-    std::string unit;
-    while (input >> key >> value_kb >> unit) {
-        if (key == "MemTotal:") return value_kb / 1024;
-    }
-    return 0;
-}
+inline std::size_t hostMemoryMb() { return platform::hostTotalMemoryMb(); }
 
 inline bool precisionSupported(const BackendCapabilities &capability, const std::string &precision) {
     if (precision.empty() || capability.supported_precisions.empty()) return true;
     const std::string wanted = normalize(precision);
+    const ElementType wanted_type = parseElementType(wanted);
     for (const auto &candidate : capability.supported_precisions) {
         if (normalize(candidate) == wanted) return true;
+        if (wanted_type != ElementType::Unknown && parseElementType(candidate) == wanted_type)
+            return true;
     }
     return false;
 }
@@ -223,14 +218,10 @@ public:
     std::uint64_t generationToken() const override {
         auto &state=*generation_state_;
         std::lock_guard<std::mutex> guard(state.mutex);
-        // Deliberately excludes /proc/meminfo: MemTotal is effectively stable
-        // for a process lifetime and is expensive to parse on every inference.
-        // Compare routing-relevant signals exactly; allocate only when a signal
-        // actually changes. Zero remains reserved for "uncacheable".
-        constexpr std::array<const char *,7> paths = {
-            "/dev/nvidia0","/dev/nvidiactl","/dev/kfd","/dev/dri/renderD128",
-            "/dev/accel0","/dev/accel/accel0","/dev/apex_0"
-        };
+        // Deliberately excludes host total memory reads: total physical memory
+        // is effectively stable for a process lifetime and is expensive to query
+        // on every inference. Compare routing-relevant signals exactly; allocate
+        // only when a signal actually changes. Zero remains reserved for "uncacheable".
         constexpr std::array<const char *,11> names = {
             "NVIDIA_VISIBLE_DEVICES","CUDA_VISIBLE_DEVICES",
             "SHORTHAND_GPU_DETECTED","SHORTHAND_GPU_ACCESSIBLE",
@@ -238,9 +229,7 @@ public:
             "SHORTHAND_TPU_DETECTED","SHORTHAND_TPU_ACCESSIBLE",
             "SHORTHAND_NPU_DETECTED","SHORTHAND_NPU_ACCESSIBLE"
         };
-        unsigned bits=0;
-        for (std::size_t i=0;i<paths.size();++i)
-            if (hardware_detail::pathExists(paths[i])) bits|=(1U<<i);
+        const unsigned bits = platform::platformAcceleratorSignalBits();
         bool changed=!state.initialized || bits!=state.device_signal_bits;
         for (std::size_t i=0;i<names.size();++i)
             changed=changed || state.environment[i]!=hardware_detail::environment(names[i]);
@@ -260,39 +249,42 @@ public:
         std::vector<HardwareDeviceCapability> devices;
         devices.push_back({DeviceClass::CPU, "cpu:0", "host", true, true, hardware_detail::hostMemoryMb(), "host_cpu_available"});
 
-        const bool nvidia_node = hardware_detail::pathExists("/dev/nvidia0") || hardware_detail::pathExists("/dev/nvidiactl");
-        const bool amd_node = hardware_detail::pathExists("/dev/kfd");
-        const bool render_node = hardware_detail::pathExists("/dev/dri/renderD128");
+        const auto native = platform::probePlatformAccelerators();
+
         const bool gpu_environment = hardware_detail::environmentHasDeviceValue("NVIDIA_VISIBLE_DEVICES") ||
                                      hardware_detail::environmentHasDeviceValue("CUDA_VISIBLE_DEVICES") ||
                                      hardware_detail::environmentTrue("SHORTHAND_GPU_DETECTED");
-        const bool gpu_detected = nvidia_node || amd_node || render_node || gpu_environment;
-        const bool gpu_accessible = nvidia_node || amd_node || render_node || hardware_detail::environmentTrue("SHORTHAND_GPU_ACCESSIBLE");
-        std::string gpu_provider = nvidia_node || hardware_detail::environmentHasDeviceValue("NVIDIA_VISIBLE_DEVICES") ? "nvidia" :
-                                   (amd_node ? "amd" : (render_node ? "drm" : "unknown"));
+        const bool gpu_detected = native.gpu_detected || gpu_environment;
+        const bool gpu_accessible =
+            native.gpu_accessible || hardware_detail::environmentTrue("SHORTHAND_GPU_ACCESSIBLE");
+        std::string gpu_provider = native.gpu_provider;
+        if (gpu_provider == "unknown" &&
+            hardware_detail::environmentHasDeviceValue("NVIDIA_VISIBLE_DEVICES")) {
+            gpu_provider = "nvidia";
+        }
         std::string gpu_reason = gpu_accessible ? "accelerator_device_accessible_backend_probe_required" :
                                  (gpu_detected ? "accelerator_signal_detected_but_not_accessible" : "no_gpu_signal_detected");
-        devices.push_back({DeviceClass::GPU, "gpu:0", gpu_provider, gpu_detected, gpu_accessible, 0, gpu_reason});
+        devices.push_back({DeviceClass::GPU, "gpu:0", gpu_provider, gpu_detected, gpu_accessible,
+                           native.gpu_memory_mb, gpu_reason});
 
-        const bool tpu_node = hardware_detail::pathExists("/dev/accel0");
         const bool tpu_environment = hardware_detail::environmentHasDeviceValue("TPU_NAME") ||
                                      hardware_detail::environmentHasDeviceValue("COLAB_TPU_ADDR") ||
                                      hardware_detail::environmentHasDeviceValue("XRT_TPU_CONFIG") ||
                                      hardware_detail::environmentTrue("SHORTHAND_TPU_DETECTED");
-        const bool tpu_detected = tpu_node || tpu_environment;
-        const bool tpu_accessible = tpu_node || hardware_detail::environmentTrue("SHORTHAND_TPU_ACCESSIBLE");
-        devices.push_back({DeviceClass::TPU, "tpu:0", "google", tpu_detected, tpu_accessible, 0,
-                           tpu_accessible ? "tpu_accessible_backend_probe_required" :
-                           (tpu_detected ? "tpu_signal_detected_but_not_accessible" : "no_tpu_signal_detected")});
+        const bool tpu_detected = native.tpu_detected || tpu_environment;
+        const bool tpu_accessible =
+            native.tpu_accessible || hardware_detail::environmentTrue("SHORTHAND_TPU_ACCESSIBLE");
+        devices.push_back({DeviceClass::TPU, "tpu:0", native.tpu_provider, tpu_detected,
+                           tpu_accessible, 0,
+                           tpu_accessible ? "tpu_accessible_backend_probe_required"
+                                          : (tpu_detected ? "tpu_signal_detected_but_not_accessible"
+                                                          : "no_tpu_signal_detected")});
 
-        const bool npu_node = hardware_detail::pathExists("/dev/accel/accel0") || hardware_detail::pathExists("/dev/apex_0");
-        bool npu_detected = npu_node || hardware_detail::environmentTrue("SHORTHAND_NPU_DETECTED");
-        bool npu_accessible = npu_node || hardware_detail::environmentTrue("SHORTHAND_NPU_ACCESSIBLE");
-        std::string npu_provider = npu_node ? "system_accelerator" : "unknown";
-#if defined(__APPLE__) && defined(__aarch64__)
-        npu_detected = true;
-        if (!npu_accessible) npu_provider = "apple";
-#endif
+        const bool npu_detected =
+            native.npu_detected || hardware_detail::environmentTrue("SHORTHAND_NPU_DETECTED");
+        const bool npu_accessible =
+            native.npu_accessible || hardware_detail::environmentTrue("SHORTHAND_NPU_ACCESSIBLE");
+        const std::string npu_provider = native.npu_provider;
         devices.push_back({DeviceClass::NPU, "npu:0", npu_provider, npu_detected, npu_accessible, 0,
                            npu_accessible ? "npu_accessible_backend_probe_required" :
                            (npu_detected ? "npu_detected_but_backend_access_not_confirmed" : "no_npu_signal_detected")});
@@ -323,12 +315,12 @@ private:
     std::vector<HardwareDeviceCapability> devices_;
 };
 
-using HardwareRoutingPolicyEnvironmentState = std::array<std::string,5>;
+using HardwareRoutingPolicyEnvironmentState = std::array<std::string, 6>;
 
-inline constexpr std::array<const char *,5> hardwareRoutingPolicyEnvironmentNames() {
-    return {"SHORTHAND_DEVICE_PREFERENCE","SHORTHAND_DEVICE_OVERRIDE",
-            "SHORTHAND_DEVICE_DENY","SHORTHAND_ALLOW_CPU_FALLBACK",
-            "SHORTHAND_MIN_DEVICE_MEMORY_MB"};
+inline constexpr std::array<const char *, 6> hardwareRoutingPolicyEnvironmentNames() {
+    return {"SHORTHAND_DEVICE_PREFERENCE",    "SHORTHAND_DEVICE_OVERRIDE",
+            "SHORTHAND_DEVICE_DENY",          "SHORTHAND_ALLOW_CPU_FALLBACK",
+            "SHORTHAND_MIN_DEVICE_MEMORY_MB", "SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE"};
 }
 
 inline bool hardwareRoutingPolicyEnvironmentMatches(const HardwareRoutingPolicyEnvironmentState &state) {

@@ -56,7 +56,9 @@ static std::string json(const Value &v) {
         case Value::NIL: os << "null"; break;
         case Value::BOOL: os << (v.b ? "true" : "false"); break;
         case Value::NUMBER: os << toString(v.n); break;
-        case Value::STRING: os << '"' << shorthand::util::jsonEscape(v.s) << '"'; break;
+        case Value::STRING:
+            os << '"' << shorthand::util::jsonEscape(v.s) << '"';
+            break;
         case Value::ARRAY:
             os << "[";
             for (size_t i = 0; i < v.a.size(); ++i) { if (i) os << ","; os << json(v.a[i]); }

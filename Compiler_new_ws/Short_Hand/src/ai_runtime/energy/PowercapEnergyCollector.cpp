@@ -1,4 +1,5 @@
 #include "PowercapEnergyCollector.h"
+#include "../PlatformProbe.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -44,7 +45,13 @@ PowercapEnergyCollector PowercapEnergyCollector::forTesting(const fs::path &p, I
     if (clock) result.clock_ = std::move(clock);
     return result;
 }
+bool PowercapEnergyCollector::platformSupported() {
+    return shorthand::ai::platform::platformSupportsLinuxPowercapRapl();
+}
 std::vector<DomainReading> PowercapEnergyCollector::readDomains() const {
+    if (evidence_class_ == EvidenceClass::Measured && !platformSupported()) {
+        throw std::runtime_error("powercap_unsupported_platform");
+    }
     std::error_code ec;
     if (!fs::is_directory(root_, ec)) throw std::runtime_error("powercap_unavailable");
     if (evidence_class_ == EvidenceClass::Measured) {
@@ -83,6 +90,12 @@ std::vector<DomainReading> PowercapEnergyCollector::readDomains() const {
 }
 EnergySample PowercapEnergyCollector::begin() {
     EnergySample s; s.unix_seconds = unixSeconds(); s.monotonic = clock_();
+    if (evidence_class_ == EvidenceClass::Measured && !platformSupported()) {
+        s.available = false;
+        s.reason = "powercap_unsupported_platform";
+        s.read_completed = clock_();
+        return s;
+    }
     try { s.domains = readDomains(); s.available = true; s.reason = "counter_sampled"; }
     catch (const std::exception &e) { s.reason = e.what(); }
     s.read_completed = clock_();

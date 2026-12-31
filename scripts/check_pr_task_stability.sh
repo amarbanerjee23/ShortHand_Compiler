@@ -293,13 +293,13 @@ require_contains tests/conformance/manifest.txt 'version | shorthand.language.ve
 
 for anchor in \
   'runtime_abi_contract_status: frozen_v1_symbol_manifest' \
-  'runtime_abi_version: 1.0.0' \
-  'runtime_api_version: 1.0.0' \
-  'runtime_external_symbol_count: 25' \
+  'runtime_abi_version: 1.1.0' \
+  'runtime_api_version: 1.1.0' \
+  'runtime_external_symbol_count: 27' \
   'production_claim_boundary: abi_stability_gate_is_not_full_production_readiness'; do
   require_contains docs/runtime_abi_api_stability.md "${anchor}"
 done
-require_contains Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.h '#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.0.0"'
+require_contains Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.h '#define SHORTHAND_RUNTIME_ABI_VERSION_STRING "1.1.0"'
 require_contains abi/shorthand_runtime_abi_v1.h 'Frozen consumer snapshot for ShortHand runtime ABI 1.0.0.'
 require_contains abi/runtime_public_symbols_v1.txt 'short_runtime_reset'
 require_contains abi/runtime_public_symbols_v1.txt 'short_ai_infer_f32'
@@ -314,8 +314,9 @@ for anchor in \
   'production_claim_boundary: thread_safe_does_not_mean_multi_tenant_isolated'; do
   require_contains docs/runtime_state_and_thread_safety.md "${anchor}"
 done
-require_contains Compiler_new_ws/Short_Hand/src/runtime/RuntimeThreadSafeFacade.cpp 'std::recursive_mutex &runtimeMutex()'
-require_contains Compiler_new_ws/Short_Hand/src/runtime/RuntimeThreadSafeFacade.cpp 'thread_local std::string snapshot'
+require_contains Compiler_new_ws/Short_Hand/src/runtime/RuntimeThreadSafeFacade.cpp 'immutableSlotMutex()'
+require_contains Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.cpp 'std::shared_mutex registry_mutex'
+require_contains Compiler_new_ws/Short_Hand/src/runtime/ShorthandRuntime.cpp 'thread_local std::string'
 require_contains Compiler_new_ws/Short_Hand/src/runtime/RuntimeThreadSafeFacade.cpp 'shimpl_ai_infer_f32'
 require_contains Compiler_new_ws/Short_Hand/src/Makefile 'RUNTIME_ABI_RENAME_DEFS'
 require_contains Compiler_new_ws/Short_Hand/src/Makefile 'RuntimeThreadSafeFacade.o'

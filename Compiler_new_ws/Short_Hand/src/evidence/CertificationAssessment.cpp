@@ -26,7 +26,6 @@ constexpr const char *kMeasurementSchema = "shorthand.c3eco.measurement_workbook
 constexpr double kEcoRegressionThresholdPercent = 10.0;
 constexpr double kEpsilon = 1e-9;
 constexpr std::size_t kMaxJsonBytes = 32U * 1024U * 1024U;
-constexpr std::size_t kMaxJsonDepth = 64;
 constexpr std::size_t kMaxTsvLineBytes = 1024U * 1024U;
 constexpr std::size_t kMaxTsvBytes = 32U * 1024U * 1024U;
 constexpr std::size_t kMaxTsvRows = 10000;
@@ -61,288 +60,44 @@ std::string joinPath(const std::string &directory, const std::string &name) {
     return directory + "/" + name;
 }
 
-std::string jsonEscape(const std::string &value) {
-    return shorthand::util::jsonEscape(value);
-}
+std::string jsonEscape(const std::string &value) { return shorthand::json::jsonEscape(value); }
 
-class JsonParser {
-  public:
-    explicit JsonParser(std::string source) : source_(std::move(source)) {}
+namespace {
+struct C3EcoJsonTraits {
+    using Value = Json;
+    using Array = std::vector<Json>;
+    using Object = std::map<std::string, Json>;
 
-    Json parse() {
-        skipWhitespace();
-        Json result = parseValue(0);
-        skipWhitespace();
-        require(position_ == source_.size(), error("trailing data"));
-        return result;
+    static Value makeNull() { return Json{}; }
+    static Value makeBool(bool v) { return makeJsonBoolean(v); }
+    static Value makeNumber(double v) { return makeJsonNumber(v); }
+    static Value makeString(std::string v) { return makeJsonString(std::move(v)); }
+    static Array makeArray() { return {}; }
+    static void pushArray(Array &arr, Value v) { arr.push_back(std::move(v)); }
+    static Value finishArray(Array arr) {
+        Json j;
+        j.kind = Json::Kind::Array;
+        j.array = std::move(arr);
+        return j;
     }
-
-  private:
-    std::string source_;
-    std::size_t position_ = 0;
-
-    std::string error(const std::string &message) const {
-        return "invalid JSON at byte " + std::to_string(position_) + ": " + message;
+    static Object makeObject() { return {}; }
+    static bool insertObject(Object &obj, std::string key, Value v) {
+        return obj.emplace(std::move(key), std::move(v)).second;
     }
-
-    void skipWhitespace() {
-        while (position_ < source_.size()) {
-            const char c = source_[position_];
-            if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
-                break;
-            ++position_;
-        }
+    static Value finishObject(Object obj) {
+        Json j;
+        j.kind = Json::Kind::Object;
+        j.object = std::move(obj);
+        return j;
     }
-
-    char peek() const {
-        require(position_ < source_.size(), error("unexpected end of input"));
-        return source_[position_];
-    }
-
-    bool consume(char expected) {
-        if (position_ < source_.size() && source_[position_] == expected) {
-            ++position_;
-            return true;
-        }
-        return false;
-    }
-
-    void expect(char expected) {
-        require(consume(expected), error(std::string("expected '") + expected + "'"));
-    }
-
-    Json parseValue(std::size_t depth) {
-        require(depth <= kMaxJsonDepth, error("nesting depth exceeds 64"));
-        skipWhitespace();
-        const char c = peek();
-        if (c == '{')
-            return parseObject(depth);
-        if (c == '[')
-            return parseArray(depth);
-        if (c == '"') {
-            Json value;
-            value.kind = Json::Kind::String;
-            value.string = parseString();
-            return value;
-        }
-        if (c == 't')
-            return parseLiteral("true", Json::Kind::Boolean, true);
-        if (c == 'f')
-            return parseLiteral("false", Json::Kind::Boolean, false);
-        if (c == 'n')
-            return parseLiteral("null", Json::Kind::Null, false);
-        if (c == '-' || (c >= '0' && c <= '9'))
-            return parseNumber();
-        throw std::runtime_error(error("unexpected token"));
-    }
-
-    Json parseLiteral(const std::string &literal, Json::Kind kind, bool boolean) {
-        require(source_.compare(position_, literal.size(), literal) == 0, error("invalid literal"));
-        position_ += literal.size();
-        Json value;
-        value.kind = kind;
-        value.boolean = boolean;
-        return value;
-    }
-
-    static int hexValue(char c) {
-        if (c >= '0' && c <= '9')
-            return c - '0';
-        if (c >= 'a' && c <= 'f')
-            return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F')
-            return c - 'A' + 10;
-        return -1;
-    }
-
-    unsigned int parseUnicodeUnit() {
-        require(position_ + 4 <= source_.size(), error("incomplete unicode escape"));
-        unsigned int unit = 0;
-        for (int index = 0; index < 4; ++index) {
-            const int value = hexValue(source_[position_++]);
-            require(value >= 0, error("invalid unicode escape"));
-            unit = (unit << 4U) | static_cast<unsigned int>(value);
-        }
-        return unit;
-    }
-
-    static void appendUtf8(std::string &output, unsigned int codePoint) {
-        if (codePoint <= 0x7FU) {
-            output.push_back(static_cast<char>(codePoint));
-        } else if (codePoint <= 0x7FFU) {
-            output.push_back(static_cast<char>(0xC0U | (codePoint >> 6U)));
-            output.push_back(static_cast<char>(0x80U | (codePoint & 0x3FU)));
-        } else if (codePoint <= 0xFFFFU) {
-            output.push_back(static_cast<char>(0xE0U | (codePoint >> 12U)));
-            output.push_back(static_cast<char>(0x80U | ((codePoint >> 6U) & 0x3FU)));
-            output.push_back(static_cast<char>(0x80U | (codePoint & 0x3FU)));
-        } else {
-            output.push_back(static_cast<char>(0xF0U | (codePoint >> 18U)));
-            output.push_back(static_cast<char>(0x80U | ((codePoint >> 12U) & 0x3FU)));
-            output.push_back(static_cast<char>(0x80U | ((codePoint >> 6U) & 0x3FU)));
-            output.push_back(static_cast<char>(0x80U | (codePoint & 0x3FU)));
-        }
-    }
-
-    std::string parseString() {
-        expect('"');
-        std::string output;
-        while (position_ < source_.size()) {
-            const unsigned char c = static_cast<unsigned char>(source_[position_++]);
-            if (c == '"')
-                return output;
-            require(c >= 0x20, error("unescaped control character in string"));
-            if (c != '\\') {
-                output.push_back(static_cast<char>(c));
-                continue;
-            }
-            require(position_ < source_.size(), error("incomplete string escape"));
-            const char escape = source_[position_++];
-            switch (escape) {
-            case '"':
-                output.push_back('"');
-                break;
-            case '\\':
-                output.push_back('\\');
-                break;
-            case '/':
-                output.push_back('/');
-                break;
-            case 'b':
-                output.push_back('\b');
-                break;
-            case 'f':
-                output.push_back('\f');
-                break;
-            case 'n':
-                output.push_back('\n');
-                break;
-            case 'r':
-                output.push_back('\r');
-                break;
-            case 't':
-                output.push_back('\t');
-                break;
-            case 'u': {
-                unsigned int codePoint = parseUnicodeUnit();
-                if (codePoint >= 0xD800U && codePoint <= 0xDBFFU) {
-                    require(position_ + 2 <= source_.size() && source_[position_] == '\\' &&
-                                source_[position_ + 1] == 'u',
-                            error("high surrogate must be followed by a low surrogate"));
-                    position_ += 2;
-                    const unsigned int low = parseUnicodeUnit();
-                    require(low >= 0xDC00U && low <= 0xDFFFU, error("invalid low surrogate"));
-                    codePoint = 0x10000U + ((codePoint - 0xD800U) << 10U) + (low - 0xDC00U);
-                } else {
-                    require(!(codePoint >= 0xDC00U && codePoint <= 0xDFFFU),
-                            error("unexpected low surrogate"));
-                }
-                appendUtf8(output, codePoint);
-                break;
-            }
-            default:
-                throw std::runtime_error(error("invalid string escape"));
-            }
-        }
-        throw std::runtime_error(error("unterminated string"));
-    }
-
-    Json parseNumber() {
-        const std::size_t start = position_;
-        consume('-');
-        require(position_ < source_.size(), error("incomplete number"));
-        if (source_[position_] == '0') {
-            ++position_;
-            require(position_ == source_.size() || source_[position_] < '0' ||
-                        source_[position_] > '9',
-                    error("leading zero in number"));
-        } else {
-            require(source_[position_] >= '1' && source_[position_] <= '9',
-                    error("invalid number"));
-            while (position_ < source_.size() && source_[position_] >= '0' &&
-                   source_[position_] <= '9') {
-                ++position_;
-            }
-        }
-        if (consume('.')) {
-            require(position_ < source_.size() && source_[position_] >= '0' &&
-                        source_[position_] <= '9',
-                    error("fraction has no digits"));
-            while (position_ < source_.size() && source_[position_] >= '0' &&
-                   source_[position_] <= '9') {
-                ++position_;
-            }
-        }
-        if (position_ < source_.size() &&
-            (source_[position_] == 'e' || source_[position_] == 'E')) {
-            ++position_;
-            if (position_ < source_.size() &&
-                (source_[position_] == '+' || source_[position_] == '-')) {
-                ++position_;
-            }
-            require(position_ < source_.size() && source_[position_] >= '0' &&
-                        source_[position_] <= '9',
-                    error("exponent has no digits"));
-            while (position_ < source_.size() && source_[position_] >= '0' &&
-                   source_[position_] <= '9') {
-                ++position_;
-            }
-        }
-        Json value;
-        value.kind = Json::Kind::Number;
-        try {
-            std::size_t used = 0;
-            const std::string token = source_.substr(start, position_ - start);
-            value.number = std::stod(token, &used);
-            require(used == token.size() && std::isfinite(value.number), error("invalid number"));
-        } catch (const std::exception &) {
-            throw std::runtime_error(error("invalid number"));
-        }
-        return value;
-    }
-
-    Json parseArray(std::size_t depth) {
-        Json value;
-        value.kind = Json::Kind::Array;
-        expect('[');
-        skipWhitespace();
-        if (consume(']'))
-            return value;
-        while (true) {
-            value.array.push_back(parseValue(depth + 1));
-            skipWhitespace();
-            if (consume(']'))
-                return value;
-            expect(',');
-            skipWhitespace();
-        }
-    }
-
-    Json parseObject(std::size_t depth) {
-        Json value;
-        value.kind = Json::Kind::Object;
-        expect('{');
-        skipWhitespace();
-        if (consume('}'))
-            return value;
-        while (true) {
-            require(peek() == '"', error("object key must be a string"));
-            const std::string key = parseString();
-            skipWhitespace();
-            expect(':');
-            Json member = parseValue(depth + 1);
-            require(value.object.emplace(key, std::move(member)).second,
-                    error("duplicate object key: " + key));
-            skipWhitespace();
-            if (consume('}'))
-                return value;
-            expect(',');
-            skipWhitespace();
-        }
+    [[noreturn]] static void fail(std::size_t position, const std::string &message) {
+        throw std::runtime_error("invalid JSON at byte " + std::to_string(position) + ": " +
+                                 message);
     }
 };
+} // namespace
 
-Json parseJson(std::string source) { return JsonParser(std::move(source)).parse(); }
+Json parseJson(std::string source) { return shorthand::json::parseJson<C3EcoJsonTraits>(source); }
 
 const Json &jsonMember(const Json &object, const std::string &key) {
     require(object.kind == Json::Kind::Object, "JSON value must be an object");
@@ -1347,9 +1102,9 @@ MeasurementEvidence validateMeasurement(const Json &measurement) {
 }
 
 void validateEvidenceArtifacts(const std::string &directory, Metadata &metadata) {
-    const Json profile = JsonParser(readFile(joinPath(directory, "profile.json"))).parse();
+    const Json profile = parseJson(readFile(joinPath(directory, "profile.json")));
     const ProfileEvidence profileEvidence = validateProfile(profile);
-    const Json measurement = JsonParser(readFile(joinPath(directory, "measurement.json"))).parse();
+    const Json measurement = parseJson(readFile(joinPath(directory, "measurement.json")));
     const MeasurementEvidence measurementEvidence = validateMeasurement(measurement);
     require(metadata.productName == profileEvidence.productName &&
                 metadata.productVersion == profileEvidence.productVersion &&

@@ -1,5 +1,4 @@
-#include "../util/JsonEscape.h"
-
+#include "../common/JsonCore.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -31,6 +30,10 @@ namespace fs = std::filesystem;
 namespace shorthand::lsp {
 
 constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
+constexpr std::size_t kMaxFileReadBytes = 1024U * 1024U;
+constexpr std::size_t kMaxManifestBytes = 1024U * 1024U;
+constexpr std::size_t kMaxManifestLineBytes = 16U * 1024U;
+constexpr std::size_t kMaxManifestLines = 4096U;
 constexpr int kRequestCancelled = -32800;
 
 class Json {
@@ -91,9 +94,7 @@ private:
     Storage value_;
 
     static void dumpString(std::ostream &out, const std::string &value) {
-        out << '"';
-        shorthand::util::writeJsonEscaped(out, value);
-        out << '"';
+        shorthand::json::writeJsonString(out, value);
     }
 
     void dumpInto(std::ostream &out) const {
@@ -133,196 +134,36 @@ private:
     }
 };
 
-class JsonParser {
-public:
-    explicit JsonParser(const std::string &text) : text_(text) {}
+struct LspJsonTraits {
+    using Value = Json;
+    using Array = Json::Array;
+    using Object = Json::Object;
 
-    std::optional<Json> parse(std::string &error) {
-        try {
-            skipWhitespace();
-            Json value = parseValue(0);
-            skipWhitespace();
-            if (position_ != text_.size()) fail("trailing JSON content");
-            return value;
-        } catch (const std::runtime_error &ex) {
-            error = ex.what();
-            return std::nullopt;
-        }
+    static Value makeNull() { return Json(nullptr); }
+    static Value makeBool(bool v) { return Json(v); }
+    static Value makeNumber(double v) { return Json(v); }
+    static Value makeString(std::string v) { return Json(std::move(v)); }
+    static Array makeArray() { return {}; }
+    static void pushArray(Array &arr, Value v) { arr.push_back(std::move(v)); }
+    static Value finishArray(Array arr) { return Json(std::move(arr)); }
+    static Object makeObject() { return {}; }
+    static bool insertObject(Object &obj, std::string key, Value v) {
+        return obj.emplace(std::move(key), std::move(v)).second;
     }
-
-private:
-    const std::string &text_;
-    std::size_t position_ = 0;
-
-    [[noreturn]] void fail(const std::string &message) const {
-        throw std::runtime_error(message + " at byte " + std::to_string(position_));
-    }
-
-    void skipWhitespace() {
-        while (position_ < text_.size() &&
-               (text_[position_] == ' ' || text_[position_] == '\n' ||
-                text_[position_] == '\r' || text_[position_] == '\t')) ++position_;
-    }
-
-    bool consume(char expected) {
-        if (position_ < text_.size() && text_[position_] == expected) {
-            ++position_;
-            return true;
-        }
-        return false;
-    }
-
-    static void appendUtf8(std::string &out, unsigned codepoint) {
-        if (codepoint <= 0x7F) out.push_back(static_cast<char>(codepoint));
-        else if (codepoint <= 0x7FF) {
-            out.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
-            out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        } else if (codepoint <= 0xFFFF) {
-            out.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
-            out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        } else {
-            out.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
-            out.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
-            out.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
-        }
-    }
-
-    unsigned parseHex4() {
-        if (position_ + 4 > text_.size()) fail("truncated unicode escape");
-        unsigned value = 0;
-        for (int i = 0; i < 4; ++i) {
-            char ch = text_[position_++];
-            value <<= 4;
-            if (ch >= '0' && ch <= '9') value |= static_cast<unsigned>(ch - '0');
-            else if (ch >= 'a' && ch <= 'f') value |= static_cast<unsigned>(ch - 'a' + 10);
-            else if (ch >= 'A' && ch <= 'F') value |= static_cast<unsigned>(ch - 'A' + 10);
-            else fail("invalid unicode escape");
-        }
-        return value;
-    }
-
-    std::string parseString() {
-        if (!consume('"')) fail("expected string");
-        std::string out;
-        while (position_ < text_.size()) {
-            unsigned char ch = static_cast<unsigned char>(text_[position_++]);
-            if (ch == '"') return out;
-            if (ch < 0x20) fail("unescaped control character");
-            if (ch != '\\') { out.push_back(static_cast<char>(ch)); continue; }
-            if (position_ >= text_.size()) fail("truncated escape");
-            char escaped = text_[position_++];
-            switch (escaped) {
-                case '"': out.push_back('"'); break;
-                case '\\': out.push_back('\\'); break;
-                case '/': out.push_back('/'); break;
-                case 'b': out.push_back('\b'); break;
-                case 'f': out.push_back('\f'); break;
-                case 'n': out.push_back('\n'); break;
-                case 'r': out.push_back('\r'); break;
-                case 't': out.push_back('\t'); break;
-                case 'u': {
-                    unsigned codepoint = parseHex4();
-                    if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
-                        if (position_ + 2 > text_.size() || text_[position_] != '\\' || text_[position_ + 1] != 'u')
-                            fail("missing low surrogate");
-                        position_ += 2;
-                        unsigned low = parseHex4();
-                        if (low < 0xDC00 || low > 0xDFFF) fail("invalid low surrogate");
-                        codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                    } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
-                        fail("unexpected low surrogate");
-                    }
-                    appendUtf8(out, codepoint);
-                    break;
-                }
-                default: fail("invalid escape");
-            }
-        }
-        fail("unterminated string");
-    }
-
-    Json parseNumber() {
-        std::size_t start = position_;
-        if (consume('-')) {}
-        if (consume('0')) {
-            if (position_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[position_])))
-                fail("leading zero in number");
-        } else {
-            if (position_ >= text_.size() || !std::isdigit(static_cast<unsigned char>(text_[position_])))
-                fail("invalid number");
-            while (position_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[position_]))) ++position_;
-        }
-        if (consume('.')) {
-            if (position_ >= text_.size() || !std::isdigit(static_cast<unsigned char>(text_[position_]))) fail("invalid fraction");
-            while (position_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[position_]))) ++position_;
-        }
-        if (position_ < text_.size() && (text_[position_] == 'e' || text_[position_] == 'E')) {
-            ++position_;
-            if (position_ < text_.size() && (text_[position_] == '+' || text_[position_] == '-')) ++position_;
-            if (position_ >= text_.size() || !std::isdigit(static_cast<unsigned char>(text_[position_]))) fail("invalid exponent");
-            while (position_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[position_]))) ++position_;
-        }
-        const std::string token = text_.substr(start, position_ - start);
-        char *end = nullptr;
-        errno = 0;
-        double value = std::strtod(token.c_str(), &end);
-        if (errno == ERANGE || !end || *end != '\0' || !std::isfinite(value)) fail("number out of range");
-        return Json(value);
-    }
-
-    Json parseArray(std::size_t depth) {
-        consume('[');
-        Json::Array values;
-        skipWhitespace();
-        if (consume(']')) return Json(std::move(values));
-        while (true) {
-            skipWhitespace();
-            values.push_back(parseValue(depth + 1));
-            skipWhitespace();
-            if (consume(']')) break;
-            if (!consume(',')) fail("expected comma in array");
-        }
-        return Json(std::move(values));
-    }
-
-    Json parseObject(std::size_t depth) {
-        consume('{');
-        Json::Object values;
-        skipWhitespace();
-        if (consume('}')) return Json(std::move(values));
-        while (true) {
-            skipWhitespace();
-            if (position_ >= text_.size() || text_[position_] != '"') fail("expected object key");
-            std::string key = parseString();
-            skipWhitespace();
-            if (!consume(':')) fail("expected colon after object key");
-            skipWhitespace();
-            if (values.find(key) != values.end()) fail("duplicate object key");
-            values.emplace(std::move(key), parseValue(depth + 1));
-            skipWhitespace();
-            if (consume('}')) break;
-            if (!consume(',')) fail("expected comma in object");
-        }
-        return Json(std::move(values));
-    }
-
-    Json parseValue(std::size_t depth) {
-        if (depth > 64) fail("JSON nesting limit exceeded");
-        skipWhitespace();
-        if (position_ >= text_.size()) fail("unexpected end of JSON");
-        char ch = text_[position_];
-        if (ch == '"') return Json(parseString());
-        if (ch == '{') return parseObject(depth);
-        if (ch == '[') return parseArray(depth);
-        if (ch == '-' || std::isdigit(static_cast<unsigned char>(ch))) return parseNumber();
-        if (text_.compare(position_, 4, "true") == 0) { position_ += 4; return Json(true); }
-        if (text_.compare(position_, 5, "false") == 0) { position_ += 5; return Json(false); }
-        if (text_.compare(position_, 4, "null") == 0) { position_ += 4; return Json(nullptr); }
-        fail("invalid JSON value");
+    static Value finishObject(Object obj) { return Json(std::move(obj)); }
+    [[noreturn]] static void fail(std::size_t position, const std::string &message) {
+        throw std::runtime_error(message + " at byte " + std::to_string(position));
     }
 };
+
+std::optional<Json> parseJson(const std::string &text, std::string &error) {
+    try {
+        return shorthand::json::parseJson<LspJsonTraits>(text);
+    } catch (const std::runtime_error &ex) {
+        error = ex.what();
+        return std::nullopt;
+    }
+}
 
 struct Position { int line = 0; int character = 0; };
 struct SourceLocation { std::string uri; int line = 0; int start = 0; int end = 0; };
@@ -529,11 +370,38 @@ static std::string doubleQuoted(const std::string &value) {
     return out;
 }
 
-static std::string readFile(const fs::path &path) {
+static std::optional<std::string> readBoundedRegularFile(const fs::path &path,
+                                                         std::size_t maxBytes) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || ec)
+        return std::nullopt;
+    const std::uintmax_t size = fs::file_size(path, ec);
+    if (ec || size > maxBytes)
+        return std::nullopt;
+
     std::ifstream in(path, std::ios::binary);
-    std::ostringstream data;
-    data << in.rdbuf();
-    return data.str();
+    if (!in)
+        return std::nullopt;
+
+    std::string out;
+    char buffer[8192];
+    while (in) {
+        const std::size_t remaining = (maxBytes + 1U) - out.size();
+        const std::size_t toRead = std::min<std::size_t>(sizeof(buffer), remaining);
+        in.read(buffer, static_cast<std::streamsize>(toRead));
+        const std::streamsize count = in.gcount();
+        if (count > 0)
+            out.append(buffer, static_cast<std::size_t>(count));
+        if (out.size() > maxBytes)
+            return std::nullopt;
+    }
+    if (in.bad())
+        return std::nullopt;
+    return out;
+}
+
+static std::string readFile(const fs::path &path) {
+    return readBoundedRegularFile(path, kMaxFileReadBytes).value_or(std::string());
 }
 
 static Json::Array compilerDiagnostics(const std::string &text) {
@@ -619,15 +487,52 @@ static std::optional<fs::path> findManifest(fs::path sourcePath) {
     return std::nullopt;
 }
 
+static bool relativePathIsSafe(const fs::path &path) {
+    if (path.empty() || path.is_absolute() || path.has_root_path() || path.has_root_name() ||
+        path.has_root_directory())
+        return false;
+    for (const fs::path &part : path) {
+        if (part == "..")
+            return false;
+    }
+    return path.lexically_normal().extension() == ".short";
+}
+
+static bool pathWithinRoot(const fs::path &root, const fs::path &candidate) {
+    std::error_code ec;
+    fs::path relative = fs::relative(candidate, root, ec);
+    if (ec || relative.empty())
+        return !ec && candidate == root;
+    if (relative.is_absolute())
+        return false;
+    for (const fs::path &part : relative) {
+        if (part == "..")
+            return false;
+    }
+    return true;
+}
+
 static std::map<std::string, fs::path> loadModuleMap(const fs::path &manifest) {
     std::map<std::string, fs::path> modules;
-    std::ifstream in(manifest);
+    const auto content = readBoundedRegularFile(manifest, kMaxManifestBytes);
+    if (!content)
+        return modules;
+
+    std::istringstream in(*content);
     std::string line;
+    std::size_t lineCount = 0;
     const std::regex moduleLine(R"(^\s*module\s+([A-Za-z_][A-Za-z0-9_.]*)\s+([^\s#]+)\s*$)");
     while (std::getline(in, line)) {
+        ++lineCount;
+        if (lineCount > kMaxManifestLines || line.size() > kMaxManifestLineBytes)
+            return {};
         std::smatch match;
-        if (std::regex_match(line, match, moduleLine))
-            modules[match[1].str()] = manifest.parent_path() / match[2].str();
+        if (!std::regex_match(line, match, moduleLine))
+            continue;
+        const fs::path relPath(match[2].str());
+        if (!relativePathIsSafe(relPath))
+            continue;
+        modules[match[1].str()] = manifest.parent_path() / relPath.lexically_normal();
     }
     return modules;
 }
@@ -639,6 +544,10 @@ static std::optional<SourceLocation> importDefinition(const std::string &uri,
     if (sourcePath.empty()) return std::nullopt;
     auto manifest = findManifest(sourcePath);
     if (!manifest) return std::nullopt;
+    std::error_code rootEc;
+    const fs::path canonicalRoot = fs::canonical(manifest->parent_path(), rootEc);
+    if (rootEc || canonicalRoot.empty())
+        return std::nullopt;
     auto modules = loadModuleMap(*manifest);
     const std::regex importLine(R"(^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*;)");
     for (const auto &line : splitLines(text)) {
@@ -649,18 +558,29 @@ static std::optional<SourceLocation> importDefinition(const std::string &uri,
         if (word != alias && module.find(word) == std::string::npos) continue;
         auto found = modules.find(module);
         if (found != modules.end()) {
-            const std::string targetText = readFile(found->second);
-            const auto targetLines = splitLines(targetText);
+            std::error_code targetEc;
+            const fs::path canonicalTarget = fs::canonical(found->second, targetEc);
+            if (targetEc || canonicalTarget.empty())
+                return std::nullopt;
+            if (!pathWithinRoot(canonicalRoot, canonicalTarget))
+                return std::nullopt;
+            if (canonicalTarget.extension() != ".short")
+                return std::nullopt;
+            const auto targetText = readBoundedRegularFile(canonicalTarget, kMaxFileReadBytes);
+            if (!targetText)
+                return std::nullopt;
+            const auto targetLines = splitLines(*targetText);
             const std::string marker = "module " + module;
             for (std::size_t lineIndex = 0; lineIndex < targetLines.size(); ++lineIndex) {
                 std::size_t markerColumn = targetLines[lineIndex].find(marker);
                 if (markerColumn == std::string::npos) continue;
                 std::size_t nameColumn = markerColumn + std::string("module ").size();
-                return SourceLocation{pathToUri(found->second), static_cast<int>(lineIndex),
-                                      byteColumnToUtf16(targetLines[lineIndex], nameColumn),
-                                      byteColumnToUtf16(targetLines[lineIndex], nameColumn + module.size())};
+                return SourceLocation{
+                    pathToUri(canonicalTarget), static_cast<int>(lineIndex),
+                    byteColumnToUtf16(targetLines[lineIndex], nameColumn),
+                    byteColumnToUtf16(targetLines[lineIndex], nameColumn + module.size())};
             }
-            return SourceLocation{pathToUri(found->second), 0, 0, 0};
+            return SourceLocation{pathToUri(canonicalTarget), 0, 0, 0};
         }
     }
     return std::nullopt;
@@ -737,8 +657,7 @@ public:
             if (read == ReadResult::Fatal) return 2;
 
             std::string parseError;
-            JsonParser parser(body);
-            auto parsed = parser.parse(parseError);
+            auto parsed = parseJson(body, parseError);
             if (!parsed || !parsed->asObject()) {
                 sendError(nullptr, -32700, "Parse error");
                 continue;

@@ -752,15 +752,15 @@ void ModuleResolver::writeGraphJson(const std::map<std::string, ModuleUnitDescri
                                     const std::string &lock_status,
                                     std::ostream &out) const {
     const bool enterprise = manifest_.format == "shorthand.package.v2";
-    out << "{\"schema\":\"" << (enterprise ? "shorthand.module.graph.v2" : "shorthand.module.graph.v1") << "\""
+    out << "{\"schema\":\""
+        << (enterprise ? "shorthand.module.graph.v2" : "shorthand.module.graph.v1") << "\""
         << ",\"package\":\"" << shorthand::util::jsonEscape(manifest_.package_name) << "\""
         << ",\"version\":\"" << shorthand::util::jsonEscape(manifest_.version) << "\""
         << ",\"license\":\"" << shorthand::util::jsonEscape(manifest_.license_spdx) << "\""
         << ",\"manifest\":\"" << shorthand::util::jsonEscape(manifest_.manifest_path) << "\""
         << ",\"entry\":\"" << shorthand::util::jsonEscape(entry_module) << "\""
         << ",\"lock_status\":\"" << shorthand::util::jsonEscape(lock_status) << "\""
-        << ",\"offline_only\":" << (enterprise ? "true" : "false")
-        << ",\"dependencies\":[";
+        << ",\"offline_only\":" << (enterprise ? "true" : "false") << ",\"dependencies\":[";
     bool first_dependency = true;
     for (const auto &dependency_pair : manifest_.dependencies) {
         if (!first_dependency) out << ',';
@@ -769,7 +769,8 @@ void ModuleResolver::writeGraphJson(const std::map<std::string, ModuleUnitDescri
         out << "{\"package\":\"" << shorthand::util::jsonEscape(dependency.package_name)
             << "\",\"version\":\"" << shorthand::util::jsonEscape(dependency.version)
             << "\",\"license\":\"" << shorthand::util::jsonEscape(dependency.license_spdx)
-            << "\",\"manifest_sha256\":\"" << shorthand::util::jsonEscape(dependency.manifest_sha256) << "\"}";
+            << "\",\"manifest_sha256\":\""
+            << shorthand::util::jsonEscape(dependency.manifest_sha256) << "\"}";
     }
     out << "]"
         << ",\"modules\":[";
@@ -777,9 +778,8 @@ void ModuleResolver::writeGraphJson(const std::map<std::string, ModuleUnitDescri
     for (const auto &pair : units) {
         if (!first) out << ',';
         first = false;
-        out << "{\"name\":\"" << shorthand::util::jsonEscape(pair.first)
-            << "\",\"source_path\":\"" << shorthand::util::jsonEscape(pair.second.source_path)
-            << "\",\"imports\":[";
+        out << "{\"name\":\"" << shorthand::util::jsonEscape(pair.first) << "\",\"source_path\":\""
+            << shorthand::util::jsonEscape(pair.second.source_path) << "\",\"imports\":[";
         for (std::size_t i = 0; i < pair.second.imports.size(); ++i) {
             if (i != 0U) out << ',';
             out << '"' << shorthand::util::jsonEscape(pair.second.imports[i]) << '"';
@@ -796,24 +796,27 @@ void ModuleResolver::writeGraphJson(const std::map<std::string, ModuleUnitDescri
 
 void ModuleResolver::writePackageSbom(const std::string &created_timestamp, std::ostream &out) const {
     out << "{\"spdxVersion\":\"SPDX-2.3\",\"dataLicense\":\"CC0-1.0\""
-        << ",\"SPDXID\":\"SPDXRef-DOCUMENT\""
-        << ",\"name\":\"ShortHand offline package " << shorthand::util::jsonEscape(manifest_.package_name) << "\""
+        << ",\"SPDXID\":\"SPDXRef-DOCUMENT\"" << ",\"name\":\"ShortHand offline package "
+        << shorthand::util::jsonEscape(manifest_.package_name) << "\""
         << ",\"documentNamespace\":\"urn:shorthand:package:"
-        << shorthand::util::jsonEscape(manifest_.package_name) << ':' << shorthand::util::jsonEscape(manifest_.version) << "\""
+        << shorthand::util::jsonEscape(manifest_.package_name) << ':'
+        << shorthand::util::jsonEscape(manifest_.version) << "\""
         << ",\"creationInfo\":{\"created\":\"" << shorthand::util::jsonEscape(created_timestamp)
         << "\",\"creators\":[\"Tool: ShortHand-package-sbom-1.0.0\"]}"
         << ",\"packages\":[{\"name\":\"" << shorthand::util::jsonEscape(manifest_.package_name)
         << "\",\"SPDXID\":\"SPDXRef-RootPackage\",\"versionInfo\":\""
-        << shorthand::util::jsonEscape(manifest_.version) << "\",\"downloadLocation\":\"NOASSERTION\""
+        << shorthand::util::jsonEscape(manifest_.version)
+        << "\",\"downloadLocation\":\"NOASSERTION\""
         << ",\"filesAnalyzed\":false,\"licenseConcluded\":\""
         << shorthand::util::jsonEscape(manifest_.license_spdx) << "\",\"licenseDeclared\":\""
-        << shorthand::util::jsonEscape(manifest_.license_spdx) << "\",\"copyrightText\":\"NOASSERTION\"}";
+        << shorthand::util::jsonEscape(manifest_.license_spdx)
+        << "\",\"copyrightText\":\"NOASSERTION\"}";
     std::size_t index = 0;
     for (const auto &dependency_pair : manifest_.dependencies) {
         const PackageDependency &dependency = dependency_pair.second;
         out << ",{\"name\":\"" << shorthand::util::jsonEscape(dependency.package_name)
-            << "\",\"SPDXID\":\"SPDXRef-Dependency-" << index
-            << "\",\"versionInfo\":\"" << shorthand::util::jsonEscape(dependency.version)
+            << "\",\"SPDXID\":\"SPDXRef-Dependency-" << index << "\",\"versionInfo\":\""
+            << shorthand::util::jsonEscape(dependency.version)
             << "\",\"downloadLocation\":\"NONE\",\"filesAnalyzed\":false"
             << ",\"licenseConcluded\":\"" << shorthand::util::jsonEscape(dependency.license_spdx)
             << "\",\"licenseDeclared\":\"" << shorthand::util::jsonEscape(dependency.license_spdx)

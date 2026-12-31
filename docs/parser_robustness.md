@@ -43,6 +43,7 @@ The scanner provides explicit stable codes for failures that previously collapse
 | `SHD2008` | Unexpected input byte |
 | `SHD2009` | Unterminated block comment |
 | `SHD2010` | Unterminated string literal |
+| `SHD2017` | Numeric literal out of range |
 
 A parser syntax failure remains `SHD2001`. Every error retains a source path and one-based source range.
 
