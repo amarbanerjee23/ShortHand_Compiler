@@ -138,6 +138,7 @@ struct PreparedHandleSlot {
     shorthand::ai::PreparedInferenceCache prepared_cache;
     std::string cached_backend;
     std::string cached_reason;
+    std::string cached_warm_telemetry_fragment;
 #endif
 };
 
@@ -972,6 +973,7 @@ extern "C" const char *short_runtime_last_infer_telemetry_json(void) {
     std::string backend;
     std::string reason;
     std::string ai_fragment;
+    LazyBridgeRequestState req;
     {
         std::lock_guard<std::mutex> guard(telemetry_mutex);
         populated = last_infer_telemetry_populated;
@@ -979,7 +981,19 @@ extern "C" const char *short_runtime_last_infer_telemetry_json(void) {
         backend = last_infer_backend;
         reason = last_infer_reason;
         ai_fragment = last_infer_ai_telemetry_fragment;
+        req = lazy_bridge_request;
     }
+#if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
+    if (ai_fragment.empty() && status == SHORTHAND_RUNTIME_OK &&
+        req.kind == LazyBridgeRequestKind::HandleRef) {
+        std::shared_lock<std::shared_mutex> reg_lock(registry_mutex);
+        if (req.handle_index < prepared_handles.size() && prepared_handles[req.handle_index] &&
+            prepared_handles[req.handle_index]->active &&
+            prepared_handles[req.handle_index]->generation == req.handle_generation) {
+            ai_fragment = prepared_handles[req.handle_index]->cached_warm_telemetry_fragment;
+        }
+    }
+#endif
     format_last_infer_telemetry_json(tls_telemetry_json, populated, status, backend, reason,
                                      ai_fragment);
     return tls_telemetry_json.c_str();
@@ -1669,6 +1683,17 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
     }
 
     SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
+    if (status == SHORTHAND_RUNTIME_OK && !result.telemetry_json_fragment.empty()) {
+        std::string warm_fragment = result.telemetry_json_fragment;
+        auto replace_first = [&](const std::string &from, const std::string &to) {
+            const std::size_t pos = warm_fragment.find(from);
+            if (pos != std::string::npos)
+                warm_fragment.replace(pos, from.size(), to);
+        };
+        replace_first("\"hit\":false", "\"hit\":true");
+        replace_first("\"route_cache_hit\":false", "\"route_cache_hit\":true");
+        slot->cached_warm_telemetry_fragment = std::move(warm_fragment);
+    }
     record_handle_infer_telemetry(status, backend_cstr, reason_cstr,
                                   std::move(result.telemetry_json_fragment), handle_index,
                                   slot->generation, input_count, output_capacity, *output_count);

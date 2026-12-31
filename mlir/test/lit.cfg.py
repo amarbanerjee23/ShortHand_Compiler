@@ -4,7 +4,7 @@ import shlex
 import lit.formats
 
 config.name = "ShortHandMLIR"
-config.test_format = lit.formats.ShTest(True)
+config.test_format = lit.formats.ShTest(os.name != "nt")
 config.suffixes = [".mlir", ".test"]
 config.test_source_root = os.path.join(config.shorthand_source, "test")
 config.test_exec_root = os.path.join(config.shorthand_binary, "test")

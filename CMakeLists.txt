@@ -718,7 +718,10 @@ if(SHORTHAND_BUILD_TESTING)
     NAME green_ai_tool_tests
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/green_ai/test_green_ai_tool.sh
   )
-  set_tests_properties(green_ai_tool_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(green_ai_tool_tests PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    ENVIRONMENT "SHORTHAND_GREEN_AI_TOOL_BIN=$<TARGET_FILE:green_ai_tool>"
+  )
 
   add_test(
     NAME c3eco_language_blocks

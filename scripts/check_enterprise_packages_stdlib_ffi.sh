@@ -43,12 +43,25 @@ command -v jq >/dev/null 2>&1 || {
   -o "${WORK_DIR}/package-v2-test"
 "${WORK_DIR}/package-v2-test" "${WORK_DIR}"
 
-"${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-  "${ENTERPRISE_TESTS}/test_package_v2.cpp" \
-  "${SRC_DIR}/module/ModuleResolver.cpp" "${SRC_DIR}/module/Sha256.cpp" \
-  -o "${WORK_DIR}/package-v2-sanitized"
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  "${WORK_DIR}/package-v2-sanitized" "${WORK_DIR}"
+RUN_SANITIZERS=1
+ASAN_OPTS="detect_leaks=1:halt_on_error=1"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    RUN_SANITIZERS=0
+    ;;
+  Darwin)
+    ASAN_OPTS="halt_on_error=1"
+    ;;
+esac
+
+if [[ "${RUN_SANITIZERS}" -eq 1 ]]; then
+  "${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+    "${ENTERPRISE_TESTS}/test_package_v2.cpp" \
+    "${SRC_DIR}/module/ModuleResolver.cpp" "${SRC_DIR}/module/Sha256.cpp" \
+    -o "${WORK_DIR}/package-v2-sanitized"
+  ASAN_OPTIONS="${ASAN_OPTS}" UBSAN_OPTIONS=halt_on_error=1 \
+    "${WORK_DIR}/package-v2-sanitized" "${WORK_DIR}"
+fi
 
 "${CXX_BIN}" "${COMMON[@]}" \
   "${ENTERPRISE_TESTS}/test_core_ffi.cpp" "${SRC_DIR}/core/ShorthandCore.cpp" \
@@ -75,11 +88,13 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   }
 fi
 
-"${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-  "${ENTERPRISE_TESTS}/test_core_ffi.cpp" "${SRC_DIR}/core/ShorthandCore.cpp" \
-  -o "${WORK_DIR}/core-ffi-sanitized"
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
-  "${WORK_DIR}/core-ffi-sanitized"
+if [[ "${RUN_SANITIZERS}" -eq 1 ]]; then
+  "${CXX_BIN}" "${COMMON[@]}" -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+    "${ENTERPRISE_TESTS}/test_core_ffi.cpp" "${SRC_DIR}/core/ShorthandCore.cpp" \
+    -o "${WORK_DIR}/core-ffi-sanitized"
+  ASAN_OPTIONS="${ASAN_OPTS}" UBSAN_OPTIONS=halt_on_error=1 \
+    "${WORK_DIR}/core-ffi-sanitized"
+fi
 
 if [[ ! -x "${SHORT}" ]]; then
   make -C "${SRC_DIR}" short_hand >"${WORK_DIR}/compiler-build.out" 2>&1 || {

@@ -7,7 +7,7 @@ if(NOT SHORTHAND_LIT)
 endif()
 set(SHORTHAND_MLIR_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
 configure_file(lit.site.cfg.py.in lit.site.cfg.py @ONLY)
-if(SHORTHAND_LIT MATCHES "\\.exe$")
+if(SHORTHAND_LIT MATCHES "\\.[Ee][Xx][Ee]$")
   add_test(NAME mlir_lit COMMAND "${SHORTHAND_LIT}"
     -sv "${CMAKE_CURRENT_BINARY_DIR}")
 else()

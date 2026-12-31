@@ -137,6 +137,8 @@ shorthand::ai::InferenceResult immutableFailure(shorthand::ai::InferenceStatus s
 }
 template <typename Fn>
 int guardedInt(Fn &&fn, int fallback = SHORTHAND_RUNTIME_RUNTIME_ERROR) noexcept {
+    SHORTHAND_PHASE_SCOPE(facade_lock);
+    SHORTHAND_PHASE_NEXT(entry_residual);
     try {
         return fn();
     } catch (...) {

@@ -41,7 +41,7 @@ cases = [
 for optimized in (False, True):
     flags = ['--lower-shorthand-to-llvm'] + (['--canonicalize', '--cse'] if optimized else [])
     for source, diagnostic in [(body, None)] + cases:
-        result = subprocess.run([driver, *flags], input=source, text=True, capture_output=True, timeout=30)
+        result = subprocess.run([driver, *flags], input=source, text=True, capture_output=True, timeout=30, check=False)
         assert result.returncode >= 0, result.stderr
         assert not any(x in result.stderr for x in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:')), result.stderr
         if diagnostic is None:
@@ -74,7 +74,7 @@ loop_infer = f'''module {{
   }}
 }}'''
 res = subprocess.run([driver, '--lower-shorthand-to-llvm', '--canonicalize', '--cse'],
-                     input=loop_infer, text=True, capture_output=True, timeout=30)
+                     input=loop_infer, text=True, capture_output=True, timeout=30, check=False)
 assert res.returncode == 0, res.stderr
 ir = res.stdout
 assert not re.search(r'^\s*(%\S+\s*=\s*)?"?shorthand\.', ir, re.MULTILINE) and 'unrealized_conversion_cast' not in ir, ir
@@ -115,7 +115,7 @@ large_infer = f'''module {{
   }}
 }}'''
 res_big = subprocess.run([driver, '--lower-shorthand-to-llvm', '--canonicalize', '--cse'],
-                         input=large_infer, text=True, capture_output=True, timeout=30)
+                         input=large_infer, text=True, capture_output=True, timeout=30, check=False)
 assert res_big.returncode == 0, res_big.stderr
 assert not re.search(r'llvm\.(store|load).*!llvm\.array<70000 x f32>', res_big.stdout), res_big.stdout
 assert '@short_ai_infer_f32_handle(' in res_big.stdout, res_big.stdout

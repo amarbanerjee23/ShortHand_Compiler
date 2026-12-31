@@ -2,10 +2,12 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
-BIN="${ROOT_DIR}/Compiler_new_ws/Short_Hand/build/green_ai_tool"
+BIN="${SHORTHAND_GREEN_AI_TOOL_BIN:-${ROOT_DIR}/Compiler_new_ws/Short_Hand/build/green_ai_tool}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
-make -C "${SRC_DIR}" green_ai_tool >/dev/null
+if [[ -z "${SHORTHAND_GREEN_AI_TOOL_BIN:-}" ]]; then
+  make -C "${SRC_DIR}" green_ai_tool >/dev/null
+fi
 for f in "${ROOT_DIR}"/examples/green_ai/*.greenai; do
   "${BIN}" validate "$f" --strict strict >/dev/null
 done
