@@ -40,14 +40,79 @@ provenance="${OUT_DIR}/${stem}.provenance.json"
 checksums="${OUT_DIR}/${stem}.SHA256SUMS"
 manifest="${OUT_DIR}/${stem}.manifest"
 
-rm -f "${archive}" "${sbom}" "${provenance}" "${checksums}" "${manifest}"
-(
-  cd "${STAGE_DIR}"
-  LC_ALL=C cmake -E tar cf "${archive}" --format=gnutar .
-)
-archive_sha="$(cmake -E sha256sum "${archive}" | awk '{print $1}')"
 commit_sha="$(git -C "${ROOT_DIR}" rev-parse HEAD)"
-generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+source_date_epoch="${SOURCE_DATE_EPOCH:-$(git -C "${ROOT_DIR}" show -s --format=%ct HEAD)}"
+[[ "${source_date_epoch}" =~ ^[0-9]+$ ]] || {
+  echo "error: invalid SOURCE_DATE_EPOCH value: ${source_date_epoch}" >&2
+  exit 1
+}
+generated_at="$(python3 -c '
+import datetime, sys
+epoch = int(sys.argv[1])
+print(datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+' "${source_date_epoch}")"
+
+rm -f "${archive}" "${sbom}" "${provenance}" "${checksums}" "${manifest}"
+python3 -c '
+import os, pathlib, stat, sys, tarfile
+
+stage_dir = pathlib.Path(sys.argv[1])
+archive_path = pathlib.Path(sys.argv[2])
+mtime = int(sys.argv[3])
+
+entries = []
+for root, dirs, files in os.walk(stage_dir, followlinks=False):
+    dirs.sort()
+    files.sort()
+    root_path = pathlib.Path(root)
+    rel_root = root_path.relative_to(stage_dir)
+    if rel_root != pathlib.Path("."):
+        entries.append((rel_root.as_posix(), root_path))
+    for name in files:
+        p = root_path / name
+        entries.append((p.relative_to(stage_dir).as_posix(), p))
+
+entries.sort(key=lambda item: item[0].encode("utf-8"))
+
+with tarfile.open(archive_path, "w", format=tarfile.GNU_FORMAT) as tf:
+    root_info = tarfile.TarInfo(name=".")
+    root_info.type = tarfile.DIRTYPE
+    root_info.mode = 0o755
+    root_info.uid = 0
+    root_info.gid = 0
+    root_info.uname = ""
+    root_info.gname = ""
+    root_info.mtime = mtime
+    tf.addfile(root_info)
+
+    for rel_posix, full_path in entries:
+        arcname = "./" + rel_posix
+        st = os.lstat(full_path)
+        info = tarfile.TarInfo(name=arcname)
+        info.uid = 0
+        info.gid = 0
+        info.uname = ""
+        info.gname = ""
+        info.mtime = mtime
+        if stat.S_ISLNK(st.st_mode):
+            info.type = tarfile.SYMTYPE
+            info.linkname = os.readlink(full_path)
+            info.mode = 0o777
+            tf.addfile(info)
+        elif stat.S_ISDIR(st.st_mode):
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tf.addfile(info)
+        elif stat.S_ISREG(st.st_mode):
+            info.type = tarfile.REGTYPE
+            info.size = st.st_size
+            info.mode = 0o755 if (st.st_mode & 0o111) else 0o644
+            with open(full_path, "rb") as f:
+                tf.addfile(info, f)
+        else:
+            raise RuntimeError(f"unsupported file type in release stage: {full_path}")
+' "${STAGE_DIR}" "${archive}" "${source_date_epoch}"
+archive_sha="$(cmake -E sha256sum "${archive}" | awk '{print $1}')"
 
 cat > "${sbom}" <<JSON
 {

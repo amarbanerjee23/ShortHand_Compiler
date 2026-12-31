@@ -113,7 +113,7 @@ print best;
             "0 5 12 9 16 1 8 15\n",
             "  -3.5   0.0001   42   1e-2  99  -0  7  1000",
         ]
-        run([str(compiler), str(tiled_src), "compile-native"], work, env={"SHORTHAND_OPT_LEVEL": "3"})
+        run([str(compiler), str(tiled_src), "compile-native", "-mcpu=x86-64", "-ffp-contract=off"], work, env={"SHORTHAND_OPT_LEVEL": "3"})
         exe = work / "step4_tiled"
         asm = run(["objdump", "-d", str(exe)], work).stdout
         assert re.search(r"\b(?:v?(?:add|mul)pd)\b", asm), "expected SSE2/AVX packed_fp64 instructions from tryEmitStep4TiledSimd"

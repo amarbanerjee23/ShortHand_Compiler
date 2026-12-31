@@ -60,6 +60,31 @@ int main() {
     if (fallback_spec.backend_preference.empty()) return 50;
     if (fallback_spec.backend_preference[0] != BackendKind::Fallback) return 51;
 
+    // 3 * 6148914691236517206 wraps mod 2^64 to 2 without overflow checks.
+    const std::vector<int64_t> wrap_shape = {3LL, 6148914691236517206LL};
+    if (productOfShape(wrap_shape) != 0) return 60;
+    if (validateShape(wrap_shape)) return 61;
+
+    RuntimeBridgeModelInput overflow_model{
+        "overflow_model", "onnx", "models/overflow.onnx", "classification", "float32",
+        "3,6148914691236517206", "1,2", "onnxruntime_cpu", true
+    };
+    RuntimeBridgeTensorInput overflow_input{"overflow_in", "float32", "3,6148914691236517206", "2", ""};
+    ModelSpec overflow_spec = buildModelSpec(overflow_model, overflow_input, output);
+    if (overflow_spec.input.element_count != 0) return 62;
+
+    float two_values[2] = {1.0f, 2.0f};
+    TensorBuffer overflow_buffer = buildInputTensorBuffer(overflow_input, two_values, 2);
+    if (validateInputMatchesShape(overflow_buffer)) return 63;
+    if (bridgeRequestIsExecutionReady(overflow_spec, overflow_buffer, 2)) return 64;
+
+    // Reject trailing commas, trailing garbage, and out-of-range 64-bit dimensions.
+    if (!parseShapeCsv("2,3,").empty()) return 65;
+    if (!parseShapeCsv("2,3, ").empty()) return 66;
+    if (!parseShapeCsv("2,3abc").empty()) return 67;
+    if (!parseShapeCsv("9223372036854775808").empty()) return 68;
+    if (validateShape(parseShapeCsv("2,3,"))) return 69;
+
     return 0;
 }
 CPP
