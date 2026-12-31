@@ -39,71 +39,6 @@ const std::set<std::string> kInputs = {"profile.json", "measurement.json", "meta
 const std::set<std::string> kChanges = {"architecture", "model",    "runtime",  "database",
                                         "cloud_region", "provider", "hardware", "traffic"};
 
-Json str(const std::string &v) {
-    Json j;
-    j.kind = Json::Kind::String;
-    j.string = v;
-    return j;
-}
-Json boolean(bool v) {
-    Json j;
-    j.kind = Json::Kind::Boolean;
-    j.boolean = v;
-    return j;
-}
-Json number(double v) {
-    Json j;
-    j.kind = Json::Kind::Number;
-    j.number = v;
-    return j;
-}
-Json object(std::initializer_list<std::pair<const std::string, Json>> fields) {
-    Json j;
-    j.kind = Json::Kind::Object;
-    j.object = fields;
-    return j;
-}
-Json array() {
-    Json j;
-    j.kind = Json::Kind::Array;
-    return j;
-}
-std::string canonical(const Json &j) {
-    switch (j.kind) {
-    case Json::Kind::Null:
-        return "null";
-    case Json::Kind::Boolean:
-        return j.boolean ? "true" : "false";
-    case Json::Kind::String:
-        return "\"" + jsonEscape(j.string) + "\"";
-    case Json::Kind::Number: {
-        require(std::isfinite(j.number), "non-finite JSON number");
-        std::ostringstream out;
-        out.imbue(std::locale::classic());
-        out << std::setprecision(std::numeric_limits<double>::max_digits10) << j.number;
-        return out.str();
-    }
-    case Json::Kind::Array: {
-        std::string out = "[";
-        for (const auto &v : j.array) {
-            if (out.size() > 1)
-                out += ',';
-            out += canonical(v);
-        }
-        return out + ']';
-    }
-    case Json::Kind::Object: {
-        std::string out = "{";
-        for (const auto &v : j.object) {
-            if (out.size() > 1)
-                out += ',';
-            out += canonical(str(v.first)) + ':' + canonical(v.second);
-        }
-        return out + '}';
-    }
-    }
-    throw std::runtime_error("invalid JSON kind");
-}
 std::string hex(const unsigned char *p, std::size_t n) {
     const char *digits = "0123456789abcdef";
     std::string out;
@@ -190,7 +125,7 @@ void write(const fs::path &p, const std::string &bytes) {
     out.close();
     require(static_cast<bool>(out), "cannot close artifact");
 }
-void writeJson(const fs::path &p, const Json &j) { write(p, canonical(j) + '\n'); }
+void writeJson(const fs::path &p, const Json &j) { write(p, canonicalJson(j) + '\n'); }
 Json readJson(const fs::path &p) {
     regular(p);
     return parseJson(readFile(p.string()));
@@ -380,22 +315,24 @@ Json rules() {
     static const char *aliases[] = {"G1",  "G2", "G3",  "G4",  "G5/G6", "G7",
                                     "G8",  "G9", "G10", "G11", "G12",   "eligibility-prerequisite",
                                     "G13", "G14"};
-    Json mapping = array();
+    Json mapping = makeJsonArray();
     for (int i = 0; i < 14; ++i)
-        mapping.array.push_back(object(
-            {{"canonical", str("G" + std::to_string(i + 1))}, {"overlay", str(aliases[i])}}));
-    return object({{"schema", str(kRulesId)},
-                   {"normative_candidate", str("draft-v0.6")},
-                   {"inclusion_overlay", str("draft-v0.7-2026-07-18")},
-                   {"authority_review_draft", boolean(true)},
-                   {"gate_mapping", mapping},
-                   {"overlay_G6", str("cost_if_claimed; canonical G5 workbook and G10 claims")},
-                   {"assessment_contract", str("shorthand.c3eco.assessment.v1")},
-                   {"criteria_count", number(76)},
-                   {"conflict_policy", str("retain canonical v0.6 ids; apply stricter applicable "
-                                           "requirement; independent authority review")},
-                   {"estimated_intake",
-                    str("separate readiness only; never inserted into measured workbook v1")}});
+        mapping.array.push_back(
+            makeJsonObject({{"canonical", makeJsonString("G" + std::to_string(i + 1))},
+                            {"overlay", makeJsonString(aliases[i])}}));
+    return makeJsonObject(
+        {{"schema", makeJsonString(kRulesId)},
+         {"normative_candidate", makeJsonString("draft-v0.6")},
+         {"inclusion_overlay", makeJsonString("draft-v0.7-2026-07-18")},
+         {"authority_review_draft", makeJsonBoolean(true)},
+         {"gate_mapping", mapping},
+         {"overlay_G6", makeJsonString("cost_if_claimed; canonical G5 workbook and G10 claims")},
+         {"assessment_contract", makeJsonString("shorthand.c3eco.assessment.v1")},
+         {"criteria_count", makeJsonNumber(76)},
+         {"conflict_policy", makeJsonString("retain canonical v0.6 ids; apply stricter applicable "
+                                            "requirement; independent authority review")},
+         {"estimated_intake",
+          makeJsonString("separate readiness only; never inserted into measured workbook v1")}});
 }
 void profileDates(const Json &profile, const Json &policy) {
     const auto &declarations = jsonMember(profile, "c3eco_declarations");
@@ -525,47 +462,49 @@ Json lifecycle(const Json &policy, const Json &assessment, const std::string &as
     const bool ready = eligible && !review && !unresolved && !expired && !due;
     const bool disposal = asOf > dateField(policy, "retain_until") &&
                           !jsonBoolean(policy, "legal_hold") && !review && !anyOpenFinding;
-    return object({{"as_of", str(asOf)},
-                   {"status", str(expired                             ? "expired"
-                                  : review || unresolved || !eligible ? "review_required"
-                                  : due                               ? "surveillance_due"
-                                                                      : "candidate_review_ready")},
-                   {"current_review_ready", boolean(ready)},
-                   {"next_surveillance_on", str(next)},
-                   {"recertification_review_required", boolean(review)},
-                   {"blocking_nonconformity", boolean(unresolved)},
-                   {"legal_hold", boolean(jsonBoolean(policy, "legal_hold"))},
-                   {"retain_until", str(dateField(policy, "retain_until"))},
-                   {"disposal_policy_eligible", boolean(disposal)},
-                   {"storage_retention_independently_verified", boolean(false)}});
+    return makeJsonObject(
+        {{"as_of", makeJsonString(asOf)},
+         {"status", makeJsonString(expired                             ? "expired"
+                                   : review || unresolved || !eligible ? "review_required"
+                                   : due                               ? "surveillance_due"
+                                                                       : "candidate_review_ready")},
+         {"current_review_ready", makeJsonBoolean(ready)},
+         {"next_surveillance_on", makeJsonString(next)},
+         {"recertification_review_required", makeJsonBoolean(review)},
+         {"blocking_nonconformity", makeJsonBoolean(unresolved)},
+         {"legal_hold", makeJsonBoolean(jsonBoolean(policy, "legal_hold"))},
+         {"retain_until", makeJsonString(dateField(policy, "retain_until"))},
+         {"disposal_policy_eligible", makeJsonBoolean(disposal)},
+         {"storage_retention_independently_verified", makeJsonBoolean(false)}});
 }
 Json inventory(const Files &contents) {
-    Json items = array();
+    Json items = makeJsonArray();
     for (const auto &entry : contents)
-        items.array.push_back(object({{"path", str(entry.first)},
-                                      {"bytes", number(static_cast<double>(entry.second.size()))},
-                                      {"sha256", str(crypto::sha256(entry.second))}}));
+        items.array.push_back(
+            makeJsonObject({{"path", makeJsonString(entry.first)},
+                            {"bytes", makeJsonNumber(static_cast<double>(entry.second.size()))},
+                            {"sha256", makeJsonString(crypto::sha256(entry.second))}}));
     return items;
 }
 Json makeManifest(const Files &contents, const Json &policy, EVP_PKEY *key, const std::string &kind,
                   const std::string &source = "-") {
-    return object({{"schema", str(kSchema)},
-                   {"kind", str(kind)},
-                   {"bundle_id", jsonMember(policy, "bundle_id")},
-                   {"signer_key_id", str(keyId(key))},
-                   {"signature_algorithm", str("Ed25519")},
-                   {"rules_id", str(kRulesId)},
-                   {"created_on", jsonMember(policy, "created_on")},
-                   {"valid_until", jsonMember(policy, "valid_until")},
-                   {"source_manifest_sha256", str(source)},
-                   {"artifacts", inventory(contents)},
-                   {"official_certification_granted", boolean(false)},
-                   {"level_claim_permitted", boolean(false)},
-                   {"comparative_energy_claim", boolean(false)},
-                   {"production_claim", boolean(false)}});
+    return makeJsonObject({{"schema", makeJsonString(kSchema)},
+                           {"kind", makeJsonString(kind)},
+                           {"bundle_id", jsonMember(policy, "bundle_id")},
+                           {"signer_key_id", makeJsonString(keyId(key))},
+                           {"signature_algorithm", makeJsonString("Ed25519")},
+                           {"rules_id", makeJsonString(kRulesId)},
+                           {"created_on", jsonMember(policy, "created_on")},
+                           {"valid_until", jsonMember(policy, "valid_until")},
+                           {"source_manifest_sha256", makeJsonString(source)},
+                           {"artifacts", inventory(contents)},
+                           {"official_certification_granted", makeJsonBoolean(false)},
+                           {"level_claim_permitted", makeJsonBoolean(false)},
+                           {"comparative_energy_claim", makeJsonBoolean(false)},
+                           {"production_claim", makeJsonBoolean(false)}});
 }
 void seal(Stage &stage, const Json &manifest, EVP_PKEY *key) {
-    const auto bytes = canonical(manifest) + '\n';
+    const auto bytes = canonicalJson(manifest) + '\n';
     write(stage.path / "manifest.json", bytes);
     write(stage.path / "manifest.sig", sign(key, bytes));
 }
@@ -583,7 +522,7 @@ Verified verify(const fs::path &root, EVP_PKEY *key, const std::string &asOf) {
     const auto manifestBytes = all.at("manifest.json");
     verifySignature(key, manifestBytes, all.at("manifest.sig"));
     const auto m = parseJson(manifestBytes);
-    require(canonical(m) + '\n' == manifestBytes, "manifest is not canonical");
+    require(canonicalJson(m) + '\n' == manifestBytes, "manifest is not canonical");
     requireExactKeys(m,
                      {"schema", "kind", "bundle_id", "signer_key_id", "signature_algorithm",
                       "rules_id", "created_on", "valid_until", "source_manifest_sha256",
@@ -600,7 +539,7 @@ Verified verify(const fs::path &root, EVP_PKEY *key, const std::string &asOf) {
         require(!jsonBoolean(m, flag), "unsupported bundle claim");
     all.erase("manifest.json");
     all.erase("manifest.sig");
-    require(canonical(jsonMember(m, "artifacts")) == canonical(inventory(all)),
+    require(canonicalJson(jsonMember(m, "artifacts")) == canonicalJson(inventory(all)),
             "artifact inventory or digest mismatch");
     Verified result{m, all, Json{}, Json{}, Json{}, crypto::sha256(manifestBytes)};
     require(jsonString(m, "kind") == "private", "private bundle required for independent replay");
@@ -616,7 +555,7 @@ Verified verify(const fs::path &root, EVP_PKEY *key, const std::string &asOf) {
     references(input);
     require(all.count("policy.json") && all.count("assessment.json") && all.count("rules.json"),
             "private artifacts missing");
-    require(all.at("rules.json") == canonical(rules()) + '\n',
+    require(all.at("rules.json") == canonicalJson(rules()) + '\n',
             "rule mapping differs from compiled contract");
     result.policy = parseJson(all.at("policy.json"));
     validatePolicy(result.policy, input);
@@ -661,17 +600,17 @@ void pack(const fs::path &candidate, const fs::path &policyFile, const fs::path 
     stage.commit(fs::absolute(destination));
 }
 Json receipt(const Verified &v) {
-    return object({{"schema", str("shorthand.c3eco.audit_verification.v1")},
-                   {"bundle_id", jsonMember(v.manifest, "bundle_id")},
-                   {"manifest_sha256", str(v.digest)},
-                   {"signature_verified", boolean(true)},
-                   {"inventory_verified", boolean(true)},
-                   {"assessment_replayed", boolean(true)},
-                   {"lifecycle", v.state},
-                   {"official_certification_granted", boolean(false)},
-                   {"level_claim_permitted", boolean(false)},
-                   {"comparative_energy_claim", boolean(false)},
-                   {"production_claim", boolean(false)}});
+    return makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.audit_verification.v1")},
+                           {"bundle_id", jsonMember(v.manifest, "bundle_id")},
+                           {"manifest_sha256", makeJsonString(v.digest)},
+                           {"signature_verified", makeJsonBoolean(true)},
+                           {"inventory_verified", makeJsonBoolean(true)},
+                           {"assessment_replayed", makeJsonBoolean(true)},
+                           {"lifecycle", v.state},
+                           {"official_certification_granted", makeJsonBoolean(false)},
+                           {"level_claim_permitted", makeJsonBoolean(false)},
+                           {"comparative_energy_claim", makeJsonBoolean(false)},
+                           {"production_claim", makeJsonBoolean(false)}});
 }
 void exportPublic(const Verified &v, const fs::path &secret, const fs::path &destination) {
     require(jsonBoolean(v.policy, "public_scope_approved"),
@@ -681,21 +620,21 @@ void exportPublic(const Verified &v, const fs::path &secret, const fs::path &des
     require(keyId(key.get()) == jsonString(v.manifest, "signer_key_id"),
             "public export requires the trusted bundle signer");
     const auto report =
-        object({{"schema", str("shorthand.c3eco.public_audit_report.v1")},
-                {"bundle_id", jsonMember(v.manifest, "bundle_id")},
-                {"source_manifest_sha256", str(v.digest)},
-                {"product", jsonMember(v.assessment, "product")},
-                {"as_of", jsonMember(v.state, "as_of")},
-                {"valid_until", jsonMember(v.policy, "valid_until")},
-                {"next_surveillance_on", jsonMember(v.state, "next_surveillance_on")},
-                {"report_status", str("candidate_evidence_only")},
-                {"private_evidence_redacted", boolean(true)},
-                {"assessment_replayed_before_export", boolean(true)},
-                {"independent_certification_decision", boolean(false)},
-                {"official_certification_granted", boolean(false)},
-                {"level_claim_permitted", boolean(false)},
-                {"comparative_energy_claim", boolean(false)},
-                {"production_claim", boolean(false)}});
+        makeJsonObject({{"schema", makeJsonString("shorthand.c3eco.public_audit_report.v1")},
+                        {"bundle_id", jsonMember(v.manifest, "bundle_id")},
+                        {"source_manifest_sha256", makeJsonString(v.digest)},
+                        {"product", jsonMember(v.assessment, "product")},
+                        {"as_of", jsonMember(v.state, "as_of")},
+                        {"valid_until", jsonMember(v.policy, "valid_until")},
+                        {"next_surveillance_on", jsonMember(v.state, "next_surveillance_on")},
+                        {"report_status", makeJsonString("candidate_evidence_only")},
+                        {"private_evidence_redacted", makeJsonBoolean(true)},
+                        {"assessment_replayed_before_export", makeJsonBoolean(true)},
+                        {"independent_certification_decision", makeJsonBoolean(false)},
+                        {"official_certification_granted", makeJsonBoolean(false)},
+                        {"level_claim_permitted", makeJsonBoolean(false)},
+                        {"comparative_energy_claim", makeJsonBoolean(false)},
+                        {"production_claim", makeJsonBoolean(false)}});
     Stage stage(fs::absolute(destination).parent_path());
     writeJson(stage.path / "report.json", report);
     // No arbitrary assessment text, paths, evidence, contacts or scores enter public Markdown.
@@ -716,7 +655,7 @@ void verifyPublic(const fs::path &root, EVP_PKEY *key, const std::string &asOf) 
     verifySignature(key, all.at("manifest.json"), all.at("manifest.sig"));
     const auto m = parseJson(all.at("manifest.json"));
     const auto r = parseJson(all.at("report.json"));
-    require(canonical(m) + '\n' == all.at("manifest.json"), "noncanonical public manifest");
+    require(canonicalJson(m) + '\n' == all.at("manifest.json"), "noncanonical public manifest");
     requireExactKeys(m,
                      {"schema", "kind", "bundle_id", "signer_key_id", "signature_algorithm",
                       "rules_id", "created_on", "valid_until", "source_manifest_sha256",
@@ -730,7 +669,7 @@ void verifyPublic(const fs::path &root, EVP_PKEY *key, const std::string &asOf) 
                 jsonString(m, "signer_key_id") == keyId(key),
             "invalid public manifest contract");
     Files payload{{"report.json", all.at("report.json")}, {"report.md", all.at("report.md")}};
-    require(canonical(jsonMember(m, "artifacts")) == canonical(inventory(payload)),
+    require(canonicalJson(jsonMember(m, "artifacts")) == canonicalJson(inventory(payload)),
             "public artifact digest mismatch");
     requireExactKeys(r,
                      {"schema", "bundle_id", "source_manifest_sha256", "product", "as_of",
@@ -773,13 +712,14 @@ void verifyPublic(const fs::path &root, EVP_PKEY *key, const std::string &asOf) 
         "The approved product scope is in report.json.\n\nThis report grants no certification, "
         "level, production or comparative-energy claim.\n";
     require(all.at("report.md") == expectedMarkdown, "public Markdown violates redaction contract");
-    std::cout << canonical(object({{"schema", str("shorthand.c3eco.public_verification.v1")},
-                                   {"signature_verified", boolean(true)},
-                                   {"private_assessment_replayed", boolean(false)},
-                                   {"official_certification_granted", boolean(false)},
-                                   {"level_claim_permitted", boolean(false)},
-                                   {"comparative_energy_claim", boolean(false)},
-                                   {"production_claim", boolean(false)}}))
+    std::cout << canonicalJson(makeJsonObject(
+                     {{"schema", makeJsonString("shorthand.c3eco.public_verification.v1")},
+                      {"signature_verified", makeJsonBoolean(true)},
+                      {"private_assessment_replayed", makeJsonBoolean(false)},
+                      {"official_certification_granted", makeJsonBoolean(false)},
+                      {"level_claim_permitted", makeJsonBoolean(false)},
+                      {"comparative_energy_claim", makeJsonBoolean(false)},
+                      {"production_claim", makeJsonBoolean(false)}}))
               << '\n';
 }
 void readiness(const fs::path &source) {
@@ -808,18 +748,19 @@ void readiness(const fs::path &source) {
                     !jsonString(estimate, "source_ref").empty(),
                 "transparent estimation provenance required");
     }
-    std::cout << canonical(
-                     object({{"schema", str("shorthand.c3eco.readiness_result.v1")},
-                             {"product_id", jsonMember(input, "product_id")},
-                             {"readiness_state",
-                              str(estimates.array.empty() ? "Registered" : "Candidate")},
-                             {"measurement_quality", str(estimates.array.empty() ? "MQ0" : "MQ1")},
-                             {"evidence_kind", str("estimated_readiness_only")},
-                             {"measured_workbook_produced", boolean(false)},
-                             {"official_certification_granted", boolean(false)},
-                             {"level_claim_permitted", boolean(false)},
-                             {"comparative_energy_claim", boolean(false)},
-                             {"production_claim", boolean(false)}}))
+    std::cout << canonicalJson(makeJsonObject(
+                     {{"schema", makeJsonString("shorthand.c3eco.readiness_result.v1")},
+                      {"product_id", jsonMember(input, "product_id")},
+                      {"readiness_state",
+                       makeJsonString(estimates.array.empty() ? "Registered" : "Candidate")},
+                      {"measurement_quality",
+                       makeJsonString(estimates.array.empty() ? "MQ0" : "MQ1")},
+                      {"evidence_kind", makeJsonString("estimated_readiness_only")},
+                      {"measured_workbook_produced", makeJsonBoolean(false)},
+                      {"official_certification_granted", makeJsonBoolean(false)},
+                      {"level_claim_permitted", makeJsonBoolean(false)},
+                      {"comparative_energy_claim", makeJsonBoolean(false)},
+                      {"production_claim", makeJsonBoolean(false)}}))
               << '\n';
 }
 // PR101 composes the existing signed-bundle verifier and assessment replay. The
@@ -880,7 +821,7 @@ int verifyPilot(const fs::path &root, const fs::path &trustPath, const std::stri
     const auto &bytes = all.at("review.json");
     verifySignature(reviewerKey.get(), bytes, all.at("review.sig"), kPilotSchema);
     const auto review = parseJson(bytes);
-    require(canonical(review) + '\n' == bytes, "pilot review is not canonical");
+    require(canonicalJson(review) + '\n' == bytes, "pilot review is not canonical");
     requireExactKeys(review, {"schema", "pilot_id", "scope", "rules_id", "reviewer_key_id",
         "reviewed_on", "valid_until", "runs", "artifacts", "official_certification_granted",
         "level_claim_permitted", "comparative_energy_claim", "production_claim"}, "pilot review");
@@ -896,15 +837,16 @@ int verifyPilot(const fs::path &root, const fs::path &trustPath, const std::stri
     Files artifacts = all;
     artifacts.erase("review.json");
     artifacts.erase("review.sig");
-    require(canonical(jsonMember(review, "artifacts")) == canonical(inventory(artifacts)),
+    require(canonicalJson(jsonMember(review, "artifacts")) == canonicalJson(inventory(artifacts)),
             "pilot artifact inventory or digest mismatch");
     const auto reviewed = dateField(review, "reviewed_on");
     const auto validUntil = dateField(review, "valid_until");
     require(reviewed <= asOf && reviewed <= validUntil && validUntil <= addMonths(reviewed, 12),
             "invalid pilot review dates");
-    Json blockers = array();
+    Json blockers = makeJsonArray();
     const auto block = [&](bool condition, const char *reason) {
-        if (condition) blockers.array.push_back(str(reason));
+        if (condition)
+            blockers.array.push_back(makeJsonString(reason));
     };
     block(asOf > validUntil, "pilot_review_expired");
     const auto &runs = jsonMember(review, "runs");
@@ -1050,19 +992,31 @@ int verifyPilot(const fs::path &root, const fs::path &trustPath, const std::stri
     blockers.array.erase(std::unique(blockers.array.begin(), blockers.array.end(),
         [](const Json &a, const Json &b) { return a.string == b.string; }), blockers.array.end());
     const bool consistent = blockers.array.empty();
-    std::cout << canonical(object({{"schema", str("shorthand.c3eco.pilot_verification.v1")},
-        {"pilot_id", jsonMember(review, "pilot_id")}, {"as_of", str(asOf)},
-        {"review_sha256", str(crypto::sha256(bytes))}, {"trusted_policy_sha256", str(crypto::sha256(canonical(trust)))},
-        {"signature_verified", boolean(true)}, {"all_assessments_replayed", boolean(true)},
-        {"reference_runs", number(counts[0])}, {"repeat_runs", number(counts[1])},
-        {"reference_j_per_unit", number(energy[0])}, {"repeat_j_per_unit", number(energy[1])},
-        {"conservative_difference_percent", number(difference)}, {"blockers", blockers},
-        {"decision", str(consistent ? "candidate_reproduction_consistent" : "blocked_by_pilot_evidence")},
-        {"organizational_independence_authenticated", boolean(false)},
-        {"physical_measurements_independently_verified", boolean(false)},
-        {"storage_retention_independently_verified", boolean(false)},
-        {"official_certification_granted", boolean(false)}, {"level_claim_permitted", boolean(false)},
-        {"comparative_energy_claim", boolean(false)}, {"production_claim", boolean(false)}})) << '\n';
+    std::cout << canonicalJson(makeJsonObject(
+                     {{"schema", makeJsonString("shorthand.c3eco.pilot_verification.v1")},
+                      {"pilot_id", jsonMember(review, "pilot_id")},
+                      {"as_of", makeJsonString(asOf)},
+                      {"review_sha256", makeJsonString(crypto::sha256(bytes))},
+                      {"trusted_policy_sha256",
+                       makeJsonString(crypto::sha256(canonicalJson(trust)))},
+                      {"signature_verified", makeJsonBoolean(true)},
+                      {"all_assessments_replayed", makeJsonBoolean(true)},
+                      {"reference_runs", makeJsonNumber(counts[0])},
+                      {"repeat_runs", makeJsonNumber(counts[1])},
+                      {"reference_j_per_unit", makeJsonNumber(energy[0])},
+                      {"repeat_j_per_unit", makeJsonNumber(energy[1])},
+                      {"conservative_difference_percent", makeJsonNumber(difference)},
+                      {"blockers", blockers},
+                      {"decision", makeJsonString(consistent ? "candidate_reproduction_consistent"
+                                                             : "blocked_by_pilot_evidence")},
+                      {"organizational_independence_authenticated", makeJsonBoolean(false)},
+                      {"physical_measurements_independently_verified", makeJsonBoolean(false)},
+                      {"storage_retention_independently_verified", makeJsonBoolean(false)},
+                      {"official_certification_granted", makeJsonBoolean(false)},
+                      {"level_claim_permitted", makeJsonBoolean(false)},
+                      {"comparative_energy_claim", makeJsonBoolean(false)},
+                      {"production_claim", makeJsonBoolean(false)}}))
+              << '\n';
     return consistent ? 0 : 3;
 }
 int run(int argc, char **argv) {
@@ -1100,7 +1054,7 @@ int run(int argc, char **argv) {
         exportPublic(result, argv[5], argv[6]);
         return 0;
     }
-    std::cout << canonical(receipt(result)) << '\n';
+    std::cout << canonicalJson(receipt(result)) << '\n';
     if (command == "replay")
         return 0;
     return jsonBoolean(result.state, command == "retention-check" ? "disposal_policy_eligible"

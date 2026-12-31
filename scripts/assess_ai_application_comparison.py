@@ -7,6 +7,7 @@ carbon superiority or a whole-language ranking.
 import argparse
 import datetime
 import math
+import os
 import pathlib
 import statistics
 import tempfile
@@ -52,11 +53,28 @@ def validate_policy(policy):
             and policy['instrument_boundary'].isprintable(), 'invalid instrument boundary')
 
 
+def is_symlink_or_reparse(path):
+    if path.is_symlink():
+        return True
+    try:
+        if getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
+            return True
+    except OSError:
+        return True
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        attrs = ctypes.WinDLL('kernel32').GetFileAttributesW(wintypes.LPCWSTR(str(path)))
+        if attrs == 0xFFFFFFFF or (attrs & 0x400):
+            return True
+    return False
+
+
 def artifact(directory, name, expected):
     require(isinstance(name, str) and name not in ('', '.', '..') and '/' not in name and '\\' not in name,
             'unsafe bundle artifact name')
     path = directory / name
-    require(not path.is_symlink() and path.is_file() and path.stat().st_size <= 32 * 1024 * 1024,
+    require(not is_symlink_or_reparse(path) and path.is_file() and path.stat().st_size <= 32 * 1024 * 1024,
             'unsafe or oversized bundle artifact')
     require(sha(path) == digest(expected), 'bundle artifact digest mismatch: ' + name)
     return path
@@ -105,7 +123,7 @@ def validate_measurement(trial, measured, policy, trace_hash):
 
 def assess_bundle(directory, expected_manifest, expected_policy, tool):
     directory = pathlib.Path(directory)
-    require(not directory.is_symlink() and directory.is_dir(), 'unsafe bundle directory')
+    require(not is_symlink_or_reparse(directory) and directory.is_dir(), 'unsafe bundle directory')
     manifest = load(artifact(directory, 'comparison.json', expected_manifest))
     require(manifest['schema'] == 'shorthand.ai.application.comparison.v2' and manifest['success'] is True,
             'complete v2 comparison required')

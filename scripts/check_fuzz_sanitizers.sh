@@ -69,7 +69,7 @@ COMMON_FLAGS=(
   -g
   -fno-omit-frame-pointer
   -fno-sanitize-recover=all
-  -fsanitize=fuzzer-no-link,address,undefined
+  "-fsanitize=fuzzer-no-link,address,undefined"
   -Wall
   -Wextra
   -Wpedantic
@@ -221,8 +221,9 @@ run_target() {
     exit "${status}"
   fi
 
-  if grep -Eq 'AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:|SUMMARY:.*Sanitizer|ERROR: libFuzzer' "${log}"; then
+  if grep -Eq 'AddressSanitizer|ERROR: LeakSanitizer|LeakSanitizer: detected memory leaks|UndefinedBehaviorSanitizer|runtime error:|SUMMARY:.*Sanitizer|ERROR: libFuzzer' "${log}"; then
     echo "error: sanitizer/fuzzer marker found despite zero exit: ${name}" >&2
+    grep -En -m 10 'AddressSanitizer|ERROR: LeakSanitizer|LeakSanitizer: detected memory leaks|UndefinedBehaviorSanitizer|runtime error:|SUMMARY:.*Sanitizer|ERROR: libFuzzer' "${log}" >&2 || true
     exit 1
   fi
   printf 'PASS fuzz target=%s seed=%s\n' "${name}" "${SEED}"

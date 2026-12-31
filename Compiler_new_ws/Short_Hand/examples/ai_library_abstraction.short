@@ -1,10 +1,10 @@
-int run_id;
+int ok;
 
 model classifier {
     format onnx;
-    path "models/demo.onnx";
-    task "image_classification";
-    precision int8;
+    path "examples/models/demo_linear.onnx";
+    task "classification";
+    precision float;
     input_shape "1,3";
     output_shape "1,3";
     backend_preference tensorrt, onnxruntime_tensorrt, onnxruntime_cuda, openvino, onnxruntime_cpu, fallback;

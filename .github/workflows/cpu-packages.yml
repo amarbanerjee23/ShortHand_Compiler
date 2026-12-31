@@ -63,6 +63,9 @@ jobs:
         run: |
           bash scripts/install_ci_onnxruntime_cpu.sh "$PWD/.onnxruntime-cpu"
       - name: Build, execute and stage Linux arm64
+        env:
+          CC: clang-18
+          CXX: clang++-18
         run: |
           set -euo pipefail
           test "$(uname -m)" = aarch64
@@ -70,6 +73,8 @@ jobs:
           cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/stage-release" -DLLVM_CONFIG=/usr/bin/llvm-config-18 -DSHORTHAND_BUILD_MLIR=ON -DMLIR_DIR=/usr/lib/llvm-18/lib/cmake/mlir -DSHORTHAND_MLIR_TESTING=OFF -DSHORTHAND_ENABLE_ONNXRUNTIME=ON -DSHORTHAND_STRICT_OPTIONAL_BACKENDS=ON -DONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu"
           cmake --build build-release --parallel 2
           cmake --install build-release
+          ONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu" LLVM_CONFIG=/usr/bin/llvm-config-18 SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 bash scripts/check_mlir_dialect.sh
+          cmake --install build-mlir --prefix "$PWD/stage-release"
           bash scripts/prepare_release_bundle.sh "${SHORTHAND_PACKAGE_VERSION}" linux-arm64 "$PWD/stage-release" "$PWD/release-linux-arm64"
           bash scripts/verify_release_bundle.sh "$PWD/release-linux-arm64"
           version="${SHORTHAND_PACKAGE_VERSION}"
@@ -113,9 +118,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
+          SDKROOT="$(xcrun --show-sdk-path)"
+          export SDKROOT
           cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/stage-release" -DLLVM_CONFIG="$(brew --prefix llvm@18)/bin/llvm-config" -DSHORTHAND_BUILD_MLIR=ON -DMLIR_DIR="$(brew --prefix llvm@18)/lib/cmake/mlir" -DSHORTHAND_MLIR_TESTING=OFF -DSHORTHAND_ENABLE_ONNXRUNTIME=ON -DSHORTHAND_STRICT_OPTIONAL_BACKENDS=ON -DONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu"
           cmake --build build-release --parallel 2
           cmake --install build-release
+          if ! command -v llvm-lit >/dev/null 2>&1 && ! command -v lit >/dev/null 2>&1; then
+            python3 -m venv "$PWD/.lit-venv"
+            "$PWD/.lit-venv/bin/pip" install --disable-pip-version-check lit
+            export PATH="$PWD/.lit-venv/bin:${PATH}"
+          fi
+          ONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu" LLVM_CONFIG="$(brew --prefix llvm@18)/bin/llvm-config" MLIR_DIR="$(brew --prefix llvm@18)/lib/cmake/mlir" SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 bash scripts/check_mlir_dialect.sh
+          cmake --install build-mlir --prefix "$PWD/stage-release"
           bash scripts/prepare_release_bundle.sh "${SHORTHAND_PACKAGE_VERSION}" macos-arm64 "$PWD/stage-release" "$PWD/release-macos-arm64"
           bash scripts/verify_release_bundle.sh "$PWD/release-macos-arm64"
           version="${SHORTHAND_PACKAGE_VERSION}"
@@ -177,6 +191,13 @@ jobs:
             exit 1
           fi
           cmake --install build-release
+          if ! command -v llvm-lit >/dev/null 2>&1 && ! command -v lit >/dev/null 2>&1; then
+            python3 -m venv "$PWD/.lit-venv"
+            "$PWD/.lit-venv/bin/pip" install --disable-pip-version-check lit
+            export PATH="$PWD/.lit-venv/bin:${PATH}"
+          fi
+          ONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu" LLVM_CONFIG=/ucrt64/bin/llvm-config.exe MLIR_DIR=/ucrt64/lib/cmake/mlir SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 bash scripts/check_mlir_dialect.sh
+          cmake --install build-mlir --prefix "$PWD/stage-release"
           bash scripts/prepare_release_bundle.sh "${SHORTHAND_PACKAGE_VERSION}" windows-x64 "$PWD/stage-release" "$PWD/release-windows-x64"
           bash scripts/verify_release_bundle.sh "$PWD/release-windows-x64"
           version="${SHORTHAND_PACKAGE_VERSION}"
