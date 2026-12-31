@@ -8,6 +8,10 @@
 
 namespace shorthand::tooling {
 
+inline constexpr std::size_t kMaxSourceBytes = 4U * 1024U * 1024U;
+inline constexpr std::size_t kMaxBraceDepth = 256U;
+inline constexpr std::size_t kMaxFormattedBytes = 16U * 1024U * 1024U;
+
 struct LintDiagnostic {
     std::string code;
     std::string message;

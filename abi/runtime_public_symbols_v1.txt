@@ -1,6 +1,8 @@
 short_ai_infer
 short_ai_infer_f32
+short_ai_infer_f32_handle
 short_ai_infer_legacy
+short_ai_prepare_handle
 short_ai_register_model
 short_ai_register_tensor
 short_greenai_record_measurement

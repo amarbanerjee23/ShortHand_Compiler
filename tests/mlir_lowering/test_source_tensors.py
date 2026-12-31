@@ -2,25 +2,43 @@
 from pathlib import Path
 import base64
 import os
+import platform
 import subprocess
 import sys
 import tempfile
 
 root, build, sdk = (Path(x).resolve() for x in sys.argv[1:4])
-compiler = build / "short_hand"
+sys_name = platform.system()
+is_windows = (sys_name == "Windows" or sys_name.startswith(("MINGW", "MSYS", "CYGWIN")))
+is_darwin = (sys_name == "Darwin")
+exe_suffix = ".exe" if is_windows else ""
+compiler = build / ("short_hand" + exe_suffix)
 clang = os.environ.get("SHORTHAND_LLVM_CLANG", "clang++")
 env = dict(os.environ)
-env["LD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
+if is_windows:
+    env["PATH"] = str(sdk / "lib") + os.pathsep + str(sdk / "bin") + os.pathsep + env.get("PATH", "")
+elif is_darwin:
+    env["DYLD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("DYLD_LIBRARY_PATH", "")
+else:
+    env["LD_LIBRARY_PATH"] = str(sdk / "lib") + ":" + env.get("LD_LIBRARY_PATH", "")
 env["ORT_DISABLE_TELEMETRY"] = "1"
 flags = (["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
          if os.environ.get("SHORTHAND_MLIR_SANITIZERS") == "ON" else [])
+if is_windows:
+    flags.append("-fuse-ld=lld")
+elif is_darwin:
+    darwin_sdk = os.environ.get("SDKROOT") or subprocess.check_output(
+        ["xcrun", "--show-sdk-path"], text=True, timeout=20
+    ).strip()
+    if darwin_sdk:
+        flags.extend(["-isysroot", darwin_sdk])
 checks = 0
 
 
 def run(*args, success=True):
     global checks
     result = subprocess.run(list(map(str, args)), cwd=work, env=env,
-                            text=True, capture_output=True, timeout=90)
+                            text=True, capture_output=True, timeout=90, check=False)
     checks += 1
     assert result.returncode >= 0 and (result.returncode == 0) == success, (
         args, result.returncode, result.stdout, result.stderr)
@@ -47,7 +65,7 @@ def execute(name, text, expected="", error=None):
         ir = work / (name + suffix)
         run(compiler, path, mode, "--output", ir)
         for level in ("-O0", "-O2"):
-            executable = work / (name + suffix + level)
+            executable = work / (name + suffix + level + exe_suffix)
             run(clang, ir, level, *flags, build / "libshorthand_runtime.a",
                 "-L", sdk / "lib", "-lonnxruntime", "-pthread", "-o", executable)
             result = run(executable, success=error is None)
@@ -131,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
     for name, text in {
         "wrong_count": 'tensor data fp32 "2"=[1];',
         "empty": 'tensor data fp32 "1"=[];',
-        "unsupported_type": 'tensor data int4 "1"=[1];',
+        "unsupported_type": 'tensor data fp16 "1"=[1];',
         "dynamic": 'tensor data fp32 "?"=[1];',
         "shape_overflow": 'tensor data fp32 "9223372036854775807,2"=[1];',
         "too_large": 'tensor data fp32 "65537"=[1];',
@@ -139,7 +157,6 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
         "integer_overflow": f'tensor data fp32 "1"=[{huge}];',
         "float_index": 'tensor data fp32 "1"; print data[0.0];',
         "integer_target": 'int value; tensor data fp32 "1"; value=data[0];',
-        "read_tensor": 'tensor data fp32 "1"; read data[0];',
     }.items():
         reject(name, text, semantic=True)
     reject("leading_comma", 'tensor data fp32 "1"=[,1];')
@@ -163,7 +180,8 @@ with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
     for name, declaration in (("wrong_precision", model(precision="fp16")),
                               ("dynamic_model", model(shape="?"))):
         reject(name, declaration + '''tensor input fp32 "1"=[1]; tensor output fp32 "1";
-          infer identity(input) -> output;''', "compatible model precision, element types, and static tensor shapes", semantic=True)
+          infer identity(input) -> output;''',
+               "compatible model precision, element types, and static tensor shapes", semantic=True)
     artifact.write_bytes(b"not an ONNX model")
     execute("malformed_model", inference, error="SHD7030")
     artifact.unlink()

@@ -32,8 +32,7 @@ jobs:
 
       - name: Install fuzz toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash scripts/install_ci_ubuntu_packages.sh \
             build-essential \
             make \
             g++ \

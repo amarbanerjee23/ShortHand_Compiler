@@ -42,8 +42,7 @@ ai::TensorBuffer buildInputTensorBuffer(const RuntimeBridgeTensorInput &input,
                                         int input_count);
 
 ai::TensorBuffer buildTypedInputTensorBuffer(const RuntimeBridgeTensorInput &input,
-                                             const void *input_buffer,
-                                             int input_element_count);
+                                             const void *input_buffer, int input_element_count);
 
 int runtimeStatusFromInferenceStatus(ai::InferenceStatus status);
 

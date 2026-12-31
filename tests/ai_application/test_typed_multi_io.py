@@ -103,6 +103,7 @@ def run_short_program(short_hand, build, sdk, work, name, source, expected_subst
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     if interp.returncode != 0:
         raise AssertionError(
@@ -121,6 +122,7 @@ def run_short_program(short_hand, build, sdk, work, name, source, expected_subst
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     if comp.returncode != 0:
         raise AssertionError(
@@ -178,6 +180,7 @@ def run_semantic_negative(short_hand, work, name, source, expected_error_fragmen
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     combined = proc.stdout + "\n" + proc.stderr
     if proc.returncode == 0:

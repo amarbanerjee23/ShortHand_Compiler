@@ -58,10 +58,14 @@ ai::ModelSpec buildModelSpecMulti(const RuntimeBridgeModelInput &model,
     spec.precision = safe(model.precision);
     spec.allow_fallback = model.allow_fallback;
 
-    for (const auto &in : inputs) spec.inputs.push_back(buildTensorSpec(in));
-    for (const auto &out : outputs) spec.outputs.push_back(buildTensorSpec(out));
-    if (!spec.inputs.empty()) spec.input = spec.inputs.front();
-    if (!spec.outputs.empty()) spec.output = spec.outputs.front();
+    for (const auto &in : inputs)
+        spec.inputs.push_back(buildTensorSpec(in));
+    for (const auto &out : outputs)
+        spec.outputs.push_back(buildTensorSpec(out));
+    if (!spec.inputs.empty())
+        spec.input = spec.inputs.front();
+    if (!spec.outputs.empty())
+        spec.output = spec.outputs.front();
 
     const std::string backend = safe(model.backend_preference);
     if (!backend.empty()) {
@@ -86,46 +90,47 @@ ai::TensorBuffer buildInputTensorBuffer(const RuntimeBridgeTensorInput &input,
 }
 
 ai::TensorBuffer buildTypedInputTensorBuffer(const RuntimeBridgeTensorInput &input,
-                                             const void *input_buffer,
-                                             int input_element_count) {
+                                             const void *input_buffer, int input_element_count) {
     ai::TensorBuffer buffer;
     buffer.spec = buildTensorSpec(input);
-    if (!input_buffer || input_element_count <= 0) return buffer;
+    if (!input_buffer || input_element_count <= 0)
+        return buffer;
     const std::size_t n = static_cast<std::size_t>(input_element_count);
     switch (buffer.spec.element_type) {
-        case ai::ElementType::Float32: {
-            const auto *p = static_cast<const float *>(input_buffer);
-            buffer.f32_data.assign(p, p + n);
-            break;
-        }
-        case ai::ElementType::Int8: {
-            const auto *p = static_cast<const std::int8_t *>(input_buffer);
-            buffer.i8_data.assign(p, p + n);
-            break;
-        }
-        case ai::ElementType::UInt8: {
-            const auto *p = static_cast<const std::uint8_t *>(input_buffer);
-            buffer.u8_data.assign(p, p + n);
-            break;
-        }
-        case ai::ElementType::Int32: {
-            const auto *p = static_cast<const std::int32_t *>(input_buffer);
-            buffer.i32_data.assign(p, p + n);
-            break;
-        }
-        case ai::ElementType::Int64: {
-            const auto *p = static_cast<const std::int64_t *>(input_buffer);
-            buffer.i64_data.assign(p, p + n);
-            break;
-        }
-        case ai::ElementType::Bool: {
-            const auto *p = static_cast<const std::uint8_t *>(input_buffer);
-            buffer.bool_data.resize(n);
-            for (std::size_t i = 0; i < n; ++i) buffer.bool_data[i] = p[i] ? 1 : 0;
-            break;
-        }
-        default:
-            break;
+    case ai::ElementType::Float32: {
+        const auto *p = static_cast<const float *>(input_buffer);
+        buffer.f32_data.assign(p, p + n);
+        break;
+    }
+    case ai::ElementType::Int8: {
+        const auto *p = static_cast<const std::int8_t *>(input_buffer);
+        buffer.i8_data.assign(p, p + n);
+        break;
+    }
+    case ai::ElementType::UInt8: {
+        const auto *p = static_cast<const std::uint8_t *>(input_buffer);
+        buffer.u8_data.assign(p, p + n);
+        break;
+    }
+    case ai::ElementType::Int32: {
+        const auto *p = static_cast<const std::int32_t *>(input_buffer);
+        buffer.i32_data.assign(p, p + n);
+        break;
+    }
+    case ai::ElementType::Int64: {
+        const auto *p = static_cast<const std::int64_t *>(input_buffer);
+        buffer.i64_data.assign(p, p + n);
+        break;
+    }
+    case ai::ElementType::Bool: {
+        const auto *p = static_cast<const std::uint8_t *>(input_buffer);
+        buffer.bool_data.resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+            buffer.bool_data[i] = p[i] ? 1 : 0;
+        break;
+    }
+    default:
+        break;
     }
     return buffer;
 }
@@ -163,23 +168,35 @@ bool bridgeRequestIsExecutionReady(const ai::ModelSpec &model,
 bool bridgeMultiRequestIsExecutionReady(const ai::ModelSpec &model,
                                         const std::vector<ai::TensorBuffer> &inputs,
                                         const std::vector<int> &output_capacities) {
-    if (model.name.empty() || model.path.empty()) return false;
-    if (model.format == ai::ModelFormat::Unknown) return false;
+    if (model.name.empty() || model.path.empty())
+        return false;
+    if (model.format == ai::ModelFormat::Unknown)
+        return false;
     const auto expected_inputs = model.effectiveInputs();
     const auto expected_outputs = model.effectiveOutputs();
-    if (expected_inputs.empty() || expected_outputs.empty()) return false;
-    if (inputs.size() != expected_inputs.size()) return false;
-    if (output_capacities.size() != expected_outputs.size()) return false;
+    if (expected_inputs.empty() || expected_outputs.empty())
+        return false;
+    if (inputs.size() != expected_inputs.size())
+        return false;
+    if (output_capacities.size() != expected_outputs.size())
+        return false;
     for (std::size_t i = 0; i < inputs.size(); ++i) {
-        if (!ai::isSupportedCpuElementType(inputs[i].spec.element_type)) return false;
-        if (!ai::validateShape(inputs[i].spec.shape)) return false;
-        if (!ai::validateInputMatchesShape(inputs[i])) return false;
+        if (!ai::isSupportedCpuElementType(inputs[i].spec.element_type))
+            return false;
+        if (!ai::validateShape(inputs[i].spec.shape))
+            return false;
+        if (!ai::validateInputMatchesShape(inputs[i]))
+            return false;
     }
     for (std::size_t i = 0; i < expected_outputs.size(); ++i) {
-        if (!ai::isSupportedCpuElementType(expected_outputs[i].element_type)) return false;
-        if (!ai::validateShape(expected_outputs[i].shape)) return false;
-        if (output_capacities[i] <= 0) return false;
-        if (static_cast<std::size_t>(output_capacities[i]) < expected_outputs[i].element_count) return false;
+        if (!ai::isSupportedCpuElementType(expected_outputs[i].element_type))
+            return false;
+        if (!ai::validateShape(expected_outputs[i].shape))
+            return false;
+        if (output_capacities[i] <= 0)
+            return false;
+        if (static_cast<std::size_t>(output_capacities[i]) < expected_outputs[i].element_count)
+            return false;
     }
     return true;
 }

@@ -60,8 +60,10 @@ IMPL_RENAMES=(
   -Dshort_greenai_record_measurement=shimpl_greenai_record_measurement
   -Dshort_ai_infer=shimpl_ai_infer
   -Dshort_ai_infer_f32=shimpl_ai_infer_f32
-  -Dshorthand_ai_infer_typed=shimpl_ai_infer_typed
+  -Dshort_ai_prepare_handle=shimpl_ai_prepare_handle
+  -Dshort_ai_infer_f32_handle=shimpl_ai_infer_f32_handle
   -Dshort_ai_infer_legacy=shimpl_ai_infer_legacy
+  -Dshorthand_ai_infer_typed=shimpl_ai_infer_typed
 )
 
 "${CXX}" "${COMMON_FLAGS[@]}" "${IMPL_RENAMES[@]}" \
@@ -70,13 +72,37 @@ IMPL_RENAMES=(
   -c "${SRC_DIR}/runtime/RuntimeThreadSafeFacade.cpp" -o "${WORK_DIR}/runtime_facade.o"
 "${CXX}" "${COMMON_FLAGS[@]}" \
   -c "${STRESS_SRC}" -o "${WORK_DIR}/tsan_stress.o"
-"${CXX}" -fsanitize=thread -pie -pthread \
+PIE_LINK_FLAGS=(-pie)
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  PIE_LINK_FLAGS=()
+fi
+
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout --signal=TERM --kill-after=2 "${secs}" "$@"
+  else
+    python3 -c '
+import subprocess, sys
+secs = int(sys.argv[1])
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=secs).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+' "${secs}" "$@"
+  fi
+}
+
+"${CXX}" -fsanitize=thread "${PIE_LINK_FLAGS[@]}" -pthread \
   "${WORK_DIR}/tsan_stress.o" "${WORK_DIR}/runtime_impl.o" "${WORK_DIR}/runtime_facade.o" \
   -o "${WORK_DIR}/tsan_runtime_stress"
 
 set +e
 TSAN_OPTIONS="halt_on_error=1:history_size=7:second_deadlock_stack=1" \
-  timeout --signal=TERM --kill-after=2 45 \
+  run_with_timeout 45 \
   "${WORK_DIR}/tsan_runtime_stress" \
   >/tmp/shorthand_tsan_runtime.out \
   2>/tmp/shorthand_tsan_runtime.err
@@ -99,11 +125,11 @@ grep -Fq 'PASS runtime concurrency stress' /tmp/shorthand_tsan_runtime.out
 
 "${CXX}" "${COMMON_FLAGS[@]}" \
   "${SERVING_SRC}" "${SERVING_STRESS_SRC}" \
-  -pie \
+  "${PIE_LINK_FLAGS[@]}" \
   -o "${WORK_DIR}/tsan_serving_stress"
 set +e
 TSAN_OPTIONS="halt_on_error=1:history_size=7:second_deadlock_stack=1" \
-  timeout --signal=TERM --kill-after=2 60 \
+  run_with_timeout 60 \
   "${WORK_DIR}/tsan_serving_stress" \
   >/tmp/shorthand_tsan_serving.out \
   2>/tmp/shorthand_tsan_serving.err
@@ -131,11 +157,11 @@ printf 'PASS mandatory ThreadSanitizer race gate\n'
 "${CXX}" "${COMMON_FLAGS[@]}" "${SRC_DIR}/ai_runtime/training/TrainingQualification.cpp" \
   "${SRC_DIR}/ai_runtime/ExecutionPlan.cpp" "${SRC_DIR}/ai_runtime/energy/EnergyMeasurement.cpp" \
   "${SRC_DIR}/module/Sha256.cpp" "${ROOT_DIR}/tests/ai_energy/training_tsan.cpp" \
-  -pie -o "${WORK_DIR}/tsan_training"
+  "${PIE_LINK_FLAGS[@]}" -o "${WORK_DIR}/tsan_training"
 TSAN_OPTIONS="halt_on_error=1:history_size=7:second_deadlock_stack=1" \
-  timeout --signal=TERM --kill-after=2 120 "${WORK_DIR}/tsan_training"
+  run_with_timeout 120 "${WORK_DIR}/tsan_training"
 echo 'PASS mandatory CPU training ThreadSanitizer gate'
-"${CXX}" "${COMMON_FLAGS[@]}" -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" -pie -o "${WORK_DIR}/tsan_training_workers"
+"${CXX}" "${COMMON_FLAGS[@]}" -I"${ROOT_DIR}" "${ROOT_DIR}/tests/ai_energy/test_training_workers.cpp" "${PIE_LINK_FLAGS[@]}" -o "${WORK_DIR}/tsan_training_workers"
 TSAN_OPTIONS="halt_on_error=1:history_size=7:second_deadlock_stack=1" \
-  timeout --signal=TERM --kill-after=2 120 "${WORK_DIR}/tsan_training_workers"
+  run_with_timeout 120 "${WORK_DIR}/tsan_training_workers"
 echo 'PASS persistent training worker lifecycle ThreadSanitizer gate'
