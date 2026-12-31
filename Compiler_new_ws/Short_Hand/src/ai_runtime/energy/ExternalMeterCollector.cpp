@@ -43,9 +43,18 @@ EnergyMeasurement importPhysicalMeter(const std::string &p, std::uint64_t count,
     }
     if (file.bad()) throw std::runtime_error("meter_read_failure");
     std::istringstream in(bytes); std::string line;
-    if (!std::getline(in,line) || line != "unix_time_s,power_w") throw std::runtime_error("invalid_meter_header");
+    auto stripCr = [](std::string &s) {
+        if (!s.empty() && s.back() == '\r')
+            s.pop_back();
+    };
+    if (!std::getline(in, line))
+        throw std::runtime_error("invalid_meter_header");
+    stripCr(line);
+    if (line != "unix_time_s,power_w")
+        throw std::runtime_error("invalid_meter_header");
     std::vector<PowerSample> samples;
     while (std::getline(in,line)) {
+        stripCr(line);
         if (line.size() > 256 || samples.size() >= 1000000) throw std::runtime_error("meter_input_limit");
         auto pos = line.find(',');
         if (pos == std::string::npos || line.find(',',pos+1) != std::string::npos) throw std::runtime_error("invalid_meter_row");

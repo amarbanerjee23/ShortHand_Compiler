@@ -50,7 +50,7 @@ require_installed() {
     find "${INSTALL_DIR}" -maxdepth 5 -print >&2 || true
     exit 1
   fi
-  printf 'FOUND %s\n' "${match#${INSTALL_DIR}/}"
+  printf 'FOUND %s\n' "${match#"${INSTALL_DIR}/"}"
 }
 
 stage verify-installed-files
@@ -131,12 +131,12 @@ fi
 grep -Fq 'usage: shorthand_c3eco_audit' "${WORK_DIR}/audit-usage.out"
 
 RUNTIME_SHARED="$(find "${INSTALL_DIR}" -type f \( \
-  -name 'libshorthand_runtime.so.1.0.0' -o \
-  -name 'libshorthand_runtime.1.0.0.dylib' -o \
+  -name 'libshorthand_runtime.so.1.1.0' -o \
+  -name 'libshorthand_runtime.1.1.0.dylib' -o \
   -name 'shorthand_runtime.dll' \) -print -quit)"
 BRIDGE_SHARED="$(find "${INSTALL_DIR}" -type f \( \
-  -name 'libshorthand_ai_bridge.so.1.0.0' -o \
-  -name 'libshorthand_ai_bridge.1.0.0.dylib' -o \
+  -name 'libshorthand_ai_bridge.so.1.1.0' -o \
+  -name 'libshorthand_ai_bridge.1.1.0.dylib' -o \
   -name 'shorthand_ai_bridge.dll' \) -print -quit)"
 CORE_SHARED="$(find "${INSTALL_DIR}" -type f \( \
   -name 'libshorthand_core.so.1.0.0' -o \
@@ -209,7 +209,7 @@ cat > "${CONSUMER_DIR}/runtime_consumer.cpp" <<'CPP'
 #include <cstring>
 
 int main() {
-    if (std::strcmp(short_runtime_abi_version(), "1.0.0") != 0) return 10;
+    if (std::strcmp(short_runtime_abi_version(), "1.1.0") != 0) return 10;
     if (!short_runtime_is_abi_compatible(1, 0)) return 11;
     if (short_runtime_reset() != SHORTHAND_RUNTIME_OK) return 12;
     if (short_runtime_model_count() != 0) return 13;
@@ -357,21 +357,25 @@ if command -v pkg-config >/dev/null 2>&1; then
   LIB_DIR="$(dirname "${PKGCONFIG_DIR}")"
   export PKG_CONFIG_PATH="${PKGCONFIG_DIR}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
 
-  [[ "$(pkg-config --modversion shorthand-runtime)" == "1.0.0" ]]
-  [[ "$(pkg-config --modversion shorthand-ai-bridge)" == "1.0.0" ]]
+  [[ "$(pkg-config --modversion shorthand-runtime)" == "1.1.0" ]]
+  [[ "$(pkg-config --modversion shorthand-ai-bridge)" == "1.1.0" ]]
   [[ "$(pkg-config --modversion shorthand-core)" == "1.0.0" ]]
 
+  read -r -a RUNTIME_PC_FLAGS <<<"$(pkg-config --cflags --libs shorthand-runtime)"
+  read -r -a BRIDGE_PC_FLAGS <<<"$(pkg-config --cflags --libs shorthand-ai-bridge)"
+  read -r -a CORE_PC_FLAGS <<<"$(pkg-config --cflags --libs shorthand-core)"
+
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/runtime_consumer.cpp" \
-    $(pkg-config --cflags --libs shorthand-runtime) \
+    "${RUNTIME_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/runtime-pkg-config"
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/bridge_consumer.cpp" \
-    $(pkg-config --cflags --libs shorthand-ai-bridge) \
+    "${BRIDGE_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/bridge-pkg-config"
   ${CXX:-c++} -std=c++17 "${CONSUMER_DIR}/core_cpp_consumer.cpp" \
-    $(pkg-config --cflags --libs shorthand-core) \
+    "${CORE_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/core-pkg-config"
   ${CC:-cc} -std=c11 "${CONSUMER_DIR}/core_c_consumer.c" \
-    $(pkg-config --cflags --libs shorthand-core) \
+    "${CORE_PC_FLAGS[@]}" \
     -o "${WORK_DIR}/core-c-pkg-config"
 
   LD_LIBRARY_PATH="${LIB_DIR}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \

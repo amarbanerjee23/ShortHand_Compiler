@@ -2,6 +2,7 @@
 
 #include "../parser/ParserLimits.h"
 #include "../type_system/ProductionTypeSystem.h"
+#include "../util/JsonEscape.h"
 
 #include <algorithm>
 #include <cctype>
@@ -101,21 +102,6 @@ bool fail(std::string &code,
 std::string diagnosticCode(const std::string &diagnostic, const std::string &fallback) {
     if (diagnostic.size() >= 7U && diagnostic.compare(0, 3, "SHD") == 0) return diagnostic.substr(0, 7);
     return fallback;
-}
-
-std::string jsonEscape(const std::string &value) {
-    std::ostringstream out;
-    for (unsigned char ch : value) {
-        switch (ch) {
-            case '\\': out << "\\\\"; break;
-            case '"': out << "\\\""; break;
-            case '\n': out << "\\n"; break;
-            case '\r': out << "\\r"; break;
-            case '\t': out << "\\t"; break;
-            default: out << static_cast<char>(ch); break;
-        }
-    }
-    return out.str();
 }
 
 }  // namespace
@@ -362,12 +348,11 @@ bool validateSourceFile(const std::string &path,
 }
 
 void writeSummaryJson(const ValidationSummary &summary, std::ostream &out) {
-    out << "{\"schema\":\"" << kContractVersion << "\""
-        << ",\"namespace\":\"" << jsonEscape(summary.namespace_name) << "\""
-        << ",\"types\":[";
+    out << "{\"schema\":\"" << kContractVersion << "\"" << ",\"namespace\":\""
+        << shorthand::util::jsonEscape(summary.namespace_name) << "\"" << ",\"types\":[";
     for (std::size_t i = 0; i < summary.canonical_types.size(); ++i) {
         if (i != 0U) out << ',';
-        out << '"' << jsonEscape(summary.canonical_types[i]) << '"';
+        out << '"' << shorthand::util::jsonEscape(summary.canonical_types[i]) << '"';
     }
     out << "],\"ownership_values\":" << summary.ownership_values
         << ",\"ownership_operations\":" << summary.ownership_operations

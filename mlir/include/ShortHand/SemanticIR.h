@@ -35,8 +35,11 @@ enum class ElementType {
     Float16,
     BFloat16,
     Int8,
+    UInt8,
     Int4,
-    Int32
+    Int32,
+    Int64,
+    Bool
 };
 
 enum class ModelFormat {
@@ -115,12 +118,62 @@ struct TensorOp : Operation {
 };
 
 enum class AotMode { Runtime, Only, Hybrid };
+enum class ActivationKind { None, Relu, Sigmoid, Gelu, GeluTanh };
+struct AffineLayer {
+    std::size_t m = 0;
+    std::size_t inputs = 0;
+    std::size_t outputs = 0;
+    std::vector<float> weights;
+    std::vector<float> bias;
+    float alpha = 1.0f;
+    float beta = 1.0f;
+    bool trans_a = false;
+    bool trans_b = false;
+    ActivationKind activation = ActivationKind::None;
+};
 // Native source preparation verifies snapshot identity. SDK clients constructing
 // owned SemanticIR values are responsible for their provenance.
 struct AffineKernel {
     std::string sha256;
     std::size_t batch=0, inputs=0, outputs=0;
     std::vector<float> weights, bias;
+    std::vector<AffineLayer> layers;
+    std::size_t scratch_elements = 0;
+
+    std::size_t inputElements() const {
+        if (!layers.empty())
+            return layers.front().m * layers.front().inputs;
+        return batch * inputs;
+    }
+    std::size_t outputElements() const {
+        if (!layers.empty())
+            return layers.back().m * layers.back().outputs;
+        return batch * outputs;
+    }
+    std::size_t workspaceElements() const {
+        if (scratch_elements > 0)
+            return scratch_elements;
+        return outputElements();
+    }
+    std::vector<AffineLayer> effectiveLayers() const {
+        if (!layers.empty())
+            return layers;
+        AffineLayer single;
+        single.m = batch;
+        single.inputs = inputs;
+        single.outputs = outputs;
+        single.weights = weights;
+        single.bias = bias;
+        return {std::move(single)};
+    }
+};
+struct DispatchDecision {
+    std::string backend;
+    std::string reason;
+    double estimated_aot_us = 0.0;
+    double estimated_ort_us = 0.0;
+    double cost_threshold = 1.0;
+    bool has_cost_estimate = false;
 };
 struct ModelOp : Operation {
     ModelFormat format = ModelFormat::Unknown;
@@ -130,8 +183,11 @@ struct ModelOp : Operation {
     ElementType precision = ElementType::Unknown;
     TensorShape input_shape;
     TensorShape output_shape;
+    std::vector<TensorShape> input_shapes;
+    std::vector<TensorShape> output_shapes;
     std::vector<BackendKind> backend_preference;
     std::optional<AffineKernel> aot;
+    std::optional<DispatchDecision> aot_dispatch;
 
     explicit ModelOp(std::string n, SourceRange r = {})
         : Operation(OperationKind::Model, std::move(n), std::move(r)) {}
@@ -145,13 +201,20 @@ struct InferOp : Operation {
     std::vector<std::string> output_tensor_names;
 
     InferOp(std::string model, std::string input, std::string output, SourceRange r = {})
-        : Operation(OperationKind::Infer, model, std::move(r)),
-          model_name(std::move(model)),
-          input_tensor_name(std::move(input)),
-          output_tensor_name(std::move(output)) {
-        if (!input_tensor_name.empty()) input_tensor_names.push_back(input_tensor_name);
-        if (!output_tensor_name.empty()) output_tensor_names.push_back(output_tensor_name);
+        : Operation(OperationKind::Infer, model, std::move(r)), model_name(std::move(model)),
+          input_tensor_name(std::move(input)), output_tensor_name(std::move(output)) {
+        if (!input_tensor_name.empty())
+            input_tensor_names.push_back(input_tensor_name);
+        if (!output_tensor_name.empty())
+            output_tensor_names.push_back(output_tensor_name);
     }
+
+    InferOp(std::string model, std::vector<std::string> inputs, std::vector<std::string> outputs,
+            SourceRange r = {})
+        : Operation(OperationKind::Infer, model, std::move(r)), model_name(std::move(model)),
+          input_tensor_name(inputs.empty() ? std::string() : inputs.front()),
+          output_tensor_name(outputs.empty() ? std::string() : outputs.front()),
+          input_tensor_names(std::move(inputs)), output_tensor_names(std::move(outputs)) {}
 };
 
 struct GreenAIContractOp : Operation {
@@ -220,9 +283,32 @@ struct Expression {
 };
 
 struct Statement {
-    enum class Kind { Block, Declare, Assign, Expression, If, While, For,
-        Break, Continue, Return, Goto, Label, Read, Print, Model, Tensor,
-        Infer, Contract, Measurement, LegacyInfer, GreenReport, Evidence, Update };
+    enum class Kind {
+        Block,
+        Declare,
+        Assign,
+        Expression,
+        If,
+        While,
+        For,
+        Break,
+        Continue,
+        Return,
+        Goto,
+        Label,
+        Read,
+        Print,
+        Model,
+        Tensor,
+        Infer,
+        LoadTensor,
+        Contract,
+        Measurement,
+        LegacyInfer,
+        GreenReport,
+        Evidence,
+        Update
+    };
     Kind kind = Kind::Block;
     std::string name;
     std::vector<std::string> strings;

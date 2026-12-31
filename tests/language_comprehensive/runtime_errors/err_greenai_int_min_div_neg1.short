@@ -1,0 +1,5 @@
+int inferences, watts, seconds;
+inferences = -2147483648;
+watts = 1;
+seconds = -1;
+greenai("overflow", inferences, watts, seconds);

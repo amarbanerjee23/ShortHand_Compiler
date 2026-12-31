@@ -120,6 +120,8 @@ model dual {
     task "classification";
     precision int8;
     input_shape "1,4";
+    input_shape "1,4";
+    output_shape "1,2";
     output_shape "1,2";
     backend_preference onnxruntime_cpu;
     quality_guardrail accuracy >= 1;
@@ -135,7 +137,11 @@ EOF
 "$SHORT_BIN" "$TMP_DIR/multi_io_infer.short" compile-mlir --output "$TMP_DIR/multi_io_infer.ll"
 grep -q "short_ai_infer_v2" "$TMP_DIR/multi_io_infer.ll" || { echo "FAIL: missing short_ai_infer_v2 in MLIR LLVM IR"; exit 1; }
 llc-18 -relocation-model=pic -filetype=obj "$TMP_DIR/multi_io_infer.ll" -o "$TMP_DIR/multi_io_infer.o"
-gcc -fsanitize=address,undefined "$TMP_DIR/multi_io_infer.o" "$RUNTIME_V1" "$RUNTIME_V2" -lm -lstdc++ -o "$TMP_DIR/multi_io_infer_mlir"
+ORT_LINK_FLAGS=()
+if [[ -n "${ONNXRUNTIME_ROOT:-}" && -d "${ONNXRUNTIME_ROOT}/lib" ]]; then
+    ORT_LINK_FLAGS=(-L"${ONNXRUNTIME_ROOT}/lib" -Wl,-rpath,"${ONNXRUNTIME_ROOT}/lib" -lonnxruntime)
+fi
+gcc -fsanitize=address,undefined "$TMP_DIR/multi_io_infer.o" "$RUNTIME_V1" "$RUNTIME_V2" "${ORT_LINK_FLAGS[@]}" -lm -lstdc++ -o "$TMP_DIR/multi_io_infer_mlir"
 # Expect deterministic SHD7030 because dual_model.onnx is not present / ONNX Runtime not enabled
 if "$TMP_DIR/multi_io_infer_mlir" 2>"$TMP_DIR/multi_io_infer.err"; then
     echo "FAIL: missing model should trap with SHD7030" >&2

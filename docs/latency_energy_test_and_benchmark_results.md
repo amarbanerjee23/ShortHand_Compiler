@@ -1,6 +1,6 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ## Current PR evidence
 
@@ -19,6 +19,12 @@ bash tests/mlir_lowering/test_phase2_tensors_and_abi_v2.sh
 bash tests/abi/test_runtime_abi_api_stability.sh
 bash scripts/check_semantic_differential.sh
 ```
+
+## Prior evidence from Consolidated Stitch PRs (#151–#191)
+
+Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
+
+This consolidated PR merged 40 completed feature, security, compiler, AOT, AI backend, runtime, accessibility, and CI/workflow branches against `master` (`4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`). No new physical watt-meter or RAPL joule measurements were introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
 
 ## Prior evidence from PR #150
 

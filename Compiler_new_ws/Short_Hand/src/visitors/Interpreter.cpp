@@ -1,11 +1,14 @@
 #include "Interpreter.h"
+#include "../runtime/TensorLoader.h"
 
 #include "../ai_runtime/AI_Runtime.h"
 #include "../ast/SourceRange.h"
 #include "../runtime/ShorthandRuntimeV2.h"
 #include "../type_system/ProductionTypeSystem.h"
 #include "../../../../abi/shorthand_core_ffi_v1.h"
+#include "../util/StringUnescape.h"
 #include "DiagnosticCodes.h"
+#include "Diagnostics.h"
 
 #include <cstdint>
 #include <algorithm>
@@ -97,11 +100,14 @@ static bool checkedTensorProduct(const std::vector<std::int64_t> &dims,
 static std::size_t elementByteWidth(shorthand::ai::ElementType dtype)
 {
     switch (dtype) {
-        case shorthand::ai::ElementType::Float64: return 8;
+        case shorthand::ai::ElementType::Float64:
+        case shorthand::ai::ElementType::Int64: return 8;
         case shorthand::ai::ElementType::Float32: return 4;
         case shorthand::ai::ElementType::Float16: return 2;
         case shorthand::ai::ElementType::Int32: return 4;
-        case shorthand::ai::ElementType::Int8: return 1;
+        case shorthand::ai::ElementType::Int8:
+        case shorthand::ai::ElementType::UInt8:
+        case shorthand::ai::ElementType::Bool: return 1;
         default: return 0;
     }
 }
@@ -120,9 +126,7 @@ static int32_t toRuntimeV2Dtype(shorthand::ai::ElementType dtype)
 
 static string unquoteShortString(const string &value)
 {
-    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
-        return value.substr(1, value.size() - 2);
-    return value;
+    return shorthand::util::unescapeShortStringLiteral(value);
 }
 
 static vector<float> parseShortFloatCsv(const string &csv)
@@ -141,6 +145,75 @@ static vector<int64_t> parseShortShapeCsv(const string &csv)
     return shorthand::ai::parseShapeCsv(csv);
 }
 
+static string extractAIReasonToken(const string &raw) {
+    const std::size_t first = raw.find(':');
+    if (first == string::npos)
+        return raw;
+    const std::size_t second = raw.find(':', first + 1);
+    if (second == string::npos)
+        return raw;
+    return raw.substr(second + 1);
+}
+
+static string explainAIReason(const string &raw_reason) {
+    const string token = extractAIReasonToken(raw_reason);
+    if (token == "backend_not_available") {
+        return "no compatible native AI backend (such as ONNX Runtime CPU) is available for this "
+               "build or device policy. "
+               "Next step: rebuild with ONNXRUNTIME_ROOT=/path/to/onnxruntime (or enable "
+               "SHORTHAND_ENABLE_ONNXRUNTIME) "
+               "and verify SHORTHAND_DEVICE_DENY and SHORTHAND_ALLOW_CPU_FALLBACK allow CPU "
+               "execution.";
+    }
+    if (token == "no_execution_ready_hardware_backend") {
+        return "no execution-ready hardware backend was found for this model (for example, ONNX "
+               "Runtime CPU was not built in "
+               "or the requested device is unavailable/denied). "
+               "Next step: build with ONNXRUNTIME_ROOT=/path/to/onnxruntime for Linux x86_64 CPU "
+               "execution, "
+               "check SHORTHAND_DEVICE_DENY / SHORTHAND_DEVICE_OVERRIDE, or include `fallback` in "
+               "`backend_preference`.";
+    }
+    if (token == "backend_device_not_production_qualified") {
+        return "the selected backend/device is not production-qualified; ShortHand v1 only "
+               "qualifies `onnxruntime_cpu` "
+               "on Linux x86_64 CPU hosts for production execution. "
+               "Next step: target `onnxruntime_cpu` on Linux x86_64, or set "
+               "SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 "
+               "to opt into experimental unqualified hardware execution.";
+    }
+    if (token == "unknown_model") {
+        return "the model referenced by `infer` has not been declared or executed yet. "
+               "Next step: declare `model <name> { ... };` before the `infer` statement and check "
+               "that the model name matches.";
+    }
+    if (token == "unknown_tensor") {
+        return "the input tensor referenced by `infer` has not been declared or executed yet. "
+               "Next step: declare `tensor <name> <type> \"<shape>\";` before the `infer` "
+               "statement and check that the tensor name matches.";
+    }
+    if (token == "missing_model_path") {
+        return "the model file path is empty. "
+               "Next step: provide a valid `.onnx` model path (for example, "
+               "`examples/models/demo_linear.onnx`).";
+    }
+    if (token == "input_shape_mismatch") {
+        return "the input data element count does not match the declared tensor shape. "
+               "Next step: ensure the number of input values equals the product of the declared "
+               "shape dimensions.";
+    }
+    if (token.rfind("onnxruntime_exception:", 0) == 0) {
+        return "ONNX Runtime failed while loading or executing the model (" + token.substr(22) +
+               "). "
+               "Next step: verify that the `.onnx` file exists, is readable, and matches the "
+               "declared float32 input/output shapes.";
+    }
+    return "AI inference failed (" + raw_reason +
+           "). "
+           "Next step: verify the model path, tensor shapes, and backend configuration (for "
+           "example, ONNXRUNTIME_ROOT).";
+}
+
 static shorthand::ai::ModelSpec toModelSpec(const ModelDeclarationData &d)
 {
     shorthand::ai::ModelSpec spec;
@@ -148,11 +221,28 @@ static shorthand::ai::ModelSpec toModelSpec(const ModelDeclarationData &d)
     spec.path = d.path;
     spec.format = shorthand::ai::parseModelFormat(d.format);
     spec.task = d.task;
-    spec.precision = d.precision;
-    spec.input = {"input", shorthand::ai::parseElementType(d.precision), shorthand::ai::parseShapeCsv(d.input_shape)};
+    const auto elem = shorthand::ai::parseElementType(d.precision);
+    spec.precision = elem == shorthand::ai::ElementType::Float32 ? "float32" : d.precision;
+    spec.input = {"input", elem, shorthand::ai::parseShapeCsv(d.input_shape)};
     spec.input.element_count = shorthand::ai::productOfShape(spec.input.shape);
-    spec.output = {"output", shorthand::ai::parseElementType(d.precision), shorthand::ai::parseShapeCsv(d.output_shape)};
+    spec.output = {"output", elem, shorthand::ai::parseShapeCsv(d.output_shape)};
     spec.output.element_count = shorthand::ai::productOfShape(spec.output.shape);
+    for (std::size_t i = 0; i < d.input_shapes.size(); ++i) {
+        shorthand::ai::TensorSpec ts;
+        ts.name = "input_" + std::to_string(i);
+        ts.element_type = elem;
+        ts.shape = shorthand::ai::parseShapeCsv(d.input_shapes[i]);
+        ts.element_count = shorthand::ai::productOfShape(ts.shape);
+        spec.inputs.push_back(std::move(ts));
+    }
+    for (std::size_t i = 0; i < d.output_shapes.size(); ++i) {
+        shorthand::ai::TensorSpec ts;
+        ts.name = "output_" + std::to_string(i);
+        ts.element_type = elem;
+        ts.shape = shorthand::ai::parseShapeCsv(d.output_shapes[i]);
+        ts.element_count = shorthand::ai::productOfShape(ts.shape);
+        spec.outputs.push_back(std::move(ts));
+    }
     for (const auto &backend : d.backend_preference)
         spec.backend_preference.push_back(shorthand::ai::parseBackendKind(backend));
     spec.compact = d.compact;
@@ -184,6 +274,73 @@ Interpreter::RuntimeValue Interpreter::defaultValue(ShortType type)
     return value;
 }
 
+Interpreter::RuntimeValue
+Interpreter::defaultCompositeValue(const std::string &composite_name) const {
+    RuntimeValue value;
+    value.type = ShortType::Composite;
+    value.composite_name = composite_name;
+    const auto it = composite_types.find(composite_name);
+    if (it == composite_types.end())
+        return value;
+    const auto &decl = it->second;
+    value.composite_kind = decl.kind;
+    switch (decl.kind) {
+    case CompositeTypeKind::Record:
+        for (const auto &field : decl.fields) {
+            value.fields.push_back(defaultValue(field.type));
+        }
+        break;
+    case CompositeTypeKind::Enum:
+        value.tag = 0;
+        break;
+    case CompositeTypeKind::Option:
+        value.tag = 0;
+        value.fields.push_back(defaultValue(decl.payload_type));
+        break;
+    case CompositeTypeKind::Result:
+        value.tag = 0;
+        value.fields.push_back(defaultValue(decl.payload_type));
+        value.fields.push_back(defaultValue(decl.error_type));
+        break;
+    case CompositeTypeKind::Slice:
+        value.slice_offset = 0;
+        value.slice_length = 0;
+        break;
+    }
+    return value;
+}
+
+Interpreter::RuntimeValue Interpreter::constructSlice(const void *node,
+                                                      const std::string &composite_name,
+                                                      const std::string &owner_symbol,
+                                                      AST_EXPRESSION_RULE *offset_expr,
+                                                      AST_EXPRESSION_RULE *length_expr) {
+    const IntValue offset = evaluate(offset_expr).int_value;
+    if (runtime_failed)
+        return defaultCompositeValue(composite_name);
+    const IntValue length = evaluate(length_expr).int_value;
+    if (runtime_failed)
+        return defaultCompositeValue(composite_name);
+    const auto owner_it = globalFrame().arrays.find(owner_symbol);
+    if (owner_it == globalFrame().arrays.end()) {
+        runtimeError(node, diag::RuntimeInvalidState,
+                     "slice owner array is not declared: `" + owner_symbol + "`");
+        return defaultCompositeValue(composite_name);
+    }
+    const std::int64_t owner_extent = static_cast<std::int64_t>(owner_it->second.size());
+    if (offset < 0 || length < 0 ||
+        static_cast<std::int64_t>(offset) + static_cast<std::int64_t>(length) > owner_extent) {
+        runtimeError(node, diag::RuntimeArrayBounds,
+                     "slice range is outside owner array bounds for `" + owner_symbol + "`");
+        return defaultCompositeValue(composite_name);
+    }
+    RuntimeValue slice = defaultCompositeValue(composite_name);
+    slice.slice_owner = owner_symbol;
+    slice.slice_offset = offset;
+    slice.slice_length = length;
+    return slice;
+}
+
 bool Interpreter::truthy(const RuntimeValue &value)
 {
     if (value.type == ShortType::Float) return value.float_value != 0.0;
@@ -201,18 +358,31 @@ Interpreter::RuntimeValue Interpreter::evaluate(AST_EXPRESSION_RULE *expression)
 void Interpreter::initializeDeclarationsInto(AST_DATA_DECLARATION_BLOCK *decl_block, Frame &frame)
 {
     if (decl_block == nullptr) return;
+    for (const auto &comp : decl_block->composite_types) {
+        const std::string key = comp.mangled_name.empty() ? comp.name : comp.mangled_name;
+        composite_types[key] = comp;
+    }
     for (const auto &entry : decl_block->typed_scalars) {
-        if (!frame.scalars.emplace(entry.name, defaultValue(entry.type)).second) {
+        const std::string sym = entry.resolved_symbol.empty() ? entry.name : entry.resolved_symbol;
+        RuntimeValue init = entry.type == ShortType::Composite
+                                ? defaultCompositeValue(entry.resolved_composite_name.empty()
+                                                            ? entry.composite_type_name
+                                                            : entry.resolved_composite_name)
+                                : defaultValue(entry.type);
+        if (!frame.scalars.emplace(sym, std::move(init)).second) {
             runtimeError(decl_block, diag::RuntimeInvalidState,
-                         "duplicate scalar declaration reached runtime: `" + entry.name + "`");
+                         "duplicate scalar declaration reached runtime: `" + sym + "`");
             return;
         }
     }
     for (const auto &entry : decl_block->typed_arrays) {
-        if (!frame.arrays.emplace(entry.name, vector<RuntimeValue>(
-                static_cast<std::size_t>(entry.size), defaultValue(entry.type))).second) {
+        const std::string sym = entry.resolved_symbol.empty() ? entry.name : entry.resolved_symbol;
+        if (!frame.arrays
+                 .emplace(sym, vector<RuntimeValue>(static_cast<std::size_t>(entry.size),
+                                                    defaultValue(entry.type)))
+                 .second) {
             runtimeError(decl_block, diag::RuntimeInvalidState,
-                         "duplicate array declaration reached runtime: `" + entry.name + "`");
+                         "duplicate array declaration reached runtime: `" + sym + "`");
             return;
         }
     }
@@ -229,7 +399,10 @@ void Interpreter::registerFunctions(AST_FUNCTION_LIST_RULE *list, const std::str
     if (list == nullptr) return;
     for (AST_FUNCTION_RULE *function : list->functions) {
         if (function == nullptr || function->function_name == nullptr) continue;
-        functions[function->function_name] = function;
+        const std::string sym = function->resolved_symbol.empty()
+                                    ? std::string(function->function_name)
+                                    : function->resolved_symbol;
+        functions[sym] = function;
         function_sources[function] = source_path;
     }
 }
@@ -301,10 +474,10 @@ void Interpreter::runtimeError(const void *node, const char *code, const std::st
         range.begin.column = range.end.column = 1;
     }
     const string source = active_source.empty() ? (entry_source.empty() ? "<runtime>" : entry_source) : active_source;
-    cerr << source << ':' << range.begin.line << ':' << range.begin.column
-         << ": error: [" << code << "] " << message
-         << " [range " << range.begin.line << ':' << range.begin.column
-         << '-' << range.end.line << ':' << range.end.column << "]\n";
+    Diagnostics diagnostics;
+    diagnostics.setSourceFile(source);
+    diagnostics.errorAtRange(range, code == nullptr ? "" : code, message);
+    diagnostics.print();
 }
 
 static Interpreter::IntValue fromUnsigned32(std::uint32_t value)
@@ -655,7 +828,11 @@ int Interpreter::invokeFunction(const void *call_node,
     ++call_depth;
     flow = FlowSignal::Normal;
     goto_target.clear();
-    return_value = defaultValue(function->type);
+    return_value = function->type == ShortType::Composite
+                       ? defaultCompositeValue(function->resolved_return_composite_name.empty()
+                                                   ? function->return_composite_name
+                                                   : function->resolved_return_composite_name)
+                       : defaultValue(function->type);
     auto source = function_sources.find(function);
     if (source != function_sources.end()) active_source = source->second;
 
@@ -720,9 +897,11 @@ int Interpreter::visit(AST_FUNCTION_CALL_RULE *function)
         }
     }
     RuntimeValue ignored = defaultValue(ShortType::Void);
-    return invokeFunction(function,
-                          function->function_name == nullptr ? string() : string(function->function_name),
-                          arguments, ignored);
+    const std::string callee =
+        !function->resolved_symbol.empty()
+            ? function->resolved_symbol
+            : (function->function_name == nullptr ? string() : string(function->function_name));
+    return invokeFunction(function, callee, arguments, ignored);
 }
 
 int Interpreter::visit(AST_EXPRESSION_STATEMENT_RULE *expression_statement)
@@ -735,6 +914,39 @@ int Interpreter::visit(AST_ASSIGNMENT_RULE *assignment_statement)
 {
     const RuntimeValue value = evaluate(assignment_statement->expression);
     if (runtime_failed) return 1;
+    if (auto *member = dynamic_cast<AST_MEMBER_VARIABLE *>(assignment_statement->variable)) {
+        if (member->resolved_kind == AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal) {
+            if (!writeScalar(member->resolved_symbol, value)) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "module global assignment target is not declared: `" +
+                                 member->resolved_symbol + "`");
+                return 1;
+            }
+            return 0;
+        }
+        if (member->resolved_kind == AST_MEMBER_VARIABLE::ResolvedKind::FieldProject) {
+            RuntimeValue base;
+            if (!readScalar(member->resolved_base_symbol, base) ||
+                base.type != ShortType::Composite ||
+                base.composite_kind != CompositeTypeKind::Record || member->field_index < 0 ||
+                static_cast<std::size_t>(member->field_index) >= base.fields.size()) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "invalid record field assignment target `" + member->base_name + "." +
+                                 member->member_name + "`");
+                return 1;
+            }
+            base.fields[static_cast<std::size_t>(member->field_index)] = value;
+            if (!writeScalar(member->resolved_base_symbol, base)) {
+                runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                             "failed to update record `" + member->resolved_base_symbol + "`");
+                return 1;
+            }
+            return 0;
+        }
+        runtimeError(assignment_statement, diag::RuntimeInvalidState,
+                     "member expression is not assignable");
+        return 1;
+    }
     assignment_statement->variable->accept(*this);
     if (runtime_failed) return 1;
     if (auto *tensor=dynamic_cast<AST_ARRAY_VARIABLE *>(assignment_statement->variable); tensor && tensor->tensor_element) {
@@ -777,6 +989,19 @@ int Interpreter::visit(AST_ASSIGNMENT_RULE *assignment_statement)
                     return 1;
                 }
                 rt.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
+                return 0;
+            case shorthand::ai::ElementType::UInt8:
+                if (value.int_value < 0 || value.int_value > 255) {
+                    runtimeError(assignment_statement, diag::RuntimeInvalidState, "tensor store is outside the uint8 range [0, 255]");
+                    return 1;
+                }
+                rt.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
+                return 0;
+            case shorthand::ai::ElementType::Int64:
+                rt.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
+                return 0;
+            case shorthand::ai::ElementType::Bool:
+                rt.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
                 return 0;
             default:
                 runtimeError(assignment_statement, diag::RuntimeInvalidState, "unsupported tensor element type at runtime");
@@ -864,11 +1089,11 @@ int Interpreter::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement)
     for_statement->variable->accept(*this);
     if (runtime_failed) return 1;
     if (for_statement->variable->type == "array") {
-        if (!writeArray(str, num, RuntimeValue{ShortType::Int, initial, 0.0, {}})) {
+        if (!writeArray(str, num, RuntimeValue::makeInt(initial))) {
             runtimeError(for_statement, diag::RuntimeArrayBounds, "loop variable array index out of bounds");
             return 1;
         }
-    } else if (!writeScalar(str, RuntimeValue{ShortType::Int, initial, 0.0, {}})) {
+    } else if (!writeScalar(str, RuntimeValue::makeInt(initial))) {
         runtimeError(for_statement, diag::RuntimeInvalidState, "loop variable is not declared");
         return 1;
     }
@@ -900,11 +1125,11 @@ int Interpreter::visit(AST_FOR_LOOP_STATEMENT_RULE *for_statement)
         if (runtime_failed) break;
         const IntValue next = wrapAdd(after_body, step);
         if (for_statement->variable->type == "array") {
-            if (!writeArray(str, num, RuntimeValue{ShortType::Int, next, 0.0, {}})) {
+            if (!writeArray(str, num, RuntimeValue::makeInt(next))) {
                 runtimeError(for_statement, diag::RuntimeArrayBounds, "loop variable array index out of bounds");
                 break;
             }
-        } else if (!writeScalar(str, RuntimeValue{ShortType::Int, next, 0.0, {}})) {
+        } else if (!writeScalar(str, RuntimeValue::makeInt(next))) {
             runtimeError(for_statement, diag::RuntimeInvalidState, "loop variable is not declared");
             break;
         }
@@ -974,6 +1199,42 @@ int Interpreter::visit(AST_READ_RULE *read_statement)
             runtimeError(read_statement, diag::RuntimeInvalidState, "read failed to parse typed input");
             return 1;
         }
+        if (auto *tensor = dynamic_cast<AST_ARRAY_VARIABLE *>(variable);
+            tensor && tensor->tensor_element) {
+            auto &buf = tensorValues.at(str);
+            const std::size_t idx = static_cast<std::size_t>(num);
+            switch (buf.spec.element_type) {
+            case shorthand::ai::ElementType::Float32:
+                if (!std::isfinite(value.float_value) ||
+                    std::abs(value.float_value) > std::numeric_limits<float>::max()) {
+                    runtimeError(read_statement, diag::RuntimeInvalidState,
+                                 "tensor store is outside the finite FP32 range");
+                    return 1;
+                }
+                buf.f32_data.at(idx) = static_cast<float>(value.float_value);
+                break;
+            case shorthand::ai::ElementType::Int8:
+                buf.i8_data.at(idx) = static_cast<std::int8_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::UInt8:
+                buf.u8_data.at(idx) = static_cast<std::uint8_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::Int32:
+                buf.i32_data.at(idx) = static_cast<std::int32_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::Int64:
+                buf.i64_data.at(idx) = static_cast<std::int64_t>(value.int_value);
+                break;
+            case shorthand::ai::ElementType::Bool:
+                buf.bool_data.at(idx) = static_cast<std::uint8_t>(value.int_value != 0 ? 1 : 0);
+                break;
+            default:
+                runtimeError(read_statement, diag::RuntimeInvalidState,
+                             "unsupported tensor element type for read");
+                return 1;
+            }
+            continue;
+        }
         if (variable->type == "array") {
             if (!writeArray(str, num, value)) {
                 runtimeError(read_statement, diag::RuntimeArrayBounds, "read target array index out of bounds");
@@ -1016,6 +1277,11 @@ int Interpreter::visit(AST_GREENAI_REPORT_RULE *greenai_report)
     const IntValue seconds = evaluate(greenai_report->seconds).int_value;
     if (runtime_failed) return 1;
     const IntValue energy_joules = wrapMul(watts, seconds);
+    if (inferences == std::numeric_limits<IntValue>::min() && energy_joules == -1) {
+        runtimeError(greenai_report, diag::RuntimeArithmeticDomainError,
+                     "greenai report division overflow for INT_MIN / -1");
+        return 1;
+    }
     const IntValue inferences_per_joule = energy_joules == 0 ? 0 : inferences / energy_joules;
     cout << "GreenAI workload " << unquoteShortString(greenai_report->workload_name)
          << ": inferences=" << inferences
@@ -1034,12 +1300,18 @@ int Interpreter::visit(AST_AI_INFER_RULE *ai_infer)
     tensor.data = parseShortFloatCsv(input_csv);
     AI_Runtime runtime;
     if (!runtime.loadModel(model_path)) {
-        cout << "AI inference error: " << runtime.getLastError() << endl;
+        const string err = runtime.getLastError();
+        runtimeError(ai_infer, diag::RuntimeInferenceFailure,
+                     "AI inference failed to load model `" + model_path + "` (" + err +
+                         "): " + explainAIReason(err));
         return 1;
     }
     vector<float> output;
     if (!runtime.run(tensor, output)) {
-        cout << "AI inference error: " << runtime.getLastError() << endl;
+        const string err = runtime.getLastError();
+        runtimeError(ai_infer, diag::RuntimeInferenceFailure,
+                     "AI inference failed for model `" + model_path + "` (" + err +
+                         "): " + explainAIReason(err));
         return 1;
     }
     cout << "AI inference output:";
@@ -1052,6 +1324,34 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
 {
     const RuntimeValue left_value = evaluate(expression->left);
     if (runtime_failed) return 0;
+
+    if (expression->op == AST_BINARY_EXPRESSION_RULE::AND) {
+        current_value = defaultValue(ShortType::Boolean);
+        if (left_value.int_value == 0) {
+            current_value.int_value = 0;
+            return 0;
+        }
+        const RuntimeValue right_value = evaluate(expression->right);
+        if (runtime_failed)
+            return 0;
+        current_value = defaultValue(ShortType::Boolean);
+        current_value.int_value = (right_value.int_value != 0) ? 1 : 0;
+        return current_value.int_value;
+    }
+    if (expression->op == AST_BINARY_EXPRESSION_RULE::OR) {
+        current_value = defaultValue(ShortType::Boolean);
+        if (left_value.int_value != 0) {
+            current_value.int_value = 1;
+            return 1;
+        }
+        const RuntimeValue right_value = evaluate(expression->right);
+        if (runtime_failed)
+            return 0;
+        current_value = defaultValue(ShortType::Boolean);
+        current_value.int_value = (right_value.int_value != 0) ? 1 : 0;
+        return current_value.int_value;
+    }
+
     const RuntimeValue right_value = evaluate(expression->right);
     if (runtime_failed) return 0;
 
@@ -1065,7 +1365,7 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
             expression->op == AST_BINARY_EXPRESSION_RULE::DIVIDE) {
             if (expression->op == AST_BINARY_EXPRESSION_RULE::DIVIDE && right == 0.0) {
                 runtimeError(expression, diag::RuntimeArithmeticDomainError,
-                             "float division by zero is forbidden by shorthand.type_memory.v1");
+                             "float division by zero is forbidden");
                 return 0;
             }
             current_value = defaultValue(ShortType::Float);
@@ -1125,9 +1425,8 @@ int Interpreter::visit(AST_BINARY_EXPRESSION_RULE *expression)
         case AST_BINARY_EXPRESSION_RULE::LESS_OR_EQUAL: return current_value.int_value = left <= right;
         case AST_BINARY_EXPRESSION_RULE::GREATER_OR_EQUAL: return current_value.int_value = left >= right;
         case AST_BINARY_EXPRESSION_RULE::EQUAL: return current_value.int_value = left == right;
-        case AST_BINARY_EXPRESSION_RULE::NOT_EQUAL: return current_value.int_value = left != right;
-        case AST_BINARY_EXPRESSION_RULE::OR: return current_value.int_value = (left != 0) || (right != 0);
-        case AST_BINARY_EXPRESSION_RULE::AND: return current_value.int_value = (left != 0) && (right != 0);
+        case AST_BINARY_EXPRESSION_RULE::NOT_EQUAL:
+            return current_value.int_value = left != right;
         default:
             runtimeError(expression, diag::RuntimeInvalidState, "unsupported binary operator reached runtime");
             return 0;
@@ -1189,7 +1488,7 @@ int Interpreter::visit(AST_UNARY_EXPRESSION_RULE *expression)
 
 int Interpreter::visit(AST_SIMPLE_VARIABLE *variable)
 {
-    str = variable->variable_name;
+    str = variable->resolved_symbol.empty() ? variable->variable_name : variable->resolved_symbol;
     RuntimeValue value;
     if (!readScalar(str, value)) {
         runtimeError(variable, diag::RuntimeInvalidState, "scalar is not declared: `" + str + "`");
@@ -1201,7 +1500,8 @@ int Interpreter::visit(AST_SIMPLE_VARIABLE *variable)
 
 int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
 {
-    const std::string array_name = variable->array_name;
+    const std::string array_name =
+        variable->resolved_symbol.empty() ? variable->array_name : variable->resolved_symbol;
     if (variable->tensor_element) {
         auto values = tensorValues.find(array_name);
         if (values == tensorValues.end()) {
@@ -1261,10 +1561,51 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
                 current_value = defaultValue(ShortType::Int);
                 current_value.int_value = static_cast<IntValue>(rt.i8_data[ulinear]);
                 return current_value.int_value;
+            case shorthand::ai::ElementType::UInt8:
+                current_value = defaultValue(ShortType::Int);
+                current_value.int_value = static_cast<IntValue>(rt.u8_data[ulinear]);
+                return current_value.int_value;
+            case shorthand::ai::ElementType::Int64:
+                current_value = defaultValue(ShortType::Int);
+                current_value.int_value = static_cast<IntValue>(rt.i64_data[ulinear]);
+                return current_value.int_value;
+            case shorthand::ai::ElementType::Bool:
+                current_value = defaultValue(ShortType::Boolean);
+                current_value.int_value = rt.bool_data[ulinear] ? 1 : 0;
+                return current_value.int_value;
             default:
                 runtimeError(variable, diag::RuntimeInvalidState, "unsupported tensor element type");
                 return 0;
         }
+    }
+    if (variable->slice_element) {
+        const int slice_idx = evaluate(variable->index).int_value;
+        if (runtime_failed) return 0;
+        str = array_name;
+        num = slice_idx;
+        RuntimeValue slice_val;
+        if (!readScalar(str, slice_val) || slice_val.type != ShortType::Composite ||
+            slice_val.composite_kind != CompositeTypeKind::Slice) {
+            runtimeError(variable, diag::RuntimeInvalidState,
+                         "slice variable is not declared: `" + str + "`");
+            return 0;
+        }
+        if (num < 0 || num >= slice_val.slice_length) {
+            runtimeError(variable, diag::RuntimeArrayBounds,
+                         "slice index is outside bounds for `" + variable->array_name + "`");
+            return 0;
+        }
+        const auto owner_it = globalFrame().arrays.find(slice_val.slice_owner);
+        const std::int64_t phys =
+            static_cast<std::int64_t>(slice_val.slice_offset) + static_cast<std::int64_t>(num);
+        if (owner_it == globalFrame().arrays.end() || phys < 0 ||
+            static_cast<std::size_t>(phys) >= owner_it->second.size()) {
+            runtimeError(variable, diag::RuntimeArrayBounds,
+                         "slice element is outside backing array bounds");
+            return 0;
+        }
+        current_value = owner_it->second[static_cast<std::size_t>(phys)];
+        return current_value.int_value;
     }
     const int idx = evaluate(variable->index).int_value;
     if (runtime_failed) return 0;
@@ -1278,6 +1619,111 @@ int Interpreter::visit(AST_ARRAY_VARIABLE *variable)
     }
     current_value = value;
     return value.int_value;
+}
+
+int Interpreter::visit(AST_MEMBER_VARIABLE *member) {
+    switch (member->resolved_kind) {
+    case AST_MEMBER_VARIABLE::ResolvedKind::ModuleGlobal: {
+        str = member->resolved_symbol;
+        RuntimeValue value;
+        if (!readScalar(str, value)) {
+            runtimeError(member, diag::RuntimeInvalidState,
+                         "module global is not declared: `" + str + "`");
+            return 0;
+        }
+        current_value = value;
+        return value.int_value;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::EnumVariant: {
+        RuntimeValue val = defaultCompositeValue(member->resolved_composite_name);
+        val.tag = member->field_index;
+        current_value = std::move(val);
+        return 0;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::OptionNone: {
+        RuntimeValue val = defaultCompositeValue(member->resolved_composite_name);
+        val.tag = 0;
+        current_value = std::move(val);
+        return 0;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::FieldProject: {
+        RuntimeValue base;
+        if (!readScalar(member->resolved_base_symbol, base) || base.type != ShortType::Composite) {
+            runtimeError(member, diag::RuntimeInvalidState,
+                         "composite variable is not declared: `" + member->resolved_base_symbol +
+                             "`");
+            return 0;
+        }
+        switch (base.composite_kind) {
+        case CompositeTypeKind::Record:
+            if (member->field_index < 0 ||
+                static_cast<std::size_t>(member->field_index) >= base.fields.size()) {
+                runtimeError(member, diag::RuntimeInvalidState, "record field index out of range");
+                return 0;
+            }
+            current_value = base.fields[static_cast<std::size_t>(member->field_index)];
+            return current_value.int_value;
+        case CompositeTypeKind::Enum: {
+            const auto it = composite_types.find(base.composite_name);
+            if (it == composite_types.end() || base.tag < 0 ||
+                static_cast<std::size_t>(base.tag) >= it->second.variants.size()) {
+                runtimeError(member, diag::RuntimeCompositeTag,
+                             "enum tag is outside declared variant range");
+                return 0;
+            }
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = base.tag;
+            return current_value.int_value;
+        }
+        case CompositeTypeKind::Option:
+            if (member->field_index == 0) {
+                current_value = defaultValue(ShortType::Int);
+                current_value.int_value = base.tag;
+                return current_value.int_value;
+            }
+            if (base.tag != 1) {
+                runtimeError(member, diag::RuntimeCompositeTag,
+                             "option `.value` projection requires active `some` tag");
+                return 0;
+            }
+            current_value = base.fields[0];
+            return current_value.int_value;
+        case CompositeTypeKind::Result:
+            if (member->field_index == 0) {
+                current_value = defaultValue(ShortType::Int);
+                current_value.int_value = base.tag;
+                return current_value.int_value;
+            }
+            if (member->field_index == 1) {
+                if (base.tag != 0) {
+                    runtimeError(member, diag::RuntimeCompositeTag,
+                                 "result `.ok` projection requires active `ok` tag");
+                    return 0;
+                }
+                current_value = base.fields[0];
+                return current_value.int_value;
+            }
+            if (base.tag != 1) {
+                runtimeError(member, diag::RuntimeCompositeTag,
+                             "result `.error` projection requires active `error` tag");
+                return 0;
+            }
+            current_value = base.fields[1];
+            return current_value.int_value;
+        case CompositeTypeKind::Slice:
+            current_value = defaultValue(ShortType::Int);
+            current_value.int_value = base.slice_length;
+            return current_value.int_value;
+        }
+        break;
+    }
+    case AST_MEMBER_VARIABLE::ResolvedKind::Unresolved:
+        runtimeError(member, diag::RuntimeInvalidState,
+                     "unresolved member variable reached runtime: `" + member->base_name + "." +
+                         member->member_name + "`");
+        return 0;
+    }
+    return 0;
 }
 
 int Interpreter::visit(AST_LITERAL *literal) {
@@ -1315,14 +1761,93 @@ int Interpreter::visit(AST_FUNCTION_CALL_EXPRESSION *call)
         current_value = result;
         return result.int_value;
     }
+    if (call->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::RecordConstruct) {
+        RuntimeValue rec = defaultCompositeValue(call->resolved_composite_name);
+        rec.fields.clear();
+        for (AST_EXPRESSION_RULE *argument : call->arguments) {
+            rec.fields.push_back(evaluate(argument));
+            if (runtime_failed)
+                return 0;
+        }
+        current_value = std::move(rec);
+        return 0;
+    }
+    if (call->resolved_kind == AST_FUNCTION_CALL_EXPRESSION::ResolvedKind::SliceConstruct) {
+        current_value =
+            constructSlice(call, call->resolved_composite_name, call->slice_owner_symbol,
+                           call->arguments[1], call->arguments[2]);
+        return 0;
+    }
     vector<RuntimeValue> arguments;
     for (AST_EXPRESSION_RULE *argument : call->arguments) {
         arguments.push_back(evaluate(argument));
         if (runtime_failed) return 0;
     }
-    if (invokeFunction(call, call->function_name, arguments, result) != 0) return 0;
+    const std::string callee =
+        call->resolved_symbol.empty() ? call->function_name : call->resolved_symbol;
+    if (invokeFunction(call, callee, arguments, result) != 0)
+        return 0;
     current_value = result;
     return result.int_value;
+}
+
+int Interpreter::visit(AST_MEMBER_CALL_EXPRESSION *call) {
+    switch (call->resolved_kind) {
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ModuleCall: {
+        vector<RuntimeValue> arguments;
+        for (AST_EXPRESSION_RULE *argument : call->arguments) {
+            arguments.push_back(evaluate(argument));
+            if (runtime_failed)
+                return 0;
+        }
+        RuntimeValue result = defaultValue(ShortType::Void);
+        if (invokeFunction(call, call->resolved_symbol, arguments, result) != 0)
+            return 0;
+        current_value = result;
+        return result.int_value;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::OptionSome: {
+        RuntimeValue payload = evaluate(call->arguments[0]);
+        if (runtime_failed)
+            return 0;
+        RuntimeValue opt = defaultCompositeValue(call->resolved_composite_name);
+        opt.tag = 1;
+        opt.fields[0] = std::move(payload);
+        current_value = std::move(opt);
+        return 0;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultOk: {
+        RuntimeValue payload = evaluate(call->arguments[0]);
+        if (runtime_failed)
+            return 0;
+        RuntimeValue res = defaultCompositeValue(call->resolved_composite_name);
+        res.tag = 0;
+        res.fields[0] = std::move(payload);
+        current_value = std::move(res);
+        return 0;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::ResultError: {
+        RuntimeValue err = evaluate(call->arguments[0]);
+        if (runtime_failed)
+            return 0;
+        RuntimeValue res = defaultCompositeValue(call->resolved_composite_name);
+        res.tag = 1;
+        res.fields[1] = std::move(err);
+        current_value = std::move(res);
+        return 0;
+    }
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::SliceView:
+        current_value =
+            constructSlice(call, call->resolved_composite_name, call->slice_owner_symbol,
+                           call->arguments[1], call->arguments[2]);
+        return 0;
+    case AST_MEMBER_CALL_EXPRESSION::ResolvedKind::Unresolved:
+        runtimeError(call, diag::RuntimeInvalidState,
+                     "unresolved qualified call reached runtime: `" + call->qualifier + "." +
+                         call->member_name + "`");
+        return 0;
+    }
+    return 0;
 }
 
 int Interpreter::visit(AST_MODEL_DECLARATION *n)
@@ -1367,6 +1892,10 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
     }
 
     RuntimeTensor rt;
+    rt.spec.name = d.name;
+    rt.spec.element_type = dt;
+    rt.spec.shape = dims;
+    rt.spec.element_count = static_cast<std::size_t>(total);
     rt.element_type = d.element_type;
     rt.dims = dims;
     rt.total_elements = total;
@@ -1397,6 +1926,21 @@ int Interpreter::visit(AST_TENSOR_DECLARATION *n)
             for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
                 rt.i8_data[i] = static_cast<std::int8_t>(d.values[i]);
             break;
+        case shorthand::ai::ElementType::UInt8:
+            rt.u8_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                rt.u8_data[i] = static_cast<std::uint8_t>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::Int64:
+            rt.i64_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                rt.i64_data[i] = static_cast<std::int64_t>(d.values[i]);
+            break;
+        case shorthand::ai::ElementType::Bool:
+            rt.bool_data.assign(count, 0);
+            for (std::size_t i = 0; i < d.values.size() && i < count; ++i)
+                rt.bool_data[i] = static_cast<std::uint8_t>(d.values[i] != 0.0 ? 1 : 0);
+            break;
         default:
             break;
     }
@@ -1423,138 +1967,247 @@ int Interpreter::visit(AST_C3ECO_DECLARATION *)
 
 int Interpreter::visit(AST_INFER_STATEMENT *n)
 {
-    std::vector<std::string> in_names = n->input_names.empty() ? std::vector<std::string>{n->input_name} : n->input_names;
-    std::vector<std::string> out_names = n->output_names.empty() ? std::vector<std::string>{n->output_name} : n->output_names;
+    const std::vector<std::string> in_names =
+        !n->input_names.empty() ? n->input_names : std::vector<std::string>{n->input_name};
+    const std::vector<std::string> out_names =
+        !n->output_names.empty() ? n->output_names : std::vector<std::string>{n->output_name};
 
-    bool any_typed = false;
-    for (const auto *decl : n->input_declarations)
-        if (decl && (decl->initialized || decl->accessed)) any_typed = true;
-    for (const auto *decl : n->output_declarations)
-        if (decl && (decl->initialized || decl->accessed)) any_typed = true;
-    if (!any_typed) {
-        any_typed = (n->input_declaration && (n->input_declaration->initialized || n->input_declaration->accessed)) ||
-                    (n->output_declaration && (n->output_declaration->initialized || n->output_declaration->accessed));
+    bool typed = in_names.size() > 1 || out_names.size() > 1;
+    for (const auto *d : n->input_declarations)
+        if (d && (d->initialized || d->accessed))
+            typed = true;
+    for (const auto *d : n->output_declarations)
+        if (d && (d->initialized || d->accessed))
+            typed = true;
+    if (!typed && ((n->input_declaration &&
+                    (n->input_declaration->initialized || n->input_declaration->accessed)) ||
+                   (n->output_declaration &&
+                    (n->output_declaration->initialized || n->output_declaration->accessed)))) {
+        typed = true;
     }
 
     auto modelIt = aiModels.find(n->model_name);
-    if (any_typed) {
+    if (typed) {
         if (modelIt == aiModels.end()) {
-            runtimeError(n, diag::RuntimeInvalidState, "inference model declaration has not executed");
+            runtimeError(n, diag::RuntimeInvalidState, "inference declaration has not executed");
             return 1;
         }
-        for (const auto &nm : in_names) {
-            if (tensorValues.count(nm) == 0) {
-                runtimeError(n, diag::RuntimeInvalidState, "inference input tensor declaration has not executed: `" + nm + "`");
+        bool all_cpu_supported = true;
+        for (const auto &in_name : in_names) {
+            if (tensorValues.count(in_name) == 0) {
+                runtimeError(n, diag::RuntimeInvalidState,
+                             "inference input tensor declaration has not executed: " + in_name);
                 return 1;
             }
+            const auto &rt = tensorValues.at(in_name);
+            if (!shorthand::ai::isSupportedCpuElementType(rt.spec.element_type) ||
+                rt.total_elements > 16777216) {
+                all_cpu_supported = false;
+            }
         }
-        for (const auto &nm : out_names) {
-            if (tensorValues.count(nm) == 0) {
-                runtimeError(n, diag::RuntimeInvalidState, "inference output tensor declaration has not executed: `" + nm + "`");
+        for (const auto &out_name : out_names) {
+            if (tensorValues.count(out_name) == 0) {
+                runtimeError(n, diag::RuntimeInvalidState,
+                             "inference output tensor declaration has not executed: " + out_name);
                 return 1;
             }
-        }
-    }
-    if (modelIt == aiModels.end()) {
-        cout << "AI inference error: model=" << n->model_name << " runtime_backend=fallback reason=unknown_model" << endl;
-        return 1;
-    }
-
-    const bool use_v2 = in_names.size() > 1 || out_names.size() > 1 || [&]() {
-        if (!any_typed) return false;
-        const auto &in_rt = tensorValues.at(in_names[0]);
-        const auto &out_rt = tensorValues.at(out_names[0]);
-        return shorthand::ai::parseElementType(in_rt.element_type) != shorthand::ai::ElementType::Float32 ||
-               shorthand::ai::parseElementType(out_rt.element_type) != shorthand::ai::ElementType::Float32 ||
-               in_rt.total_elements > 65536 || out_rt.total_elements > 65536;
-    }();
-
-    if (use_v2) {
-        auto makeDesc = [&](const std::string &nm) -> short_tensor_desc_v2 {
-            RuntimeTensor &rt = tensorValues.at(nm);
-            short_tensor_desc_v2 desc{};
-            desc.name = nm.c_str();
-            const auto dt = shorthand::ai::parseElementType(rt.element_type);
-            desc.dtype = toRuntimeV2Dtype(dt);
-            desc.dims = rt.dims.data();
-            desc.rank = static_cast<int32_t>(rt.dims.size());
-            desc.element_count = rt.total_elements;
-            switch (dt) {
-                case shorthand::ai::ElementType::Float32: desc.data = rt.f32_data.data(); break;
-                case shorthand::ai::ElementType::Float64: desc.data = rt.f64_data.data(); break;
-                case shorthand::ai::ElementType::Float16: desc.data = rt.f16_data.data(); break;
-                case shorthand::ai::ElementType::Int32: desc.data = rt.i32_data.data(); break;
-                case shorthand::ai::ElementType::Int8: desc.data = rt.i8_data.data(); break;
-                default: desc.data = nullptr; break;
+            const auto &rt = tensorValues.at(out_name);
+            if (!shorthand::ai::isSupportedCpuElementType(rt.spec.element_type) ||
+                rt.total_elements > 16777216) {
+                all_cpu_supported = false;
             }
-            return desc;
-        };
-        std::vector<short_tensor_desc_v2> in_descs, out_descs;
-        in_descs.reserve(in_names.size());
-        out_descs.reserve(out_names.size());
-        for (const auto &nm : in_names) in_descs.push_back(makeDesc(nm));
-        for (const auto &nm : out_names) out_descs.push_back(makeDesc(nm));
-        std::string backend_pref;
-        for (std::size_t i = 0; i < modelIt->second.backend_preference.size(); ++i) {
-            if (i != 0) backend_pref += ",";
-            backend_pref += modelIt->second.backend_preference[i];
         }
-        const int status = short_ai_infer_v2(
-            modelIt->second.path.c_str(),
-            backend_pref.c_str(),
-            in_descs.data(),
-            static_cast<int32_t>(in_descs.size()),
-            out_descs.data(),
-            static_cast<int32_t>(out_descs.size()));
-        if (status != 0) {
+        if (!all_cpu_supported) {
+            auto makeDesc = [&](const std::string &nm) -> short_tensor_desc_v2 {
+                RuntimeTensor &rt = tensorValues.at(nm);
+                short_tensor_desc_v2 desc{};
+                desc.name = nm.c_str();
+                const auto dt = shorthand::ai::parseElementType(rt.element_type);
+                desc.dtype = toRuntimeV2Dtype(dt);
+                desc.dims = rt.dims.data();
+                desc.rank = static_cast<int32_t>(rt.dims.size());
+                desc.element_count = rt.total_elements;
+                switch (dt) {
+                    case shorthand::ai::ElementType::Float32: desc.data = rt.f32_data.data(); break;
+                    case shorthand::ai::ElementType::Float64: desc.data = rt.f64_data.data(); break;
+                    case shorthand::ai::ElementType::Float16: desc.data = rt.f16_data.data(); break;
+                    case shorthand::ai::ElementType::Int32: desc.data = rt.i32_data.data(); break;
+                    case shorthand::ai::ElementType::Int8: desc.data = rt.i8_data.data(); break;
+                    default: desc.data = nullptr; break;
+                }
+                return desc;
+            };
+            std::vector<short_tensor_desc_v2> in_descs, out_descs;
+            in_descs.reserve(in_names.size());
+            out_descs.reserve(out_names.size());
+            for (const auto &nm : in_names) in_descs.push_back(makeDesc(nm));
+            for (const auto &nm : out_names) out_descs.push_back(makeDesc(nm));
+            std::string backend_pref;
+            for (std::size_t i = 0; i < modelIt->second.backend_preference.size(); ++i) {
+                if (i != 0) backend_pref += ",";
+                backend_pref += modelIt->second.backend_preference[i];
+            }
+            const int status = short_ai_infer_v2(
+                modelIt->second.path.c_str(),
+                backend_pref.c_str(),
+                in_descs.data(),
+                static_cast<int32_t>(in_descs.size()),
+                out_descs.data(),
+                static_cast<int32_t>(out_descs.size()));
+            if (status != 0) {
+                runtimeError(n, diag::RuntimeInferenceFailure,
+                             "typed v2 inference failed with status " + std::to_string(status));
+                return 1;
+            }
+            return 0;
+        }
+        auto model = toModelSpec(modelIt->second);
+        model.allow_fallback = false;
+        model.inputs.clear();
+        std::vector<shorthand::ai::TensorBuffer> inputs;
+        inputs.reserve(in_names.size());
+        for (const auto &in_name : in_names) {
+            const auto &rt = tensorValues.at(in_name);
+            shorthand::ai::TensorBuffer buf;
+            buf.spec = rt.spec;
+            buf.f32_data = rt.f32_data;
+            buf.i8_data = rt.i8_data;
+            buf.u8_data = rt.u8_data;
+            buf.i32_data = rt.i32_data;
+            buf.i64_data = rt.i64_data;
+            buf.bool_data = rt.bool_data;
+            model.inputs.push_back(buf.spec);
+            inputs.push_back(std::move(buf));
+        }
+        model.outputs.clear();
+        for (const auto &out_name : out_names) {
+            model.outputs.push_back(tensorValues.at(out_name).spec);
+        }
+        if (model.inputs.size() == 1)
+            model.input = model.inputs[0];
+        if (model.outputs.size() == 1)
+            model.output = model.outputs[0];
+
+        shorthand::ai::AIRuntime runtime;
+        auto result = runtime.inferMulti(model, inputs);
+        if (result.status != shorthand::ai::InferenceStatus::Success ||
+            result.outputs.size() != out_names.size()) {
             runtimeError(n, diag::RuntimeInferenceFailure,
-                         "typed v2 inference failed with status " + std::to_string(status));
+                         "typed inference failed: " + result.reason);
             return 1;
+        }
+        // Validate all outputs before committing any output tensor
+        for (std::size_t i = 0; i < out_names.size(); ++i) {
+            const auto &expected = tensorValues.at(out_names[i]);
+            const auto &actual = result.outputs[i];
+            if (actual.spec.element_type != expected.spec.element_type ||
+                actual.elementCount() != static_cast<std::size_t>(expected.total_elements)) {
+                runtimeError(n, diag::RuntimeInferenceFailure,
+                             "typed inference output mismatch for tensor " + out_names[i]);
+                return 1;
+            }
+            if (actual.spec.element_type == shorthand::ai::ElementType::Float32 &&
+                !std::all_of(actual.f32_data.begin(), actual.f32_data.end(),
+                             [](float v) { return std::isfinite(v); })) {
+                runtimeError(n, diag::RuntimeInferenceFailure,
+                             "typed inference produced non-finite FP32 output for tensor " +
+                                 out_names[i]);
+                return 1;
+            }
+        }
+        for (std::size_t i = 0; i < out_names.size(); ++i) {
+            auto &dest = tensorValues.at(out_names[i]);
+            const auto &src = result.outputs[i];
+            dest.f32_data = src.f32_data;
+            dest.i8_data = src.i8_data;
+            dest.u8_data = src.u8_data;
+            dest.i32_data = src.i32_data;
+            dest.i64_data = src.i64_data;
+            dest.bool_data = src.bool_data;
         }
         return 0;
     }
 
+    if (modelIt == aiModels.end()) {
+        runtimeError(n, diag::RuntimeInvalidState,
+                     "AI inference failed for unknown model `" + n->model_name +
+                         "` (unknown_model): " + explainAIReason("unknown_model"));
+        return 1;
+    }
+
     auto tensorIt = aiTensors.find(n->input_name);
     if (tensorIt == aiTensors.end()) {
-        cout << "AI inference error: model=" << n->model_name << " runtime_backend=fallback reason=unknown_tensor" << endl;
+        runtimeError(n, diag::RuntimeInvalidState,
+                     "AI inference failed for model `" + n->model_name + "` with unknown tensor `" +
+                         n->input_name +
+                         "` (unknown_tensor): " + explainAIReason("unknown_tensor"));
         return 1;
     }
     auto model = toModelSpec(modelIt->second);
-    if (any_typed) { model.precision = "float32"; model.allow_fallback = false; }
     shorthand::ai::TensorBuffer input;
     input.spec.name = tensorIt->second.name;
     input.spec.element_type = shorthand::ai::parseElementType(tensorIt->second.element_type);
     input.spec.shape = shorthand::ai::parseShapeCsv(tensorIt->second.shape_csv);
     input.spec.element_count = shorthand::ai::productOfShape(input.spec.shape);
-    if (any_typed) input.f32_data = tensorValues.at(n->input_name).f32_data;
-    else input.f32_data.assign(input.spec.element_count, 0.0f);
+    input.f32_data.assign(input.spec.element_count, 0.0f);
+    cerr << "warning: untyped `infer` for model `" << n->model_name
+         << "` is using zero-filled placeholder input tensor `" << n->input_name << "` ("
+         << input.spec.element_count
+         << " elements); initialize and access typed tensors to pass real input values.\n";
     shorthand::ai::AIRuntime runtime;
     auto result = runtime.infer(model, input);
-    if (any_typed) {
-        if (result.status != shorthand::ai::InferenceStatus::Success ||
-            result.output_f32.size() != tensorValues.at(n->output_name).f32_data.size() ||
-            !std::all_of(result.output_f32.begin(), result.output_f32.end(), [](float v) { return std::isfinite(v); })) {
-            runtimeError(n, diag::RuntimeInferenceFailure, "typed inference failed: " + result.reason);
-            return 1;
-        }
-        tensorValues.at(n->output_name).f32_data = result.output_f32;
-        return 0;
-    }
     if (result.status == shorthand::ai::InferenceStatus::Success) {
         cout << "AI inference success: model=" << n->model_name
              << " runtime_backend=" << result.backend_name
              << " provider=" << result.provider_name
              << " outputs=" << result.output_f32.size() << endl;
+        cerr << "note: untyped `infer` discarded " << result.output_f32.size()
+             << " output element(s) for `" << n->output_name << "`; declare and access `"
+             << n->output_name << "` as a typed tensor to inspect output values.\n";
     } else if (result.backend == shorthand::ai::BackendKind::Fallback ||
                result.status == shorthand::ai::InferenceStatus::NotExecuted) {
         cout << "AI inference fallback: model=" << n->model_name
              << " runtime_backend=fallback inference_status="
              << shorthand::ai::inferenceStatusToString(result.status)
              << " reason=" << result.reason << endl;
+        cout << "AI inference guidance: " << explainAIReason(result.reason) << endl;
     } else {
-        cout << "AI inference error: model=" << n->model_name
-             << " runtime_backend=" << result.backend_name
-             << " reason=" << result.reason << endl;
+        runtimeError(n, diag::RuntimeInferenceFailure,
+                     "AI inference failed for model `" + n->model_name + "` on backend `" +
+                         result.backend_name + "` (" + result.reason +
+                         "): " + explainAIReason(result.reason));
+        return 1;
+    }
+    return 0;
+}
+
+int Interpreter::visit(AST_LOAD_TENSOR_STATEMENT *n) {
+    auto valuesIt = tensorValues.find(n->tensor_name);
+    if (valuesIt == tensorValues.end()) {
+        runtimeError(n, diag::RuntimeInvalidState, "tensor declaration has not executed");
+        return 1;
+    }
+    const RuntimeValue path_val = evaluate(n->path_expr);
+    if (runtime_failed)
+        return 1;
+    std::string format;
+    if (n->format_expr) {
+        const RuntimeValue fmt_val = evaluate(n->format_expr);
+        if (runtime_failed)
+            return 1;
+        format = fmt_val.string_value;
+    }
+    if (valuesIt->second.spec.element_type != shorthand::ai::ElementType::Float32) {
+        runtimeError(n, diag::RuntimeInvalidState,
+                     "load_tensor currently requires a float32 tensor");
+        return 1;
+    }
+    std::string error;
+    if (!shorthand::runtime::loadTensorF32File(path_val.string_value, format,
+                                               valuesIt->second.f32_data.data(),
+                                               valuesIt->second.f32_data.size(), error)) {
+        runtimeError(n, diag::RuntimeInvalidState, error);
+        return 1;
     }
     return 0;
 }

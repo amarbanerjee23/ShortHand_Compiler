@@ -10,6 +10,7 @@ include(CMakePackageConfigHelpers)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 option(SHORTHAND_ENABLE_ONNXRUNTIME "Enable ONNX Runtime backend" OFF)
+option(SHORTHAND_AUTO_FETCH_ONNXRUNTIME "Auto-provision pinned ONNX Runtime CPU SDK when SHORTHAND_ENABLE_ONNXRUNTIME is ON and ONNXRUNTIME_ROOT is empty" ON)
 option(SHORTHAND_ENABLE_TENSORRT "Enable TensorRT backend" OFF)
 option(SHORTHAND_ENABLE_OPENVINO "Enable OpenVINO backend" OFF)
 option(SHORTHAND_ENABLE_LIBTORCH "Enable LibTorch backend" OFF)
@@ -43,6 +44,60 @@ function(shorthand_optional name enabled root outvar)
     set(${outvar} 0 PARENT_SCOPE)
   endif()
 endfunction()
+if(SHORTHAND_ENABLE_ONNXRUNTIME AND ONNXRUNTIME_ROOT STREQUAL "")
+  if(DEFINED ENV{ONNXRUNTIME_ROOT} AND NOT "$ENV{ONNXRUNTIME_ROOT}" STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{ONNXRUNTIME_ROOT}" ONNXRUNTIME_ROOT)
+  elseif(SHORTHAND_AUTO_FETCH_ONNXRUNTIME)
+    if(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{XDG_CACHE_HOME}/shorthand/onnxruntime-1.30.0" _shorthand_ort_cache)
+    elseif(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{HOME}/.cache/shorthand/onnxruntime-1.30.0" _shorthand_ort_cache)
+    elseif(DEFINED ENV{USERPROFILE} AND NOT "$ENV{USERPROFILE}" STREQUAL "")
+      file(TO_CMAKE_PATH "$ENV{USERPROFILE}/.cache/shorthand/onnxruntime-1.30.0" _shorthand_ort_cache)
+    else()
+      set(_shorthand_ort_cache "${CMAKE_BINARY_DIR}/onnxruntime-1.30.0")
+    endif()
+
+    if(WIN32)
+      set(_shorthand_ort_lib "${_shorthand_ort_cache}/lib/onnxruntime.dll")
+    elseif(APPLE)
+      set(_shorthand_ort_lib "${_shorthand_ort_cache}/lib/libonnxruntime.dylib")
+    else()
+      set(_shorthand_ort_lib "${_shorthand_ort_cache}/lib/libonnxruntime.so")
+    endif()
+
+    if(EXISTS "${_shorthand_ort_cache}/include/onnxruntime_cxx_api.h"
+       AND EXISTS "${_shorthand_ort_cache}/LICENSE"
+       AND EXISTS "${_shorthand_ort_cache}/ThirdPartyNotices.txt"
+       AND EXISTS "${_shorthand_ort_cache}/VERSION_NUMBER"
+       AND EXISTS "${_shorthand_ort_lib}")
+      message(STATUS "Reusing cached ONNX Runtime CPU SDK at ${_shorthand_ort_cache}")
+      set(ONNXRUNTIME_ROOT "${_shorthand_ort_cache}")
+    else()
+      find_program(_SHORTHAND_BASH_FOR_ORT bash)
+      if(_SHORTHAND_BASH_FOR_ORT)
+        message(STATUS "Auto-provisioning pinned ONNX Runtime CPU SDK at ${_shorthand_ort_cache}")
+        execute_process(
+          COMMAND "${_SHORTHAND_BASH_FOR_ORT}"
+                  "${CMAKE_CURRENT_SOURCE_DIR}/scripts/install_ci_onnxruntime_cpu.sh"
+                  "${_shorthand_ort_cache}"
+          RESULT_VARIABLE _shorthand_ort_fetch_rc
+        )
+        if(_shorthand_ort_fetch_rc EQUAL 0)
+          set(ONNXRUNTIME_ROOT "${_shorthand_ort_cache}")
+        elseif(SHORTHAND_STRICT_OPTIONAL_BACKENDS)
+          message(FATAL_ERROR "Failed to auto-provision ONNX Runtime CPU SDK (exit code ${_shorthand_ort_fetch_rc})")
+        else()
+          message(WARNING "Failed to auto-provision ONNX Runtime CPU SDK (exit code ${_shorthand_ort_fetch_rc}); building unavailable stub")
+        endif()
+      elseif(SHORTHAND_STRICT_OPTIONAL_BACKENDS)
+        message(FATAL_ERROR "bash is required to auto-provision ONNX Runtime CPU SDK")
+      else()
+        message(WARNING "bash not found; cannot auto-provision ONNX Runtime CPU SDK, building unavailable stub")
+      endif()
+    endif()
+  endif()
+endif()
 shorthand_optional("ONNX Runtime" SHORTHAND_ENABLE_ONNXRUNTIME "${ONNXRUNTIME_ROOT}" SHORTHAND_HAS_ONNXRUNTIME)
 if(SHORTHAND_HAS_ONNXRUNTIME)
   include(cmake/ShortHandOnnxRuntime.cmake)
@@ -149,8 +204,8 @@ set(SHORTHAND_AI_RUNTIME_SOURCES
   ${SRC_DIR}/ai_runtime/backends/LlamaCppBackend.cpp
 )
 
-set(SHORTHAND_RUNTIME_ABI_VERSION "1.0.0")
-set(SHORTHAND_RUNTIME_API_VERSION "1.0.0")
+set(SHORTHAND_RUNTIME_ABI_VERSION "1.1.0")
+set(SHORTHAND_RUNTIME_API_VERSION "1.1.0")
 set(SHORTHAND_RUNTIME_ABI_VERSION_MAJOR 1)
 set(SHORTHAND_AI_BRIDGE_CONTRACT_VERSION "shorthand.runtime.ai_runtime_execution_adapter.v1")
 set(SHORTHAND_CORE_FFI_ABI_VERSION "1.0.0")
@@ -181,7 +236,10 @@ set(SHORTHAND_RUNTIME_ABI_RENAMES
   short_greenai_record_measurement=shimpl_greenai_record_measurement
   short_ai_infer=shimpl_ai_infer
   short_ai_infer_f32=shimpl_ai_infer_f32
+  short_ai_prepare_handle=shimpl_ai_prepare_handle
+  short_ai_infer_f32_handle=shimpl_ai_infer_f32_handle
   short_ai_infer_legacy=shimpl_ai_infer_legacy
+  shorthand_ai_infer_typed=shimpl_ai_infer_typed
 )
 set_source_files_properties(
   ${SRC_DIR}/runtime/ShorthandRuntime.cpp
@@ -191,6 +249,7 @@ set_source_files_properties(
 set(SHORTHAND_RUNTIME_SOURCES
   ${SRC_DIR}/runtime/ShorthandRuntime.cpp
   ${SRC_DIR}/runtime/RuntimeThreadSafeFacade.cpp
+  ${SRC_DIR}/runtime/TensorLoader.cpp
 )
 set(SHORTHAND_AI_BRIDGE_SOURCES
   ${SRC_DIR}/runtime/AIRuntimeBridgeAdapter.cpp
@@ -337,10 +396,13 @@ if(SHORTHAND_HAS_ONNXRUNTIME)
     target_sources(${runtime_target} PRIVATE ${SHORTHAND_AI_RUNTIME_SOURCES} ${SRC_DIR}/runtime/AIRuntimeBridgeAdapter.cpp
       ${SRC_DIR}/module/Sha256.cpp)
     target_compile_definitions(${runtime_target} PRIVATE SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE=1
-      SHORTHAND_HAS_ONNXRUNTIME=1 SHORTHAND_HAS_TENSORRT=0 SHORTHAND_HAS_OPENVINO=0
+      SHORTHAND_HAS_ONNXRUNTIME=1 SHORTHAND_HAS_TENSORRT=0 SHORTHAND_HAS_OPENVINO=${SHORTHAND_HAS_OPENVINO}
       SHORTHAND_HAS_LIBTORCH=0 SHORTHAND_HAS_LLAMACPP=0 SHORTHAND_HAS_OPENBLAS=0 SHORTHAND_HAS_EIGEN=0)
     target_include_directories(${runtime_target} PRIVATE "${ONNXRUNTIME_ROOT}/include")
     target_link_libraries(${runtime_target} PUBLIC ShortHand::OnnxRuntime)
+    if(SHORTHAND_HAS_OPENVINO)
+      target_include_directories(${runtime_target} PRIVATE "${OPENVINO_ROOT}/include")
+    endif()
   endforeach()
 elseif(SHORTHAND_BUILD_RUNTIME_PHASE_PROFILE)
   message(FATAL_ERROR "Runtime phase profiling requires the real ONNX Runtime SDK")
@@ -363,6 +425,7 @@ add_executable(short_hand
   ${SRC_DIR}/visitors/SemanticAnalyzer.cpp
   ${SRC_DIR}/visitors/Diagnostics.cpp
   ${SRC_DIR}/evidence/EvidenceEmitter.cpp
+  ${SRC_DIR}/runtime/TensorLoader.cpp
   ${SHORTHAND_AI_RUNTIME_SOURCES}
 )
 add_dependencies(short_hand shorthand_runtime_source_lowering)
@@ -438,6 +501,7 @@ add_executable(shorthand_ai_qualify
   ${SRC_DIR}/ai_runtime/energy/EnergyMeasurement.cpp
   ${SRC_DIR}/ai_runtime/energy/PowercapEnergyCollector.cpp
   ${SRC_DIR}/ai_runtime/energy/ExternalMeterCollector.cpp
+  ${SRC_DIR}/ai_runtime/energy/NvmlEnergyCollector.cpp
   ${SRC_DIR}/ai_runtime/training/TrainingQualification.cpp
   ${SHORTHAND_AI_RUNTIME_SOURCES}
   ${SRC_DIR}/module/Sha256.cpp
@@ -449,15 +513,21 @@ execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOU
 target_compile_features(shorthand_ai_qualify PRIVATE cxx_std_17)
 target_compile_definitions(shorthand_ai_qualify PRIVATE SHORTHAND_C3ECO_ASSESS_LIBRARY
   SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME}
+  SHORTHAND_HAS_OPENVINO=${SHORTHAND_HAS_OPENVINO}
   SHORTHAND_QUALIFICATION_REVISION="${SHORTHAND_QUALIFICATION_REVISION}")
-target_link_libraries(shorthand_ai_qualify PRIVATE Threads::Threads)
+target_link_libraries(shorthand_ai_qualify PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 if(SHORTHAND_HAS_ONNXRUNTIME)
   target_include_directories(shorthand_ai_qualify PRIVATE ${ONNXRUNTIME_ROOT}/include)
   target_link_libraries(shorthand_ai_qualify PRIVATE ShortHand::OnnxRuntime)
 endif()
+if(SHORTHAND_HAS_OPENVINO)
+  target_include_directories(shorthand_ai_qualify PRIVATE ${OPENVINO_ROOT}/include)
+endif()
 
 
-if(DEFINED ENV{ONNXRUNTIME_ROOT})
+if(SHORTHAND_HAS_ONNXRUNTIME)
+  message(STATUS "ONNX Runtime root: ${ONNXRUNTIME_ROOT}")
+elseif(DEFINED ENV{ONNXRUNTIME_ROOT})
   message(STATUS "ONNX Runtime root: $ENV{ONNXRUNTIME_ROOT}")
 else()
   message(STATUS "ONNXRUNTIME_ROOT not set; optional AI runtime integration is not built by CMake")
@@ -623,7 +693,10 @@ if(SHORTHAND_BUILD_TESTING)
     NAME production_truth_traceability
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_production_truth.sh
   )
-  set_tests_properties(production_truth_traceability PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(production_truth_traceability PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_C3ECO_ASSESS_BIN=$<TARGET_FILE:shorthand_c3eco_assess>;SHORTHAND_C3ECO_AUDIT_BIN=$<TARGET_FILE:shorthand_c3eco_audit>"
+  )
 
   add_test(
     NAME production_truth_negative
@@ -667,7 +740,10 @@ if(SHORTHAND_BUILD_TESTING)
     NAME green_ai_tool_tests
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/green_ai/test_green_ai_tool.sh
   )
-  set_tests_properties(green_ai_tool_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(green_ai_tool_tests PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    ENVIRONMENT "SHORTHAND_GREEN_AI_TOOL_BIN=$<TARGET_FILE:green_ai_tool>"
+  )
 
   add_test(
     NAME c3eco_language_blocks
@@ -720,9 +796,17 @@ if(SHORTHAND_BUILD_TESTING)
 
   add_test(NAME ai_cpu_energy_qualification
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_ai_energy_qualification.sh)
+  set(_shorthand_ai_energy_env
+    "SHORTHAND_AI_QUALIFY_BIN=$<TARGET_FILE:shorthand_ai_qualify>"
+    "SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>"
+    "SHORTHAND_AI_ENERGY_REQUIRE_ONNX=${SHORTHAND_HAS_ONNXRUNTIME}"
+  )
+  if(SHORTHAND_HAS_ONNXRUNTIME)
+    list(APPEND _shorthand_ai_energy_env "ONNXRUNTIME_ROOT=${ONNXRUNTIME_ROOT}")
+  endif()
   set_tests_properties(ai_cpu_energy_qualification PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    ENVIRONMENT "SHORTHAND_AI_QUALIFY_BIN=$<TARGET_FILE:shorthand_ai_qualify>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_AI_ENERGY_REQUIRE_ONNX=${SHORTHAND_HAS_ONNXRUNTIME}")
+    ENVIRONMENT "${_shorthand_ai_energy_env}")
   set_tests_properties(c3eco_auditor_bundle PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_C3ECO_AUDIT_BIN=$<TARGET_FILE:shorthand_c3eco_audit>"
@@ -766,6 +850,15 @@ if(SHORTHAND_BUILD_TESTING)
     ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
   )
 
+  add_test(
+    NAME target_isa_and_metadata
+    COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_comprehensive/test_target_isa_and_metadata.sh
+  )
+  set_tests_properties(target_isa_and_metadata PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
+  )
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(
@@ -775,6 +868,42 @@ if(SHORTHAND_BUILD_TESTING)
     set_tests_properties(language_differential_fuzzer PROPERTIES
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
       ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
+    )
+
+    if(SHORTHAND_HAS_ONNXRUNTIME)
+      add_test(
+        NAME large_tensors_and_bulk_loader
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/test_large_tensors_and_bulk_loader.py
+                ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${ONNXRUNTIME_ROOT}
+      )
+    else()
+      add_test(
+        NAME large_tensors_and_bulk_loader
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/test_large_tensors_and_bulk_loader.py
+                ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}
+      )
+    endif()
+    set_tests_properties(large_tensors_and_bulk_loader PROPERTIES
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+  endif()
+
+  if(SHORTHAND_HAS_ONNXRUNTIME)
+    add_executable(test_onnx_dynamic_shapes
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/ai_runtime/test_onnx_dynamic_shapes.cpp
+      ${SHORTHAND_AI_RUNTIME_SOURCES}
+    )
+    target_compile_features(test_onnx_dynamic_shapes PRIVATE cxx_std_17)
+    target_include_directories(test_onnx_dynamic_shapes PRIVATE ${SRC_DIR} ${ONNXRUNTIME_ROOT}/include)
+    target_compile_definitions(test_onnx_dynamic_shapes PRIVATE SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME})
+    target_link_libraries(test_onnx_dynamic_shapes PRIVATE shorthand_runtime ShortHand::OnnxRuntime Threads::Threads)
+    add_test(
+      NAME onnx_dynamic_shapes
+      COMMAND $<TARGET_FILE:test_onnx_dynamic_shapes>
+    )
+    set_tests_properties(onnx_dynamic_shapes PROPERTIES
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+      ENVIRONMENT "LD_LIBRARY_PATH=${ONNXRUNTIME_ROOT}/lib:$ENV{LD_LIBRARY_PATH}"
     )
   endif()
 

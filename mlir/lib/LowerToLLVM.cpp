@@ -20,6 +20,7 @@
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/Passes.h"
 #include "mlir/IR/Verifier.h"
+#include <cctype>
 #include <iomanip>
 #include <sstream>
 
@@ -27,6 +28,81 @@ using namespace mlir;
 namespace shorthand::lowering {
 namespace {
 std::string number(double value) { std::ostringstream s; s<<std::setprecision(17)<<value; return s.str(); }
+std::string jsonEscape(StringRef value) {
+    std::string out;
+    out.reserve(value.size() + 8);
+    for (unsigned char c : value) {
+        if (c == '"' || c == '\\') {
+            out.push_back('\\');
+            out.push_back(static_cast<char>(c));
+        } else if (c == '\n')
+            out += "\\n";
+        else if (c == '\r')
+            out += "\\r";
+        else if (c == '\t')
+            out += "\\t";
+        else if (c >= 32 && c != 127)
+            out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+std::string resolveContractPolicy(ir::GreenAIContractOp contract) {
+    std::string raw;
+    if (auto attr = contract->getAttrOfType<StringAttr>("policy"))
+        raw = attr.str();
+    else {
+        const std::string mode = contract.getEvidence().getClaimsMode().str();
+        const auto pos = mode.find("policy=");
+        if (pos != std::string::npos) {
+            const auto end = mode.find(';', pos + 7);
+            raw = mode.substr(pos + 7,
+                              end == std::string::npos ? std::string::npos : end - (pos + 7));
+        }
+    }
+    std::string upper;
+    for (unsigned char c : raw)
+        upper.push_back(static_cast<char>(std::toupper(c)));
+    if (upper == "FAST" || upper == "BALANCED" || upper == "ECO")
+        return upper;
+    return "ECO";
+}
+std::string buildContractClaimsDirective(ir::GreenAIContractOp contract) {
+    std::string directive = contract.getEvidence().getClaimsMode().str();
+    directive += ";energy_budget_j=" + number(contract.getEnergyBudgetJ().convertToDouble());
+    directive +=
+        ";carbon_budget_gco2e=" + number(contract.getCarbonBudgetGco2e().convertToDouble());
+    directive += ";quality_guardrail=" + contract.getQualityGuardrail().str();
+    directive += ";policy=" + resolveContractPolicy(contract);
+    return directive;
+}
+std::string buildExecutionPlanArtifactJson(ir::GreenAIContractOp contract) {
+    auto evidence = contract.getEvidence();
+    std::ostringstream out;
+    out << "{\"schema\":\"shorthand.energy.execution_plan.v1\"" << ",\"workload\":\""
+        << jsonEscape(contract.getSymName()) << "\"" << ",\"functional_unit\":\""
+        << jsonEscape(contract.getFunctionalUnit()) << "\"" << ",\"success_criteria\":\""
+        << jsonEscape(contract.getSuccessCriteria()) << "\"" << ",\"quality_guardrail\":\""
+        << jsonEscape(contract.getQualityGuardrail()) << "\"" << ",\"policy\":\""
+        << resolveContractPolicy(contract) << "\""
+        << ",\"energy_budget_j\":" << number(contract.getEnergyBudgetJ().convertToDouble())
+        << ",\"carbon_budget_gco2e\":" << number(contract.getCarbonBudgetGco2e().convertToDouble())
+        << ",\"carbon_factor_gco2e_per_kwh\":"
+        << number(contract.getCarbonFactor().convertToDouble()) << ",\"measurement_quality\":\""
+        << jsonEscape(evidence.getMeasurementQuality()) << "\"" << ",\"data_quality\":\""
+        << jsonEscape(evidence.getDataQuality()) << "\"" << ",\"claims_mode\":\""
+        << jsonEscape(evidence.getClaimsMode()) << "\"" << ",\"boundary\":[";
+    bool first = true;
+    for (auto part : contract.getBoundary()) {
+        if (!first)
+            out << ",";
+        first = false;
+        out << "\"" << jsonEscape(cast<StringAttr>(part).str()) << "\"";
+    }
+    out << "]" << ",\"comparative_energy_claim\":false"
+        << ",\"fallback_candidate_id\":\"cpu_fp32_baseline\""
+        << ",\"fallback_reason\":\"physical_energy_telemetry_pending_runtime_qualification\"}";
+    return out.str();
+}
 void failIf(ConversionPatternRewriter &r,CodeBuilder &c,Value condition,StringRef reason,StringRef code="SHD7030") {
     Block *current=r.getInsertionBlock();
     Block *next=r.splitBlock(current,r.getInsertionPoint());
@@ -48,9 +124,22 @@ struct TensorPattern:OpConversionPattern<ir::TensorOp> {
         auto type=cast<RankedTensorType>(op.getResult().getType());
         auto dense=dyn_cast<DenseElementsAttr>(op.getValue());
         if(!dense) return op.emitOpError("LLVM lowering requires dense initialized tensor data");
-        if(type.getNumElements()>65536) return op.emitOpError("LLVM lowering supports at most 65536 static tensor elements");
+        auto module = op->getParentOfType<ModuleOp>();
         auto flat=dense.reshape(RankedTensorType::get({type.getNumElements()},type.getElementType()));
-        r.replaceOpWithNewOp<LLVM::ConstantOp>(op,getTypeConverter()->convertType(type),flat);
+        auto arrayType = LLVM::LLVMArrayType::get(type.getElementType(), type.getNumElements());
+        LLVM::GlobalOp global;
+        {
+            OpBuilder::InsertionGuard guard(r);
+            unsigned index = 0;
+            std::string name;
+            do {
+                name = ("__sh_const_tensor_" + llvm::Twine(index++)).str();
+            } while (module.lookupSymbol(name));
+            r.setInsertionPointToStart(module.getBody());
+            global = r.create<LLVM::GlobalOp>(op.getLoc(), arrayType, true, LLVM::Linkage::Private,
+                                              name, flat);
+        }
+        r.replaceOpWithNewOp<LLVM::AddressOfOp>(op, global);
         return success();
     }
 };
@@ -68,14 +157,31 @@ struct InferPattern:OpConversionPattern<ir::InferOp> {
         if(!model) return op.emitOpError("model symbol is unresolved");
         auto signature=cast<ir::ModelType>(model.getSignature());
         auto input=signature.getInput(),output=signature.getOutput();
-        if(!input.getElementType().isF32()||!output.getElementType().isF32()) return op.emitOpError("runtime inference lowering requires float32 tensors");
-        if(input.getNumElements()>65536||output.getNumElements()>65536) return op.emitOpError("runtime lowering supports at most 65536 elements per tensor");
+        if (!input.getElementType().isF32() || !output.getElementType().isF32())
+            return op.emitOpError("runtime inference lowering requires float32 tensors");
         auto module=op->getParentOfType<ModuleOp>(); CodeBuilder c{r,module,op.getLoc()};
-        auto inputType=getTypeConverter()->convertType(input),outputType=getTypeConverter()->convertType(output);
-        Value inputBuffer=c.slot(inputType),outputBuffer=c.slot(outputType);
-        r.create<LLVM::StoreOp>(c.loc,adapt.getInput(),inputBuffer);
+        auto outputArrayType =
+            LLVM::LLVMArrayType::get(output.getElementType(), output.getNumElements());
+        LLVM::GlobalOp outputGlobal;
+        {
+            OpBuilder::InsertionGuard guard(r);
+            unsigned index = 0;
+            std::string name;
+            do {
+                name = ("__sh_infer_out_" + llvm::Twine(index++)).str();
+            } while (module.lookupSymbol(name));
+            r.setInsertionPointToEnd(module.getBody());
+            outputGlobal = r.create<LLVM::GlobalOp>(c.loc, outputArrayType, false,
+                                                    LLVM::Linkage::Internal, name, Attribute());
+            auto *entry = new Block;
+            outputGlobal.getInitializerRegion().push_back(entry);
+            r.setInsertionPointToStart(entry);
+            r.create<LLVM::ReturnOp>(c.loc, r.create<LLVM::ZeroOp>(c.loc, outputArrayType));
+        }
+        Value inputBuffer = adapt.getInput();
+        Value outputBuffer = r.create<LLVM::AddressOfOp>(c.loc, outputGlobal);
         inferTensorBuffers(c,model,inputBuffer,outputBuffer,[&](Value bad,StringRef reason){failIf(r,c,bad,reason);});
-        r.replaceOpWithNewOp<LLVM::LoadOp>(op,outputType,outputBuffer);
+        r.replaceOp(op, outputBuffer);
         return success();
     }
 };
@@ -87,8 +193,12 @@ struct MeasurePattern:OpConversionPattern<ir::GreenAIMeasureOp> {
         CodeBuilder c{r,op->getParentOfType<ModuleOp>(),op.getLoc()};
         std::string boundary; for(auto part:contract.getBoundary()) { if(!boundary.empty()) boundary+=','; boundary+=cast<StringAttr>(part).str(); }
         auto evidence=contract.getEvidence();
-        auto status=callStrings(c,"short_greenai_register_contract",{contract.getSymName().str(),contract.getFunctionalUnit().str(),contract.getSuccessCriteria().str(),boundary,
-            evidence.getMeasurementQuality().str(),evidence.getDataQuality().str(),number(contract.getCarbonFactor().convertToDouble()),evidence.getClaimsMode().str()});
+        auto status = callStrings(
+            c, "short_greenai_register_contract",
+            {contract.getSymName().str(), contract.getFunctionalUnit().str(),
+             contract.getSuccessCriteria().str(), boundary, evidence.getMeasurementQuality().str(),
+             evidence.getDataQuality().str(), number(contract.getCarbonFactor().convertToDouble()),
+             buildContractClaimsDirective(contract)});
         checkStatus(r,c,status,"contract registration failed");
         status=callStrings(c,"short_greenai_record_measurement",{contract.getSymName().str(),op.getBackend().getName().str(),std::to_string(op.getInferencesAttr().getInt()),
             number(op.getWatts().convertToDouble()),number(op.getSeconds().convertToDouble())});
@@ -192,16 +302,31 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
             return success();
         };
         const bool windows=targetTriple(module).isOSWindows();
-        SmallVector<Type> modelArgs(8,ptr),tensorArgs(5,ptr),contractArgs(8,ptr),measureArgs(5,ptr);
-        if(failed(check("short_ai_register_model",b.getI32Type(),modelArgs))||failed(check("short_ai_register_tensor",b.getI32Type(),tensorArgs))||
-           failed(check("short_greenai_register_contract",b.getI32Type(),contractArgs))||failed(check("short_greenai_record_measurement",b.getI32Type(),measureArgs))||
-           failed(check("short_ai_infer_f32",b.getI32Type(),{ptr,ptr,ptr,b.getI32Type(),ptr,ptr,b.getI32Type(),ptr}))||
-           failed(check("short_ai_infer_v2",b.getI32Type(),{ptr,ptr,ptr,b.getI32Type(),ptr,b.getI32Type()}))||
-           failed(check(windows?"_write":"write",b.getIntegerType(windows?32:64),{b.getI32Type(),ptr,b.getIntegerType(windows?32:64)}))||failed(check("exit",LLVM::LLVMVoidType::get(ctx),{b.getI32Type()}))) { signalPassFailure(); return; }
+        SmallVector<Type> modelArgs(8, ptr), tensorArgs(5, ptr), contractArgs(8, ptr),
+            measureArgs(5, ptr), prepareArgs(4, ptr);
+        if (failed(check("short_ai_register_model", b.getI32Type(), modelArgs)) ||
+            failed(check("short_ai_register_tensor", b.getI32Type(), tensorArgs)) ||
+            failed(check("short_greenai_register_contract", b.getI32Type(), contractArgs)) ||
+            failed(check("short_greenai_record_measurement", b.getI32Type(), measureArgs)) ||
+            failed(check("short_ai_infer_f32", b.getI32Type(),
+                         {ptr, ptr, ptr, b.getI32Type(), ptr, ptr, b.getI32Type(), ptr})) ||
+            failed(check("short_ai_infer_v2", b.getI32Type(),
+                         {ptr, ptr, ptr, b.getI32Type(), ptr, b.getI32Type()})) ||
+            failed(check("short_ai_prepare_handle", b.getI32Type(), prepareArgs)) ||
+            failed(check("short_ai_infer_f32_handle", b.getI32Type(),
+                         {ptr, ptr, b.getI32Type(), ptr, b.getI32Type(), ptr})) ||
+            failed(check(windows ? "_write" : "write", b.getIntegerType(windows ? 32 : 64),
+                         {b.getI32Type(), ptr, b.getIntegerType(windows ? 32 : 64)})) ||
+            failed(check("exit", LLVM::LLVMVoidType::get(ctx), {b.getI32Type()}))) {
+            signalPassFailure();
+            return;
+        }
         LLVMTypeConverter converter(ctx);
-        converter.addConversion([&](RankedTensorType type)->Type {
-            if(!type.hasStaticShape()||type.getRank()==0||type.getEncoding()||type.getNumElements()<=0||type.getNumElements()>65536) return {};
-            return LLVM::LLVMArrayType::get(type.getElementType(),type.getNumElements());
+        converter.addConversion([&](RankedTensorType type) -> Type {
+            if (!type.hasStaticShape() || type.getRank() == 0 || type.getEncoding() ||
+                type.getNumElements() <= 0)
+                return {};
+            return LLVM::LLVMPointerType::get(ctx);
         });
         converter.addConversion([&](ir::CompositeType type)->Type { return LLVM::LLVMStructType::getLiteral(ctx,compositeFields(type)); });
         RewritePatternSet patterns(ctx);
@@ -220,11 +345,19 @@ struct LowerPass:PassWrapper<LowerPass,OperationPass<ModuleOp>> {
         });
         target.addIllegalDialect<ir::ShortHandDialect,memref::MemRefDialect,arith::ArithDialect,cf::ControlFlowDialect>(); target.addIllegalOp<UnrealizedConversionCastOp>();
         if(failed(applyFullConversion(module,target,std::move(patterns)))) { signalPassFailure(); return; }
+        finalizeModuleInit(module);
         SmallVector<Operation *> declarations;
         module.walk([&](Operation *op) { if(isa<ir::ModelOp,ir::GreenAIContractOp>(op)) declarations.push_back(op); });
         for(auto *op:declarations) {
             b.setInsertionPoint(op); CodeBuilder c{b,module,op->getLoc()}; std::string text; llvm::raw_string_ostream stream(text); op->print(stream);
-            auto global=c.stringGlobal(text,"__sh_declaration_"); global.setSectionAttr(b.getStringAttr(metadataSection(module))); op->erase();
+            auto global = c.stringGlobal(text, "__sh_declaration_");
+            global.setSectionAttr(b.getStringAttr(metadataSection(module)));
+            if (auto contract = dyn_cast<ir::GreenAIContractOp>(op)) {
+                auto planGlobal =
+                    c.stringGlobal(buildExecutionPlanArtifactJson(contract), "__sh_energy_plan_");
+                planGlobal.setSectionAttr(b.getStringAttr(metadataSection(module)));
+            }
+            op->erase();
         }
         SmallVector<LLVM::GlobalOp> metadata;
         for(auto global:module.getOps<LLVM::GlobalOp>()) if(global.getSection().value_or("")==metadataSection(module)) metadata.push_back(global);
