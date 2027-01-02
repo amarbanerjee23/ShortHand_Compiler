@@ -1,12 +1,12 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+Comparison base: `72c1dd0e9efe693aefc255d8546657e7c250d129`
 
 ## Current PR evidence
 
 ### Portable platform layer for AI runtime and qualification
 
-This change introduces a header-only cross-platform host probe adapter (`Compiler_new_ws/Short_Hand/src/ai_runtime/PlatformProbe.h`) and wires it into CPU backend qualification, hardware discovery, peak memory enforcement, and energy collectors so CPU inference (`BackendKind::OnnxRuntimeCPU`) and pure-CPU AOT kernels (`sh_aot_v1_prepare`) qualify by default across Linux, macOS, and Windows on `x64` and `arm64`, with route-cache invalidation on `SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE` changes, CRLF normalization for external meter CSVs, and explicit `powercap_unsupported_platform` reporting on non-Linux hosts. The branch is merged with the latest `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`).
+This change introduces a header-only cross-platform host probe adapter (`Compiler_new_ws/Short_Hand/src/ai_runtime/PlatformProbe.h`) and wires it into CPU backend qualification, hardware discovery, peak memory enforcement, and energy collectors so CPU inference (`BackendKind::OnnxRuntimeCPU`) and pure-CPU AOT kernels (`sh_aot_v1_prepare`) qualify by default across Linux, macOS, and Windows on `x64` and `arm64`, with route-cache invalidation on `SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE` changes, CRLF normalization for external meter CSVs, and explicit `powercap_unsupported_platform` reporting on non-Linux hosts. The branch is merged with the latest `master` (`72c1dd0e9efe693aefc255d8546657e7c250d129`).
 
 No new physical latency, energy, or power measurements are added by this change (`physical_energy_measured: false`, `claim_authorized: false`, `production_claim: false`). Unverified GPU, TPU, and NPU backends remain fail-closed and excluded from production qualification.
 
@@ -18,10 +18,35 @@ bash tests/integration/test_hardware_capability_routing.sh
 bash scripts/check_ai_energy_qualification.sh
 python3 -m unittest tests/packaging/test_cpu_release_candidates.py -v
 python3 scripts/test_pr_benchmark_report.py
-python3 scripts/check_pr_benchmark_report.py --base 681b90de7dbc51af4ea8295af5ea324d5957c876 --head HEAD
+python3 scripts/check_pr_benchmark_report.py --base 72c1dd0e9efe693aefc255d8546657e7c250d129 --head HEAD
 ```
 
-## Prior evidence from master (consolidated Stitch PRs #151–#191)
+## Prior evidence from PR #194
+
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+
+### Post-merge CI fixes for PR #193 (PR #194)
+
+This follow-up PR against `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`) resolves post-merge CI failures across C++ formatting, Windows CTest, and macOS/Windows MLIR packaging/lit suites:
+
+- **Diff-scoped `clang-format` cleanup**: Formatted `Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OnnxRuntimeBackend.cpp` to satisfy `scripts/check_cpp_format.sh`.
+- **Windows `windows-2025` AVX-512 / CRLF CTest portability**: Updated `tests/language_comprehensive/test_target_isa_and_metadata.sh` to normalize CRLF before `diff -u` and accept LLVM 22 AVX-512/Intel-syntax register forms (`%?[yz]mm`, `%?ymm`).
+- **Windows host-classification link fix**: Guarded non-host-classification symbols and `SystemHardwareProbe` instantiation in `Compiler_new_ws/Short_Hand/src/ai_runtime/ApplicationQualification.cpp` under `SHORTHAND_APPLICATION_HOST_ONLY` and passed `-DSHORTHAND_APPLICATION_HOST_ONLY` in `scripts/check_ai_energy_qualification.sh` so `ld.lld` on Windows COFF links `test_classification_host` cleanly.
+- **macOS/Windows MLIR `lit` 23+ & install test portability**: Exported `VIRTUAL_ENV` in `.github/workflows/cpu-packages.yml`, resolved Python alongside `SHORTHAND_LIT` in `mlir/test/CMakeLists.txt`, switched `mlir/test/lit.cfg.py` to `lit.formats.ShTest(False)` with `os.path.normpath` and propagated `DYLD_LIBRARY_PATH`/`SDKROOT`/`VIRTUAL_ENV`, updated `mlir/test/roundtrip.test` to use `--input-file=%t.first`, and preferred `clang` over `clang++` in `mlir/test/test_install.py`.
+
+This PR changes CI/test-harness portability, host-only test-target conditional compilation, and C++ formatting only; compiler codegen and production runtime behavior are unchanged. No new physical watt-meter or RAPL joule measurements are introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+bash scripts/check_cpp_format.sh 681b90de7dbc51af4ea8295af5ea324d5957c876 HEAD
+shellcheck scripts/check_ai_energy_qualification.sh tests/language_comprehensive/test_target_isa_and_metadata.sh
+ruff check --force-exclude mlir/test/lit.cfg.py mlir/test/test_install.py
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 681b90de7dbc51af4ea8295af5ea324d5957c876 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #193
 
 Comparison base: `4f87fc36c8ab8b8382a43fe953f27d3a8047fedb`
 
