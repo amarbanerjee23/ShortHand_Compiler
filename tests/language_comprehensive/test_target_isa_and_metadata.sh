@@ -159,13 +159,17 @@ for flags in "${PARITY_FLAGS[@]}"; do
   mkdir -p "${run_dir}"
   # shellcheck disable=SC2086
   (cd "${run_dir}" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native ${flags} >c.out 2>c.err && "$(exe_path "${run_dir}/meta_and_pure")" < "${WORK}/meta.stdin" >out)
-  diff -u "${WORK}/interp_meta.out" "${run_dir}/out"
+  tr -d '\r' < "${WORK}/interp_meta.out" > "${WORK}/interp_meta.lf"
+  tr -d '\r' < "${run_dir}/out" > "${run_dir}/out.lf"
+  diff -u "${WORK}/interp_meta.lf" "${run_dir}/out.lf"
 done
 
 # Verify SHORTHAND_OPT_LEVEL compatibility when no CLI -O* is passed
 mkdir -p "${WORK}/env_opt"
 (cd "${WORK}/env_opt" && SHORTHAND_OPT_LEVEL=2 SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${META_SRC}" compile-native >c.out 2>c.err && "$(exe_path "${WORK}/env_opt/meta_and_pure")" < "${WORK}/meta.stdin" >out)
-diff -u "${WORK}/interp_meta.out" "${WORK}/env_opt/out"
+tr -d '\r' < "${WORK}/interp_meta.out" > "${WORK}/interp_meta.lf"
+tr -d '\r' < "${WORK}/env_opt/out" > "${WORK}/env_opt/out.lf"
+diff -u "${WORK}/interp_meta.lf" "${WORK}/env_opt/out.lf"
 echo "PASS execution parity across -O0/-O1/-O2/-O3, -mcpu, -mattr, -ffp-contract, and SHORTHAND_OPT_LEVEL (${HOST_ARCH})"
 
 # 5. Disassembly check on AVX2+FMA kernel (both unroll-and-jam MLP and step4 tiled SIMD)
@@ -173,25 +177,25 @@ if [[ "${HAS_X86_AVX2_FMA}" -eq 1 ]]; then
   mkdir -p "${WORK}/avx2_mlp"
   (cd "${WORK}/avx2_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native >c.out 2>c.err)
   "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/avx2_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/avx2_mlp/disasm.txt"
-  grep -Eq '(vmov[au]pd|vbroadcastsd).*%ymm' "${WORK}/avx2_mlp/disasm.txt" || { echo "FAIL: expected 256-bit AVX2 vector load/broadcast on %ymm in default compile-native MLP disassembly" >&2; exit 1; }
-  grep -Eq 'v(mul|add)pd.*%ymm' "${WORK}/avx2_mlp/disasm.txt" || { echo "FAIL: expected 256-bit AVX2 packed FP64 arithmetic on %ymm in default compile-native MLP disassembly" >&2; exit 1; }
+  grep -Eq '(vmov[au]pd|vbroadcastsd).*%?[yz]mm' "${WORK}/avx2_mlp/disasm.txt" || { echo "FAIL: expected 256/512-bit AVX2/AVX-512 vector load/broadcast on ymm/zmm in default compile-native MLP disassembly" >&2; exit 1; }
+  grep -Eq 'v(mul|add)pd.*%?[yz]mm' "${WORK}/avx2_mlp/disasm.txt" || { echo "FAIL: expected 256/512-bit AVX2/AVX-512 packed FP64 arithmetic on ymm/zmm in default compile-native MLP disassembly" >&2; exit 1; }
   if grep -Eq 'vfn?m(add|sub)' "${WORK}/avx2_mlp/disasm.txt"; then
     echo "FAIL: unexpected FMA instruction in default strict IEEE-754 compile-native mode" >&2
     exit 1
   fi
-  echo "PASS default compile-native emits 256-bit AVX2 vector ops on %ymm with strict unfused IEEE-754 FP64"
+  echo "PASS default compile-native emits 256/512-bit AVX vector ops on ymm/zmm with strict unfused IEEE-754 FP64"
 
   mkdir -p "${WORK}/x86_64_v3_mlp"
   (cd "${WORK}/x86_64_v3_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native -O3 -mcpu=x86-64-v3 -ffp-contract=on >c.out 2>c.err)
   "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/x86_64_v3_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/x86_64_v3_mlp/disasm.txt"
-  grep -Eq 'vfmadd.*%ymm' "${WORK}/x86_64_v3_mlp/disasm.txt" || { echo "FAIL: expected 256-bit vfmadd on %ymm for -mcpu=x86-64-v3 -ffp-contract=on" >&2; exit 1; }
+  grep -Eq 'vfmadd.*%?ymm' "${WORK}/x86_64_v3_mlp/disasm.txt" || { echo "FAIL: expected 256-bit vfmadd on ymm for -mcpu=x86-64-v3 -ffp-contract=on" >&2; exit 1; }
   echo "PASS -O3 -mcpu=x86-64-v3 -ffp-contract=on emits 256-bit AVX2 FMA instructions"
 
   mkdir -p "${WORK}/fast_fma_mlp"
   (cd "${WORK}/fast_fma_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native -O3 -mcpu=native -ffp-contract=fast >c.out 2>c.err)
   "${OBJDUMP_BIN}" -d "$(exe_path "${WORK}/fast_fma_mlp/29_constant_transpose_packing_and_mlp")" > "${WORK}/fast_fma_mlp/disasm.txt"
-  grep -Eq 'vfmadd.*%ymm' "${WORK}/fast_fma_mlp/disasm.txt" || { echo "FAIL: expected 256-bit vfmadd on %ymm for -mcpu=native -ffp-contract=fast" >&2; exit 1; }
-  echo "PASS -O3 -mcpu=native -ffp-contract=fast emits 256-bit AVX2 FMA instructions"
+  grep -Eq 'vfmadd.*%?[yz]mm' "${WORK}/fast_fma_mlp/disasm.txt" || { echo "FAIL: expected 256/512-bit vfmadd on ymm/zmm for -mcpu=native -ffp-contract=fast" >&2; exit 1; }
+  echo "PASS -O3 -mcpu=native -ffp-contract=fast emits 256/512-bit AVX FMA instructions"
 
   mkdir -p "${WORK}/nofma_mlp"
   (cd "${WORK}/nofma_mlp" && SHORTHAND_RUNTIME_LIB="${RUNTIME_LIB}" "${SHORT}" "${SAMPLE_SRC}" compile-native -O3 -mcpu=x86-64-v3 -ffp-contract=off >c.out 2>c.err)

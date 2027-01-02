@@ -32,7 +32,13 @@ def run(*args,success=True):
     assert not any(x in r.stderr for x in ("AddressSanitizer","LeakSanitizer","runtime error:")),r.stderr
     return r
 with tempfile.TemporaryDirectory(prefix="shorthand-live-lowering-") as tmp:
-    work=Path(tmp); model=work/"identity.onnx"; model.write_bytes(base64.b64decode((root/"tests/fixtures/onnx/identity_float32_v13.onnx.b64").read_text()))
+    work=Path(tmp)
+    if is_windows:
+        for dll_dir in (sdk/"lib",sdk/"bin"):
+            if dll_dir.is_dir():
+                for dll in dll_dir.glob("*.dll"):
+                    shutil.copy2(dll,work/dll.name)
+    model=work/"identity.onnx"; model.write_bytes(base64.b64decode((root/"tests/fixtures/onnx/identity_float32_v13.onnx.b64").read_text()))
     harness=work/"harness.cpp"; harness.write_text('''#include "runtime/ShorthandRuntime.h"
 #include <cstring>
 extern "C" int shorthand_entry();

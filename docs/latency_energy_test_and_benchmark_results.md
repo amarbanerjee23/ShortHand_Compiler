@@ -1,18 +1,43 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+Comparison base: `72c1dd0e9efe693aefc255d8546657e7c250d129`
 
 ## Current PR evidence
 
 ### Preserve strict IEEE-754 FP64 parity by default in `compile-native` (PR #169)
 
-This PR extends `short_hand` (`Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp`) on top of `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`) to preserve strict unfused IEEE-754 FP64 rounding parity by default in `compile-native`:
+This PR extends `short_hand` (`Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.h`, `Compiler_new_ws/Short_Hand/src/visitors/IR_Generator.cpp`) on top of `master` (`72c1dd0e9efe693aefc255d8546657e7c250d129`) to preserve strict unfused IEEE-754 FP64 rounding parity by default in `compile-native`:
 
 - Defaults `effectiveFpContractMode()` to `Off` unless `-ffp-contract=on|fast` is explicitly requested on the CLI, keeping opt-in `llvm.fmuladd` contraction available via `-ffp-contract=on|fast` while preserving exact bit-for-bit FP64 parity with the interpreter by default.
 - Guards `attachLoopVectorizeMetadata()` with `modifiesFloatScalar()` so counted `for` loops modifying floating-point scalars are only vectorize-hinted under `-ffp-contract=fast`, avoiding strict FP64 reduction reordering by default.
-- Updates `tests/language_comprehensive/run_comprehensive_suite.sh`, `tests/mlir_lowering/test_step4_simd_parity.py`, and `tests/language_comprehensive/test_target_isa_and_metadata.sh` to verify default strict unfused IEEE-754 FP64 parity and opt-in `-ffp-contract=on|fast` 256-bit AVX2/FMA codegen.
+- Updates `tests/language_comprehensive/run_comprehensive_suite.sh`, `tests/mlir_lowering/test_step4_simd_parity.py`, and `tests/language_comprehensive/test_target_isa_and_metadata.sh` to verify default strict unfused IEEE-754 FP64 parity and opt-in `-ffp-contract=on|fast` 256/512-bit AVX/FMA codegen.
 
 No physical watt-meter, RAPL, or dedicated bare-metal comparative wall-clock/energy benchmark claim is made in this PR (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+## Prior evidence from PR #194
+
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+
+### Post-merge CI fixes for PR #193 (PR #194)
+
+This follow-up PR against `master` (`681b90de7dbc51af4ea8295af5ea324d5957c876`) resolves post-merge CI failures across C++ formatting, Windows CTest, and macOS/Windows MLIR packaging/lit suites:
+
+- **Diff-scoped `clang-format` cleanup**: Formatted `Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OnnxRuntimeBackend.cpp` to satisfy `scripts/check_cpp_format.sh`.
+- **Windows `windows-2025` AVX-512 / CRLF CTest portability**: Updated `tests/language_comprehensive/test_target_isa_and_metadata.sh` to normalize CRLF before `diff -u` and accept LLVM 22 AVX-512/Intel-syntax register forms (`%?[yz]mm`, `%?ymm`).
+- **Windows host-classification link fix**: Guarded non-host-classification symbols and `SystemHardwareProbe` instantiation in `Compiler_new_ws/Short_Hand/src/ai_runtime/ApplicationQualification.cpp` under `SHORTHAND_APPLICATION_HOST_ONLY` and passed `-DSHORTHAND_APPLICATION_HOST_ONLY` in `scripts/check_ai_energy_qualification.sh` so `ld.lld` on Windows COFF links `test_classification_host` cleanly.
+- **macOS/Windows MLIR `lit` 23+ & install test portability**: Exported `VIRTUAL_ENV` in `.github/workflows/cpu-packages.yml`, resolved Python alongside `SHORTHAND_LIT` in `mlir/test/CMakeLists.txt`, switched `mlir/test/lit.cfg.py` to `lit.formats.ShTest(False)` with `os.path.normpath` and propagated `DYLD_LIBRARY_PATH`/`SDKROOT`/`VIRTUAL_ENV`, updated `mlir/test/roundtrip.test` to use `--input-file=%t.first`, and preferred `clang` over `clang++` in `mlir/test/test_install.py`.
+
+This PR changes CI/test-harness portability, host-only test-target conditional compilation, and C++ formatting only; compiler codegen and production runtime behavior are unchanged. No new physical watt-meter or RAPL joule measurements are introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+bash scripts/check_cpp_format.sh 681b90de7dbc51af4ea8295af5ea324d5957c876 HEAD
+shellcheck scripts/check_ai_energy_qualification.sh tests/language_comprehensive/test_target_isa_and_metadata.sh
+ruff check --force-exclude mlir/test/lit.cfg.py mlir/test/test_install.py
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 681b90de7dbc51af4ea8295af5ea324d5957c876 --head "$(git rev-parse HEAD)"
+```
 
 ## Prior evidence from PR #193
 
