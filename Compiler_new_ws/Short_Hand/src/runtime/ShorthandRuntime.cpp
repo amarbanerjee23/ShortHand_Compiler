@@ -163,6 +163,8 @@ struct PreparedHandleSlot {
     bool infer_log_enabled = false;
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
     shorthand::ai::ModelSpec model_spec;
+    std::size_t model_input_elements = 0;
+    bool bridge_ready_static = false;
     shorthand::ai::PreparedInferenceCache prepared_cache;
     mutable std::mutex slot_mutex;
     std::string cached_backend;
@@ -1760,6 +1762,15 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
     slot->model_spec = shorthand::runtime_bridge::buildModelSpec(bridge_model_input(slot->model),
                                                                  bridge_tensor_input(slot->input),
                                                                  bridge_tensor_input(slot->output));
+    slot->model_input_elements = shorthand::ai::productOfShape(slot->model_spec.input.shape);
+    slot->bridge_ready_static =
+        !slot->model_spec.name.empty() && !slot->model_spec.path.empty() &&
+        slot->model_spec.format != shorthand::ai::ModelFormat::Unknown &&
+        slot->model_spec.input.element_type == shorthand::ai::ElementType::Float32 &&
+        slot->model_spec.output.element_type == shorthand::ai::ElementType::Float32 &&
+        shorthand::ai::validateShape(slot->model_spec.input.shape) &&
+        shorthand::ai::validateShape(slot->model_spec.output.shape) &&
+        slot->model_input_elements > 0;
     std::shared_ptr<shorthand::ai::AIRuntime> runtime;
     {
         std::lock_guard<std::mutex> guard(cache_mutex);
@@ -1822,16 +1833,12 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
 
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
     SHORTHAND_PHASE_NEXT(descriptor_input);
-    shorthand::ai::TensorBuffer input_buffer;
-    input_buffer.spec = slot->model_spec.input;
-    struct InputBorrow {
-        shorthand::ai::TensorBuffer &buffer;
-        ~InputBorrow() { buffer.clearExternalF32(); }
-    } borrow{input_buffer};
-    input_buffer.bindExternalF32(input_values, static_cast<std::size_t>(input_count));
-
-    if (!shorthand::runtime_bridge::bridgeRequestIsExecutionReady(slot->model_spec, input_buffer,
-                                                                  output_capacity)) {
+    const bool request_ready =
+        slot->bridge_ready_static && input_values != nullptr && input_count > 0 &&
+        static_cast<std::size_t>(input_count) == slot->model_input_elements &&
+        output_capacity > 0 &&
+        static_cast<std::size_t>(output_capacity) >= slot->model_spec.output.element_count;
+    if (!request_ready) {
         const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
         const char *reason = "ai_runtime_adapter_request_not_execution_ready";
         set_last_infer_fast(status, slot->requested_backend.c_str(), reason);
@@ -1849,13 +1856,6 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
         return status;
     }
 
-    std::shared_ptr<shorthand::ai::AIRuntime> runtime;
-    {
-        std::lock_guard<std::mutex> cache_lock(cache_mutex);
-        if (!bridge_runtime)
-            bridge_runtime = std::make_shared<shorthand::ai::AIRuntime>();
-        runtime = bridge_runtime;
-    }
     const auto scratch_count = static_cast<std::size_t>(slot->expected_output);
     const auto in_begin = reinterpret_cast<std::uintptr_t>(input_values);
     const auto in_end = in_begin + static_cast<std::size_t>(input_count) * sizeof(float);
@@ -1889,13 +1889,17 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
                 *output_count = static_cast<int>(scratch_count);
             }
             SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
-            std::string backend_copy;
+            char backend_buf[64];
             {
                 std::lock_guard<std::mutex> sguard(slot->slot_mutex);
-                backend_copy =
-                    slot->cached_backend.empty() ? "onnxruntime_cpu" : slot->cached_backend;
+                const char *src =
+                    slot->cached_backend.empty() ? "onnxruntime_cpu" : slot->cached_backend.c_str();
+                const std::size_t n =
+                    std::min<std::size_t>(std::strlen(src), sizeof(backend_buf) - 1);
+                std::memcpy(backend_buf, src, n);
+                backend_buf[n] = '\0';
             }
-            const char *backend_cstr = backend_copy.c_str();
+            const char *backend_cstr = backend_buf;
             const char *reason_cstr = fast_reason ? fast_reason : "executed";
             set_last_infer_fast(status, backend_cstr, reason_cstr);
             record_lazy_handle_bridge_request(handle_index, slot->generation, backend_cstr, status,
@@ -1910,6 +1914,22 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
                     status_name(status).c_str(), backend_cstr, reason_cstr, *output_count);
             return status;
         }
+    }
+
+    shorthand::ai::TensorBuffer input_buffer;
+    input_buffer.spec = slot->model_spec.input;
+    struct InputBorrow {
+        shorthand::ai::TensorBuffer &buffer;
+        ~InputBorrow() { buffer.clearExternalF32(); }
+    } borrow{input_buffer};
+    input_buffer.bindExternalF32(input_values, static_cast<std::size_t>(input_count));
+
+    std::shared_ptr<shorthand::ai::AIRuntime> runtime;
+    {
+        std::lock_guard<std::mutex> cache_lock(cache_mutex);
+        if (!bridge_runtime)
+            bridge_runtime = std::make_shared<shorthand::ai::AIRuntime>();
+        runtime = bridge_runtime;
     }
 
     auto result = runtime->inferCachedInto(slot->model_spec, input_buffer, slot->prepared_cache,
