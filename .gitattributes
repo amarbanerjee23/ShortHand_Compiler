@@ -3,3 +3,6 @@
 # The pinned Windows installer also runs in checkouts with core.autocrlf=true.
 /scripts/install_ci_windows_llvm.sh text eol=lf
 /scripts/windows_llvm22.SHA256SUMS text eol=lf
+# Pinned UCI OptDigits datasets must keep LF bytes for cross-platform SHA-256 verification.
+/tests/ai_application/data/optdigits.tra.csv text eol=lf
+/tests/ai_application/data/optdigits.tes.csv text eol=lf

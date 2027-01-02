@@ -1,7 +1,24 @@
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#ifdef ERROR
+#undef ERROR
+#endif
+#endif
+
 #include "AotSupport.h"
 #include "../ai_runtime/ProductionBackendQualification.h"
 #include <atomic>
 #include <cfenv>
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #if defined(__x86_64__) || defined(_M_X64)
@@ -75,6 +92,19 @@ bool finiteAndBounded(const float *values, uint64_t count, uint32_t bound_bits,
 std::atomic<uint64_t> g_policy_generation{1};
 // Packed (generation << 2) | state, where state: 0=uncached, 1=denied, 2=allowed.
 std::atomic<uint64_t> g_policy_cache{0};
+std::size_t aotHostMemoryMb() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) {
+        return static_cast<std::size_t>(status.ullTotalPhys / (1024ULL * 1024ULL));
+    }
+    return 0;
+#else
+    return shorthand::ai::hardware_detail::hostMemoryMb();
+#endif
+}
+
 bool evaluateCpuAllowed() {
     using namespace shorthand::ai;
     // Reuse the runtime's platform override and policy parser. No backend is
@@ -92,7 +122,8 @@ bool evaluateCpuAllowed() {
     if(std::find(order.begin(),order.end(),DeviceClass::CPU)==order.end()) return false;
     HardwareDeviceCapability cpu;
     cpu.device_class=DeviceClass::CPU;
-    if(policy.minimum_memory_mb) cpu.memory_mb=hardware_detail::hostMemoryMb();
+    if (policy.minimum_memory_mb)
+        cpu.memory_mb = aotHostMemoryMb();
     return hardware_detail::policyAllowsDevice(policy,cpu);
 }
 bool cpuAllowed() {
