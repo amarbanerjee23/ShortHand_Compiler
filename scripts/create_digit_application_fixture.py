@@ -21,13 +21,16 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 def write_json(path, value):
-    path.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')
+    path.write_text(json.dumps(value, sort_keys=True, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 def read_split(path):
     size, digest, count = PINS[path.name]
-    if path.is_symlink() or path.stat().st_size != size or sha(path) != digest:
+    if path.is_symlink():
         raise ValueError('pinned dataset integrity failure')
-    rows = [list(map(int, row)) for row in csv.reader(path.open())]
+    raw = path.read_bytes().replace(b'\r\n', b'\n')
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('pinned dataset integrity failure')
+    rows = [list(map(int, row)) for row in csv.reader(raw.decode('ascii').splitlines())]
     if len(rows) != count or any(len(r) != 65 or not 0 <= r[-1] <= 9 or any(not 0 <= v <= 16 for v in r[:-1]) for r in rows):
         raise ValueError('dataset shape, label or feature failure')
     return rows
@@ -87,7 +90,7 @@ def create(output, batch=16, threads=1, workers=2):
                'loop i = 0, 1, 64 { score = score + values[i] * weights[i * 10 + label]; }',
                'if score > maximum { maximum = score; best = label; }',
                '}', 'print best;', '}']
-    (output / 'digits.short').write_text('\n'.join(source) + '\n')
+    (output / 'digits.short').write_text('\n'.join(source) + '\n', encoding='utf-8', newline='\n')
     write_json(output / 'provenance.json', dict(training_sha256=sha(train_path), test_sha256=sha(test_path), model_sha256=sha(model),
                generator_sha256=sha(pathlib.Path(__file__)), train_rows=3823, test_rows=1797, test_used_for_training=False,
                algorithm='nearest_class_centroid_squared_euclidean', precision='float32', minimum_accuracy=0.85,
