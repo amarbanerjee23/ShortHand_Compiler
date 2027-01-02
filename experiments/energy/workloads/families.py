@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import random
-import struct
 from pathlib import Path
 from typing import Any
 
@@ -288,9 +286,9 @@ def _run_quant_conv_patch_py(patches: list[list[int]], passes: int) -> list[int]
 def _macro_f1(y_true: list[int], y_pred: list[int], classes: int) -> float:
     f1s: list[float] = []
     for c in range(classes):
-        tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == c and yp == c)
-        fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt != c and yp == c)
-        fn = sum(1 for yt, yp in zip(y_true, y_pred) if yt == c and yp != c)
+        tp = sum(1 for yt, yp in zip(y_true, y_pred, strict=True) if yt == c and yp == c)
+        fp = sum(1 for yt, yp in zip(y_true, y_pred, strict=True) if yt != c and yp == c)
+        fn = sum(1 for yt, yp in zip(y_true, y_pred, strict=True) if yt == c and yp != c)
         denom = 2 * tp + fp + fn
         f1s.append((2.0 * tp / denom) if denom > 0 else 0.0)
     return sum(f1s) / classes
@@ -307,7 +305,7 @@ def evaluate_python_reference(workload: str, data: bytes) -> tuple[bytes, dict[s
         samples = [vals[r * 64:(r + 1) * 64] for r in range(rows)]
         preds = _run_signal_cnn1d_py(samples, passes)
         first_pass = preds[:rows]
-        acc = sum(1 for yt, yp in zip(labels, first_pass) if yt == yp) / rows
+        acc = sum(1 for yt, yp in zip(labels, first_pass, strict=True) if yt == yp) / rows
         f1 = _macro_f1(labels, first_pass, 6)
         checksum = sum(preds)
         out = ("\n".join(str(x) for x in preds[:rows]) + f"\n{checksum}\n").encode()
@@ -322,8 +320,8 @@ def evaluate_python_reference(workload: str, data: bytes) -> tuple[bytes, dict[s
         queries = [vals[q_off + i * dims:q_off + (i + 1) * dims] for i in range(queries_n)]
         flat_top5 = _run_vector_retrieval_py(corpus, queries, passes)
         first_pass_top5 = [flat_top5[i * 5:(i + 1) * 5] for i in range(queries_n)]
-        recalls = [len(set(pred) & set(gt)) / 5.0 for pred, gt in zip(first_pass_top5, gt_top5)]
-        top1 = sum(1 for pred, gt in zip(first_pass_top5, gt_top5) if pred[0] == gt[0]) / queries_n
+        recalls = [len(set(pred) & set(gt)) / 5.0 for pred, gt in zip(first_pass_top5, gt_top5, strict=True)]
+        top1 = sum(1 for pred, gt in zip(first_pass_top5, gt_top5, strict=True) if pred[0] == gt[0]) / queries_n
         checksum = sum(flat_top5)
         lines = [" ".join(str(x) for x in row) for row in first_pass_top5]
         out = ("\n".join(lines) + f"\n{checksum}\n").encode()
@@ -341,7 +339,7 @@ def evaluate_python_reference(workload: str, data: bytes) -> tuple[bytes, dict[s
         patches = [vals[r * 16:(r + 1) * 16] for r in range(rows)]
         preds = _run_quant_conv_patch_py(patches, passes)
         first_pass = preds[:rows]
-        acc = sum(1 for yt, yp in zip(labels, first_pass) if yt == yp) / rows
+        acc = sum(1 for yt, yp in zip(labels, first_pass, strict=True) if yt == yp) / rows
         checksum = sum(preds)
         out = ("\n".join(str(x) for x in first_pass) + f"\n{checksum}\n").encode()
         return out, {"accuracy": acc, "exact_int32_parity": 1.0, "rows": rows, "checksum": checksum}
@@ -554,7 +552,7 @@ def cpp_source(workload: str) -> str:
         cb = ", ".join(repr(float(v)) for v in p["conv_b"])
         hw = ", ".join(repr(float(v)) for v in p["head_w"])
         hb = ", ".join(repr(float(v)) for v in p["head_b"])
-        return f"""#include <charconv>
+        return f"""#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -566,20 +564,25 @@ static const double HB[6] = {{{hb}}};
 
 static const char* next_tok(const char* p, const char* end, double& out) {{
     while (p < end && static_cast<unsigned char>(*p) <= 32) ++p;
-    auto res = std::from_chars(p, end, out);
-    return res.ptr;
+    if (p >= end) return p;
+    errno = 0;
+    char* endptr = nullptr;
+    double val = std::strtod(p, &endptr);
+    if (endptr != p && errno != ERANGE) out = val;
+    return endptr ? endptr : p;
 }}
 
 int main() {{
     std::vector<char> buf;
     char tmp[65536];
     while (size_t n = std::fread(tmp, 1, sizeof(tmp), stdin)) buf.insert(buf.end(), tmp, tmp + n);
+    buf.push_back('\\0');
     const char* p = buf.data();
-    const char* end = p + buf.size();
+    const char* end = p + buf.size() - 1;
     while (p < end && static_cast<unsigned char>(*p) <= 32) ++p;
-    int reps = 0;
-    auto r0 = std::from_chars(p, end, reps);
-    p = r0.ptr;
+    char* r0_end = nullptr;
+    int reps = static_cast<int>(std::strtol(p, &r0_end, 10));
+    p = r0_end ? r0_end : p;
     static double X[360 * 64];
     for (int i = 0; i < 360 * 64; ++i) p = next_tok(p, end, X[i]);
     int pred[360] = {{0}};
@@ -626,24 +629,32 @@ int main() {{
 """
 
     if workload == "vector_retrieval":
-        return """#include <charconv>
+        return """#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 static const char* next_tok(const char* p, const char* end, double& out) {
     while (p < end && static_cast<unsigned char>(*p) <= 32) ++p;
-    return std::from_chars(p, end, out).ptr;
+    if (p >= end) return p;
+    errno = 0;
+    char* endptr = nullptr;
+    double val = std::strtod(p, &endptr);
+    if (endptr != p && errno != ERANGE) out = val;
+    return endptr ? endptr : p;
 }
 
 int main() {
     std::vector<char> buf;
     char tmp[65536];
     while (size_t n = std::fread(tmp, 1, sizeof(tmp), stdin)) buf.insert(buf.end(), tmp, tmp + n);
+    buf.push_back('\\0');
     const char* p = buf.data();
-    const char* end = p + buf.size();
+    const char* end = p + buf.size() - 1;
     while (p < end && static_cast<unsigned char>(*p) <= 32) ++p;
-    int reps = 0;
-    p = std::from_chars(p, end, reps).ptr;
+    char* r0_end = nullptr;
+    int reps = static_cast<int>(std::strtol(p, &r0_end, 10));
+    p = r0_end ? r0_end : p;
     static double corpus[1024 * 32];
     static double queries[128 * 32];
     for (int i = 0; i < 1024 * 32; ++i) p = next_tok(p, end, corpus[i]);
