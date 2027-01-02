@@ -1,8 +1,30 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+Comparison base: `72c1dd0e9efe693aefc255d8546657e7c250d129`
 
 ## Current PR evidence
+
+### Lower logical && and || with short-circuit control flow in MLIR (PR #197)
+
+This PR against `master` (`72c1dd0e9efe693aefc255d8546657e7c250d129`) fixes eager evaluation of logical `&&` (`op == 13`) and `||` (`op == 12`) in the MLIR semantic lowering backend (`mlir/lib/SemanticLowering.cpp`):
+
+- **Short-circuit CFG lowering in MLIR**: Intercepts `||` (`op == 12`) and `&&` (`op == 13`) in `Generator::expr()` before evaluating the right-hand operand, emits `LLVM::CondBrOp` / `LLVM::BrOp` with an `i1` merge block argument while preserving source locations, and removes the obsolete eager `LLVM::OrOp` / `LLVM::AndOp` cases from `Generator::binary()`.
+- **MLIR lowering integration and regression tests**: Extends `tests/mlir_lowering/test_source_lowering.py` to execute `tests/language_comprehensive/positive/32_short_circuit_and_escapes.short`, nested `&&`/`||` chains with side-effect call counts, and guarded `option`/`result` payload projections across `compile-mlir`, `lli`, `-O0`, `-O2`, `emit-mlir`, and `shorthand-opt --lower-shorthand-to-llvm --canonicalize --cse` with reference interpreter parity.
+
+This PR is a scoped MLIR control-flow correctness fix; runtime ABI, benchmark harness, and production performance claims are unchanged. No new physical watt-meter or RAPL joule measurements are introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+ctest --test-dir build-mlir --output-on-failure
+python3 tests/mlir_lowering/test_source_lowering.py build-mlir-source/short_hand
+ruff check --force-exclude tests/mlir_lowering/test_source_lowering.py
+bash scripts/check_cpp_format.sh 72c1dd0e9efe693aefc255d8546657e7c250d129 HEAD
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 72c1dd0e9efe693aefc255d8546657e7c250d129 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #194
+
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ### Post-merge CI fixes for PR #193 (PR #194)
 
