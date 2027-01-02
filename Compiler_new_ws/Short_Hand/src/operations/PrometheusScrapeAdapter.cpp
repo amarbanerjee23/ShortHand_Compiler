@@ -1,10 +1,31 @@
 #include <runtime/ShorthandRuntime.h>
 
-#ifdef _WIN32
-
+#include <cstring>
 #include <iostream>
 
-int main() {
+namespace {
+
+void usage(std::ostream &out) {
+    out << "Usage: shorthand_prometheus_adapter [options]\n"
+        << "  --listen ADDRESS             IPv4 address (default 127.0.0.1)\n"
+        << "  --port PORT                  TCP port, 0 selects an ephemeral port\n"
+        << "  --max-requests COUNT         Stop after COUNT requests, 0 is unlimited\n"
+        << "  --read-timeout-ms MILLISECONDS\n"
+        << "  --request-limit-bytes BYTES  Maximum request-header bytes\n"
+        << "  --help\n";
+}
+
+} // namespace
+
+#ifdef _WIN32
+
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+            usage(std::cout);
+            return 0;
+        }
+    }
     std::cerr << "shorthand_prometheus_adapter is not supported on Windows in this release\n";
     return 2;
 }
@@ -51,20 +72,10 @@ void requestStop(int) {
     stop_requested = 1;
 }
 
-void usage(std::ostream &out) {
-    out << "Usage: shorthand_prometheus_adapter [options]\n"
-        << "  --listen ADDRESS             IPv4 address (default 127.0.0.1)\n"
-        << "  --port PORT                  TCP port, 0 selects an ephemeral port\n"
-        << "  --max-requests COUNT         Stop after COUNT requests, 0 is unlimited\n"
-        << "  --read-timeout-ms MILLISECONDS\n"
-        << "  --request-limit-bytes BYTES  Maximum request-header bytes\n"
-        << "  --help\n";
-}
-
 bool parseArguments(int argc, char **argv, Config &config) {
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
-        if (argument == "--help") {
+        if (argument == "--help" || argument == "-h") {
             usage(std::cout);
             std::exit(0);
         }
