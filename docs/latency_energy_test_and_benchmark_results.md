@@ -1,8 +1,37 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+Comparison base: `72c1dd0e9efe693aefc255d8546657e7c250d129`
 
 ## Current PR evidence
+
+### Portable CLI, LSP, and CMake helpers for Windows and MSVC (PR #195)
+
+This PR against `master` (`72c1dd0e9efe693aefc255d8546657e7c250d129`) adds portable OS and build-system helpers so standard (non-Administrator) Windows users can run `short_hand`, connect editors to `shorthand_lsp`, and build with native MSVC and CMake without Bash:
+
+- **Compiler CLI & Scanner (`Compiler_new_ws/Short_Hand/src/main.cpp`, `scanner.ll`, `lex.yy.c`)**: Removed unconditional `tmpfile()` allocations for `flex_output`/`bison_output` (avoiding `EACCES` on `C:\`), guarded all `fprintf(flex_output, ...)` writes in `scanner.ll` and the checked-in `lex.yy.c` fallback, and added a portable `#ifdef _WIN32` `_stat64`/`_S_IFREG` check in `validate_regular_file_size`.
+- **Language Server (`Compiler_new_ws/Short_Hand/src/tooling/LanguageServerMain.cpp`)**: Enabled `_O_BINARY` on `stdin`/`stdout` under `_WIN32` and replaced `std::system()` + POSIX quoting in `compilerDiagnostics()` with direct OS process execution (`CreateProcessW` on Windows, `fork()`/`execvp()`/`waitpid()` with an `FD_CLOEXEC` error pipe on POSIX) and portable OS launch error detection for `SHLSP900`.
+- **CMake Build System (`CMakeLists.txt`)**: Guarded compiler warning flags for MSVC (`/W4`) vs GCC/Clang (`-Wall -Wextra -Wpedantic`), made `bash` optional for `shorthand_runtime_source_lowering` and Bash-driven CTest targets, and configured platform-appropriate loader variables (`PATH`/`DYLD_LIBRARY_PATH`/`LD_LIBRARY_PATH`) for `onnx_dynamic_shapes`.
+- **Portability & CI Tests (`tests/ci/test_parser_diagnostic_stream_portability.sh`, `tests/tooling/test_lsp_roundtrip.py`, `.github/workflows/ci.yml`)**: Added binary-pipe LSP round-trip verification and a Bash-free native MSVC CMake build step to `windows-x64`.
+
+This PR changes CLI/LSP OS portability, CMake build configuration, and CI test coverage only; compiler codegen and production runtime performance behavior are unchanged. No new physical watt-meter or RAPL joule measurements are introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+make -C Compiler_new_ws/Short_Hand/src/tooling lsp
+python3 tests/tooling/test_lsp_roundtrip.py --lsp Compiler_new_ws/Short_Hand/src/tooling/shorthand_lsp
+bash tests/ci/test_parser_diagnostic_stream_portability.sh
+bash scripts/check_toolchain_platform_contract.sh
+bash scripts/check_cmake_ctest_parity.sh
+bash scripts/check_cpp_format.sh 72c1dd0e9efe693aefc255d8546657e7c250d129 HEAD
+ruff check --force-exclude tests/tooling/test_lsp_roundtrip.py
+bash scripts/check_action_pinning.sh
+bash scripts/check_ci_status_hygiene.sh
+python3 scripts/test_pr_benchmark_report.py
+python3 scripts/check_pr_benchmark_report.py --base 72c1dd0e9efe693aefc255d8546657e7c250d129 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #194
+
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ### Post-merge CI fixes for PR #193 (PR #194)
 
