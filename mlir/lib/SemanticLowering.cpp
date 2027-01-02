@@ -781,8 +781,6 @@ struct Generator {
             failureIf(b.create<LLVM::OrOp>(c.loc,z,b.create<LLVM::AndOp>(c.loc,min,neg)),"SHD7001","integer division/remainder domain error");
             return op==4?Value(b.create<LLVM::SDivOp>(c.loc,l,r)):Value(b.create<LLVM::SRemOp>(c.loc,l,r));
         }
-        if(op==12) return boolean(b.create<LLVM::OrOp>(c.loc,boolValue(l),boolValue(r)));
-        if(op==13) return boolean(b.create<LLVM::AndOp>(c.loc,boolValue(l),boolValue(r)));
         const LLVM::ICmpPredicate predicates[]={LLVM::ICmpPredicate::slt,LLVM::ICmpPredicate::sgt,
             LLVM::ICmpPredicate::sle,LLVM::ICmpPredicate::sge,LLVM::ICmpPredicate::eq,LLVM::ICmpPredicate::ne};
         return boolean(b.create<LLVM::ICmpOp>(c.loc,predicates[op-6],l,r));
@@ -798,7 +796,33 @@ struct Generator {
             auto value=expr(e.operands[0]);
             return e.type==T::Float64?Value(b.create<LLVM::FNegOp>(c.loc,value)):Value(b.create<LLVM::SubOp>(c.loc,c.integer(0),value));
         }
-        case E::Kind::Binary: { auto l=expr(e.operands[0]); auto r=expr(e.operands[1]); return binary(e,l,r); }
+        case E::Kind::Binary: {
+            if (e.opcode == 12 || e.opcode == 13) {
+                const Location loc = c.loc;
+                Value lhsVal = expr(e.operands[0]);
+                c.loc = loc;
+                Value lhs = boolValue(lhsVal);
+                Block *rhs = block();
+                Block *merge = block();
+                merge->addArgument(b.getI1Type(), loc);
+                if (e.opcode == 13) {
+                    b.create<LLVM::CondBrOp>(loc, lhs, rhs, ValueRange{}, merge,
+                                             ValueRange{c.integer(0, 1)});
+                } else {
+                    b.create<LLVM::CondBrOp>(loc, lhs, merge, ValueRange{c.integer(1, 1)}, rhs,
+                                             ValueRange{});
+                }
+                b.setInsertionPointToStart(rhs);
+                Value rhsVal = expr(e.operands[1]);
+                c.loc = loc;
+                if (!terminated()) {
+                    b.create<LLVM::BrOp>(loc, ValueRange{boolValue(rhsVal)}, merge);
+                }
+                b.setInsertionPointToStart(merge);
+                return boolean(merge->getArgument(0));
+            }
+            auto l=expr(e.operands[0]); auto r=expr(e.operands[1]); return binary(e,l,r);
+        }
         case E::Kind::Call: {
             SmallVector<Value> args; for(const auto &a:e.operands) args.push_back(expr(a));
             auto call=b.create<LLVM::CallOp>(c.loc,module->lookupSymbol<LLVM::LLVMFuncOp>(e.name),args);
