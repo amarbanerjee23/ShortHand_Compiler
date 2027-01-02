@@ -47,7 +47,10 @@ with tempfile.TemporaryDirectory(prefix="shorthand-mlir-install-") as tmp:
         ir = root / f"api-{level}.ll"
         run(str(lowering), "api", str(ir), level)
         native = root / f"api-{level}{exe}"
-        clang = Path(mlir_dir).resolve().parents[2] / f"bin/clang++{exe}"
+        llvm_bin = Path(mlir_dir).resolve().parents[2] / "bin"
+        clang = llvm_bin / f"clang{exe}"
+        if not clang.is_file():
+            clang = llvm_bin / f"clang++{exe}"
         link_flags = ["-fuse-ld=lld"] if os.name == "nt" else []
         if sys.platform == "darwin":
             sdk = os.environ.get("SDKROOT") or subprocess.check_output(

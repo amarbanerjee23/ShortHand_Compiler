@@ -9,6 +9,7 @@
 #include "../module/Sha256.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #else
@@ -108,6 +109,23 @@ struct ImmutableSlot {
 };
 std::shared_ptr<ImmutableSlot> immutable_slot;
 std::uint64_t immutable_generation = 0; // Never reset; exhaustion fails closed.
+
+void releaseImmutableSlotAtExit() noexcept {
+    try {
+        std::shared_ptr<ImmutableSlot> old_slot;
+        {
+            std::lock_guard<std::mutex> guard(immutableSlotMutex());
+            old_slot = std::move(immutable_slot);
+        }
+        old_slot.reset();
+    } catch (...) {
+    }
+}
+
+void ensureImmutableExitCleanupRegistered() {
+    static const int registered = std::atexit(releaseImmutableSlotAtExit);
+    (void)registered;
+}
 
 constexpr std::size_t kMaxImmutableTensorElements = 16U * 1024U * 1024U;
 
@@ -364,6 +382,7 @@ Binding bind(const ai::ModelSpec &model, const void *bytes, std::size_t size,
             old_slot = std::move(immutable_slot);
             immutable_slot = std::move(candidate);
         }
+        ensureImmutableExitCleanupRegistered();
         old_slot.reset();
         return {handle,{}};
     } catch(const std::exception &error) { return {{},error.what()}; }
