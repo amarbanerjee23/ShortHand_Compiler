@@ -520,6 +520,21 @@ if(SHORTHAND_HAS_ONNXRUNTIME)
   target_include_directories(shorthand_ai_qualify PRIVATE ${ONNXRUNTIME_ROOT}/include)
   target_link_libraries(shorthand_ai_qualify PRIVATE ShortHand::OnnxRuntime)
 endif()
+if(WIN32 AND SHORTHAND_HAS_ONNXRUNTIME AND ort_runtime_files)
+  # Windows loads System32\onnxruntime.dll before PATH; deploy the pinned SDK
+  # DLLs beside build-tree executables so they always bind the pinned SDK.
+  set(_shorthand_ort_build_dir "${CMAKE_CURRENT_BINARY_DIR}")
+  if(CMAKE_CONFIGURATION_TYPES)
+    set(_shorthand_ort_build_dir "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
+  endif()
+  add_custom_target(shorthand_copy_ort_dlls
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${_shorthand_ort_build_dir}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ort_runtime_files} "${_shorthand_ort_build_dir}"
+    COMMENT "Copying ONNX Runtime DLLs into build directory"
+  )
+  add_dependencies(short_hand shorthand_copy_ort_dlls)
+  add_dependencies(shorthand_ai_qualify shorthand_copy_ort_dlls)
+endif()
 if(SHORTHAND_HAS_OPENVINO)
   target_include_directories(shorthand_ai_qualify PRIVATE ${OPENVINO_ROOT}/include)
 endif()

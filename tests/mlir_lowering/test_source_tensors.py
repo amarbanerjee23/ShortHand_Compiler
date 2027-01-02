@@ -3,6 +3,7 @@ from pathlib import Path
 import base64
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -115,6 +116,11 @@ def large_identity():
 
 with tempfile.TemporaryDirectory(prefix="shorthand-source-tensors-") as tmp:
     work = Path(tmp)
+    if is_windows:
+        for dll_dir in (sdk / "lib", sdk / "bin"):
+            if dll_dir.is_dir():
+                for dll in dll_dir.glob("*.dll"):
+                    shutil.copy2(dll, work / dll.name)
     execute("values", '''int i; float scalar;
       tensor data fp32 "2,2" = [1.25,-2,3.5,4]; tensor zero float "2";
       scalar=16777217.0; data[0]=scalar; data[1]=data[2]+0.25;

@@ -8,7 +8,14 @@ endif()
 set(SHORTHAND_MLIR_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/..")
 configure_file(lit.site.cfg.py.in lit.site.cfg.py @ONLY)
 if(SHORTHAND_LIT MATCHES "\\.[Pp][Yy]$" OR (WIN32 AND NOT SHORTHAND_LIT MATCHES "\\.[Ee][Xx][Ee]$"))
-  add_test(NAME mlir_lit COMMAND "${Python3_EXECUTABLE}" "${SHORTHAND_LIT}"
+  get_filename_component(_shorthand_lit_dir "${SHORTHAND_LIT}" DIRECTORY)
+  find_program(_shorthand_lit_python NAMES python3 python HINTS "${_shorthand_lit_dir}" NO_DEFAULT_PATH)
+  if(_shorthand_lit_python)
+    set(_shorthand_lit_runner "${_shorthand_lit_python}")
+  else()
+    set(_shorthand_lit_runner "${Python3_EXECUTABLE}")
+  endif()
+  add_test(NAME mlir_lit COMMAND "${_shorthand_lit_runner}" "${SHORTHAND_LIT}"
     -sv "${CMAKE_CURRENT_BINARY_DIR}")
 else()
   add_test(NAME mlir_lit COMMAND "${SHORTHAND_LIT}"
