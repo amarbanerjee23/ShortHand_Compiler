@@ -126,6 +126,7 @@ jobs:
           if ! command -v llvm-lit >/dev/null 2>&1 && ! command -v lit >/dev/null 2>&1; then
             python3 -m venv "$PWD/.lit-venv"
             "$PWD/.lit-venv/bin/pip" install --disable-pip-version-check lit
+            export VIRTUAL_ENV="$PWD/.lit-venv"
             export PATH="$PWD/.lit-venv/bin:${PATH}"
           fi
           ONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu" LLVM_CONFIG="$(brew --prefix llvm@18)/bin/llvm-config" MLIR_DIR="$(brew --prefix llvm@18)/lib/cmake/mlir" SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 bash scripts/check_mlir_dialect.sh
@@ -194,6 +195,7 @@ jobs:
           if ! command -v llvm-lit >/dev/null 2>&1 && ! command -v lit >/dev/null 2>&1; then
             python3 -m venv "$PWD/.lit-venv"
             "$PWD/.lit-venv/bin/pip" install --disable-pip-version-check lit
+            export VIRTUAL_ENV="$PWD/.lit-venv"
             export PATH="$PWD/.lit-venv/bin:${PATH}"
           fi
           ONNXRUNTIME_ROOT="$PWD/.onnxruntime-cpu" LLVM_CONFIG=/ucrt64/bin/llvm-config.exe MLIR_DIR=/ucrt64/lib/cmake/mlir SHORTHAND_ALLOW_UNQUALIFIED_BACKEND_HARDWARE=1 bash scripts/check_mlir_dialect.sh
