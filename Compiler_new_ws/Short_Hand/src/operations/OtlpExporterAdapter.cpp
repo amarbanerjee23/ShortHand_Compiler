@@ -1,41 +1,37 @@
 #include <runtime/ShorthandRuntime.h>
 
-#ifdef _WIN32
-
-#include <iostream>
-
-int main() {
-    std::cerr << "shorthand_otlp_exporter is not supported on Windows in this release\n";
-    return 2;
-}
-
-#else
-
 #include "../util/JsonEscape.h"
 #include <operations/AdapterUtils.h>
 
+#include <cctype>
 #include <cerrno>
 #include <chrono>
-#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
-#include <netdb.h>
-#include <poll.h>
 #include <sstream>
 #include <string>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#endif
 
 namespace {
 
+#ifndef _WIN32
 constexpr std::size_t kResponseLimitBytes = 64 * 1024;
+#endif
 constexpr const char *kSnapshotSchema = "shorthand.runtime.otlp_spans.v1";
 
 struct Config {
@@ -54,11 +50,13 @@ struct Config {
     std::string authorization_env;
 };
 
+#ifndef _WIN32
 struct DeliveryResult {
     bool transport_ok = false;
     int http_status = 0;
     std::string reason;
 };
+#endif
 
 bool containsNewline(const std::string &value) {
     return value.find('\r') != std::string::npos || value.find('\n') != std::string::npos;
@@ -93,7 +91,7 @@ void usage(std::ostream &out) {
 bool parseArguments(int argc, char **argv, Config &config) {
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
-        if (argument == "--help") {
+        if (argument == "--help" || argument == "-h") {
             usage(std::cout);
             std::exit(0);
         }
@@ -253,11 +251,20 @@ std::string hex64(std::uint64_t value) {
     return out.str();
 }
 
+unsigned long currentProcessId() {
+#ifdef _WIN32
+    return static_cast<unsigned long>(::_getpid());
+#else
+    return static_cast<unsigned long>(::getpid());
+#endif
+}
+
 std::string buildOtlpPayload(const Config &config, const std::string &snapshot, const std::string &source) {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     const std::uint64_t unix_nano = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
-    const std::string identity = snapshot + std::to_string(unix_nano) + std::to_string(::getpid());
+    const std::string identity =
+        snapshot + std::to_string(unix_nano) + std::to_string(currentProcessId());
     const std::uint64_t trace_high = fnv1a(identity, 1469598103934665603ULL);
     const std::uint64_t trace_low = fnv1a(identity, 1099511628211ULL);
     const std::uint64_t span_id = fnv1a(identity, 7809847782465536322ULL);
@@ -283,6 +290,8 @@ std::string buildOtlpPayload(const Config &config, const std::string &snapshot, 
         << shorthand::util::jsonEscape(snapshot) << "\"}}" << "],\"status\":{\"code\":1}}]}]}]}";
     return out.str();
 }
+
+#ifndef _WIN32
 
 int connectWithTimeout(const Config &config, std::string &reason) {
     addrinfo hints{};
@@ -424,7 +433,9 @@ unsigned retryDelay(const Config &config, unsigned completed_attempts) {
     return static_cast<unsigned>(delay);
 }
 
-}  // namespace
+#endif
+
+} // namespace
 
 int main(int argc, char **argv) {
     Config config;
@@ -462,6 +473,10 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+#ifdef _WIN32
+    std::cerr << "shorthand_otlp_exporter is not supported on Windows in this release\n";
+    return 2;
+#else
     DeliveryResult last;
     unsigned attempts = 0;
     for (unsigned attempt = 1; attempt <= config.max_attempts; ++attempt) {
@@ -486,6 +501,5 @@ int main(int argc, char **argv) {
     std::cerr << "OTLP_EXPORT_DELIVERY status=failed delivered=false attempts=" << attempts
               << " http_status=" << last.http_status << " reason=" << last.reason << " source=" << source << "\n";
     return 1;
-}
-
 #endif
+}
