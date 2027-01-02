@@ -20,6 +20,7 @@
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/Passes.h"
 #include "mlir/IR/Verifier.h"
+#include "llvm/Config/llvm-config.h"
 #include <cctype>
 #include <iomanip>
 #include <sstream>
@@ -378,7 +379,11 @@ void registerLoweringPasses() { PassRegistration<LowerPass>(); }
 LogicalResult lowerToLLVM(ModuleOp module,bool optimize) {
     PassManager manager(module.getContext()); manager.enableVerifier(true);
     manager.addPass(createConvertLinalgToLoopsPass());
+#if LLVM_VERSION_MAJOR >= 20
+    manager.addPass(createSCFToControlFlowPass());
+#else
     manager.addPass(createConvertSCFToCFPass());
+#endif
     manager.addPass(createLowerToLLVMPass());
     manager.addPass(createReconcileUnrealizedCastsPass());
     if(optimize) { manager.addPass(createCanonicalizerPass()); manager.addPass(createCSEPass()); }
