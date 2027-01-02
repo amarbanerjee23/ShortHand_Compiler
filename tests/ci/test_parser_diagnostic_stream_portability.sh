@@ -3,20 +3,23 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MAIN="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/main.cpp"
+SCANNER="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src/scanner_parser/scanner.ll"
 
 [[ -s "${MAIN}" ]] || { echo "error: compiler main source missing" >&2; exit 1; }
+[[ -s "${SCANNER}" ]] || { echo "error: scanner source missing" >&2; exit 1; }
 
-grep -Fq 'flex_output = tmpfile();' "${MAIN}" || {
-  echo "error: Flex diagnostic stream must use portable tmpfile()" >&2
+if grep -Fq 'tmpfile(' "${MAIN}"; then
+  echo "error: compiler entry point must not call tmpfile() (fails with EACCES for non-Admin Windows users)" >&2
   exit 1
-}
-grep -Fq 'bison_output = tmpfile();' "${MAIN}" || {
-  echo "error: Bison diagnostic stream must use portable tmpfile()" >&2
-  exit 1
-}
+fi
 
 if grep -Fq 'fopen("/dev/null"' "${MAIN}"; then
   echo "error: compiler entry point reintroduced POSIX-only /dev/null diagnostic streams" >&2
+  exit 1
+fi
+
+if grep -Eq '^[[:space:]]*fprintf\(flex_output,' "${SCANNER}"; then
+  echo "error: scanner.ll contains unguarded fprintf(flex_output, ...) call" >&2
   exit 1
 fi
 

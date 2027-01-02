@@ -6,7 +6,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -24,6 +26,22 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -360,15 +378,225 @@ private:
     fs::path path_;
 };
 
-static std::string doubleQuoted(const std::string &value) {
-    std::string out = "\"";
-    for (char ch : value) {
-        if (ch == '\\' || ch == '"' || ch == '$' || ch == '`') out.push_back('\\');
+struct ProcessResult {
+    bool launched = false;
+    bool executableNotFound = false;
+    int exitCode = -1;
+    std::string launchError;
+};
+
+#ifdef _WIN32
+static std::wstring quoteWindowsArg(const std::wstring &arg) {
+    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos)
+        return arg;
+    std::wstring out;
+    out.push_back(L'"');
+    std::size_t backslashes = 0;
+    for (wchar_t ch : arg) {
+        if (ch == L'\\') {
+            ++backslashes;
+            continue;
+        }
+        if (ch == L'"') {
+            out.append(backslashes * 2U + 1U, L'\\');
+            out.push_back(L'"');
+            backslashes = 0;
+            continue;
+        }
+        if (backslashes > 0) {
+            out.append(backslashes, L'\\');
+            backslashes = 0;
+        }
         out.push_back(ch);
     }
-    out.push_back('"');
+    if (backslashes > 0)
+        out.append(backslashes * 2U, L'\\');
+    out.push_back(L'"');
     return out;
 }
+
+static ProcessResult runCompilerParse(const fs::path &compilerPath, const fs::path &sourcePath,
+                                      const fs::path &stdoutPath, const fs::path &stderrPath) {
+    ProcessResult result;
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(SECURITY_ATTRIBUTES);
+    sa.lpSecurityDescriptor = nullptr;
+    sa.bInheritHandle = TRUE;
+
+    HANDLE inHandle = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE outHandle =
+        CreateFileW(stdoutPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE errHandle =
+        CreateFileW(stderrPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (inHandle == INVALID_HANDLE_VALUE || outHandle == INVALID_HANDLE_VALUE ||
+        errHandle == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        if (inHandle != INVALID_HANDLE_VALUE)
+            CloseHandle(inHandle);
+        if (outHandle != INVALID_HANDLE_VALUE)
+            CloseHandle(outHandle);
+        if (errHandle != INVALID_HANDLE_VALUE)
+            CloseHandle(errHandle);
+        result.launchError =
+            "failed to open process stdio handles (Win32 error " + std::to_string(err) + ")";
+        return result;
+    }
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(STARTUPINFOW);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = inHandle;
+    si.hStdOutput = outHandle;
+    si.hStdError = errHandle;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring cmdLine = quoteWindowsArg(compilerPath.wstring()) + L" " +
+                           quoteWindowsArg(sourcePath.wstring()) + L" parse";
+    const BOOL created = CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, TRUE,
+                                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    const DWORD createErr = created ? 0 : GetLastError();
+    CloseHandle(inHandle);
+    CloseHandle(outHandle);
+    CloseHandle(errHandle);
+
+    if (!created) {
+        result.executableNotFound =
+            (createErr == ERROR_FILE_NOT_FOUND || createErr == ERROR_PATH_NOT_FOUND ||
+             createErr == ERROR_ACCESS_DENIED || createErr == ERROR_BAD_EXE_FORMAT);
+        result.launchError = "CreateProcessW failed with Win32 error " + std::to_string(createErr);
+        return result;
+    }
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exitCode = 1;
+    if (!GetExitCodeProcess(pi.hProcess, &exitCode))
+        exitCode = 1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    result.launched = true;
+    result.exitCode = static_cast<int>(exitCode);
+    return result;
+}
+#else
+static ProcessResult runCompilerParse(const fs::path &compilerPath, const fs::path &sourcePath,
+                                      const fs::path &stdoutPath, const fs::path &stderrPath) {
+    ProcessResult result;
+    const int outFd = ::open(stdoutPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (outFd < 0) {
+        result.launchError =
+            std::string("failed to open stdout capture file: ") + std::strerror(errno);
+        return result;
+    }
+    const int errFd = ::open(stderrPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (errFd < 0) {
+        const int savedErrno = errno;
+        ::close(outFd);
+        result.launchError =
+            std::string("failed to open stderr capture file: ") + std::strerror(savedErrno);
+        return result;
+    }
+
+    int errPipe[2] = {-1, -1};
+    if (::pipe(errPipe) != 0) {
+        const int savedErrno = errno;
+        ::close(outFd);
+        ::close(errFd);
+        result.launchError =
+            std::string("failed to create exec error pipe: ") + std::strerror(savedErrno);
+        return result;
+    }
+    (void)::fcntl(errPipe[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(errPipe[1], F_SETFD, FD_CLOEXEC);
+
+    const std::string compilerStr = compilerPath.string();
+    const std::string sourceStr = sourcePath.string();
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        const int savedErrno = errno;
+        ::close(errPipe[0]);
+        ::close(errPipe[1]);
+        ::close(outFd);
+        ::close(errFd);
+        result.launchError = std::string("fork failed: ") + std::strerror(savedErrno);
+        return result;
+    }
+
+    if (pid == 0) {
+        ::close(errPipe[0]);
+        const int devNull = ::open("/dev/null", O_RDONLY);
+        if (devNull >= 0) {
+            (void)::dup2(devNull, STDIN_FILENO);
+            if (devNull != STDIN_FILENO)
+                ::close(devNull);
+        }
+        (void)::dup2(outFd, STDOUT_FILENO);
+        (void)::dup2(errFd, STDERR_FILENO);
+        if (outFd != STDOUT_FILENO && outFd != STDERR_FILENO)
+            ::close(outFd);
+        if (errFd != STDOUT_FILENO && errFd != STDERR_FILENO)
+            ::close(errFd);
+
+        std::string arg0 = compilerStr;
+        std::string arg1 = sourceStr;
+        std::string arg2 = "parse";
+        char *argv[] = {arg0.data(), arg1.data(), arg2.data(), nullptr};
+        ::execvp(argv[0], argv);
+        const int execErrno = errno;
+        const ssize_t ignored = ::write(errPipe[1], &execErrno, sizeof(execErrno));
+        (void)ignored;
+        ::close(errPipe[1]);
+        ::_exit(127);
+    }
+
+    ::close(errPipe[1]);
+    ::close(outFd);
+    ::close(errFd);
+
+    int execErrno = 0;
+    std::size_t totalRead = 0;
+    char *errBuf = reinterpret_cast<char *>(&execErrno);
+    while (totalRead < sizeof(execErrno)) {
+        const ssize_t n = ::read(errPipe[0], errBuf + totalRead, sizeof(execErrno) - totalRead);
+        if (n > 0) {
+            totalRead += static_cast<std::size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    ::close(errPipe[0]);
+
+    int wstatus = 0;
+    while (::waitpid(pid, &wstatus, 0) < 0) {
+        if (errno != EINTR) {
+            wstatus = 0;
+            break;
+        }
+    }
+
+    if (totalRead == sizeof(execErrno)) {
+        result.launched = false;
+        result.executableNotFound =
+            (execErrno == ENOENT || execErrno == ENOTDIR || execErrno == EACCES);
+        result.launchError = std::strerror(execErrno);
+        return result;
+    }
+
+    result.launched = true;
+    if (WIFEXITED(wstatus))
+        result.exitCode = WEXITSTATUS(wstatus);
+    else if (WIFSIGNALED(wstatus))
+        result.exitCode = 128 + WTERMSIG(wstatus);
+    else
+        result.exitCode = -1;
+    return result;
+}
+#endif
 
 static std::optional<std::string> readBoundedRegularFile(const fs::path &path,
                                                          std::size_t maxBytes) {
@@ -415,11 +643,26 @@ static Json::Array compilerDiagnostics(const std::string &text) {
 
         const char *configured = std::getenv("SHORTHAND_COMPILER");
         const std::string compiler = configured && *configured ? configured : "short_hand";
-        std::string command = doubleQuoted(compiler) + " " + doubleQuoted(source.string()) + " parse >" +
-                              doubleQuoted(stdoutPath.string()) + " 2>" + doubleQuoted(stderrPath.string());
-        const int status = std::system(command.c_str());
+        const ProcessResult run =
+            runCompilerParse(fs::path(compiler), source, stdoutPath, stderrPath);
+        if (!run.launched) {
+            std::string message = "compiler parser rejected document";
+            if (run.executableNotFound) {
+                message = "ShortHand compiler oracle unavailable; set SHORTHAND_COMPILER to the "
+                          "short_hand executable";
+            } else if (!run.launchError.empty()) {
+                message = "ShortHand compiler launch failed: " + run.launchError;
+            }
+            diagnostics.emplace_back(Json::Object{{"code", "SHLSP900"},
+                                                  {"message", message},
+                                                  {"range", makeRange(0, 0, 1)},
+                                                  {"severity", 1},
+                                                  {"source", "shorthand-lsp"}});
+            return diagnostics;
+        }
         const std::string errors = readFile(stderrPath);
-        if (status == 0) return diagnostics;
+        if (run.exitCode == 0)
+            return diagnostics;
 
         const auto sourceLines = splitLines(text);
         const std::regex structured(R"((.+?):(\d+):(\d+):\s+(error|warning):\s+\[([^\]]+)\]\s+(.+?)\s+\[range\s+(\d+):(\d+)-(\d+):(\d+)\])");
@@ -451,16 +694,11 @@ static Json::Array compilerDiagnostics(const std::string &text) {
         }
         if (!diagnostics.empty()) return diagnostics;
 
-        std::string message = "compiler parser rejected document";
-        if (errors.find("not found") != std::string::npos || status == 32512 || status == 127) {
-            message = "ShortHand compiler oracle unavailable; set SHORTHAND_COMPILER to the short_hand executable";
-        }
-        diagnostics.emplace_back(Json::Object{
-            {"code", "SHLSP900"},
-            {"message", message},
-            {"range", makeRange(0, 0, 1)},
-            {"severity", 1},
-            {"source", "shorthand-lsp"}});
+        diagnostics.emplace_back(Json::Object{{"code", "SHLSP900"},
+                                              {"message", "compiler parser rejected document"},
+                                              {"range", makeRange(0, 0, 1)},
+                                              {"severity", 1},
+                                              {"source", "shorthand-lsp"}});
         return diagnostics;
     } catch (const std::exception &ex) {
         diagnostics.emplace_back(Json::Object{
@@ -853,6 +1091,10 @@ private:
 } // namespace shorthand::lsp
 
 int main() {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
     shorthand::lsp::Server server;
     return server.run(std::cin, std::cout, std::cerr);
 }

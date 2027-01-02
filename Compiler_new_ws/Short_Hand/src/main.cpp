@@ -42,8 +42,8 @@ namespace fs = std::filesystem;
 namespace diag = shorthand::diagnostics;
 namespace shmod = shorthand::modules;
 
-FILE * flex_output;
-FILE * bison_output;
+FILE *flex_output = nullptr;
+FILE *bison_output = nullptr;
 const char *shorthand_source_path = nullptr;
 
 extern "C" FILE *yyin;
@@ -228,9 +228,21 @@ static int finish_with(int status) {
 }
 
 static bool validate_regular_file_size(const char *path) {
+    std::uint64_t source_size = 0;
+#ifdef _WIN32
+    struct _stat64 source_stat {};
+    if (::_stat64(path, &source_stat) != 0 || (source_stat.st_mode & _S_IFREG) == 0 ||
+        source_stat.st_size < 0)
+        return true;
+    source_size = static_cast<std::uint64_t>(source_stat.st_size);
+#else
     struct stat source_stat {};
-    if (stat(path, &source_stat) != 0 || !S_ISREG(source_stat.st_mode)) return true;
-    if (shorthand::parser::validateSourceBytes(static_cast<std::uint64_t>(source_stat.st_size))) return true;
+    if (::stat(path, &source_stat) != 0 || !S_ISREG(source_stat.st_mode) || source_stat.st_size < 0)
+        return true;
+    source_size = static_cast<std::uint64_t>(source_stat.st_size);
+#endif
+    if (shorthand::parser::validateSourceBytes(source_size))
+        return true;
     shorthand::parser::emitParserGuardFailure(path, 1, 1, 1, 1);
     return false;
 }
@@ -576,13 +588,6 @@ int main(int argc, char *argv[])
             std::cout << '\n';
         }
         return 0;
-    }
-
-    flex_output = tmpfile();
-    bison_output = tmpfile();
-    if (!flex_output || !bison_output) {
-        fprintf(stderr, "Could not initialize parser diagnostic streams.\n");
-        return finish_with(1);
     }
 
     std::error_code path_error;

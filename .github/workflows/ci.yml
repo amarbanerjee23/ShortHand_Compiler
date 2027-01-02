@@ -796,12 +796,43 @@ jobs:
           set -euo pipefail
           export PATH="/ucrt64/bin:/usr/bin:${PATH}"
           test -x build-windows/shorthand_lsp.exe
+          python3 tests/tooling/test_lsp_roundtrip.py \
+            --lsp "$PWD/build-windows/shorthand_lsp.exe" \
+            --compiler "$PWD/build-windows/short_hand.exe"
           ./build-windows/shorthand_serving_worker.exe self-test
           ./build-windows/shorthand_prometheus_adapter.exe --help >/tmp/shorthand_windows_prom_help.out
           ./build-windows/shorthand_otlp_exporter.exe --help >/tmp/shorthand_windows_otlp_help.out
           ./build-windows/shorthand_otlp_exporter.exe --dry-run >/tmp/shorthand_windows_otlp_dryrun.json 2>/tmp/shorthand_windows_otlp_dryrun.log
           grep -Fq '"resourceSpans"' /tmp/shorthand_windows_otlp_dryrun.json
           grep -Fq '"shorthand.runtime.snapshot"' /tmp/shorthand_windows_otlp_dryrun.json
+
+      - name: Native MSVC CMake build without Bash (Windows x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cleanPath = ($env:PATH -split ';' | Where-Object {
+            $_ -and -not (Test-Path (Join-Path $_ 'bash.exe'))
+          }) -join ';'
+          $env:PATH = $cleanPath
+          if (Get-Command bash -ErrorAction SilentlyContinue) {
+            throw 'bash unexpectedly remained on PATH during native MSVC check'
+          }
+          $cmakeArgs = @(
+            '-S', '.',
+            '-B', 'build-msvc',
+            '-G', 'Visual Studio 17 2022',
+            '-A', 'x64',
+            '-DBISON_EXECUTABLE=C:/msys64/usr/bin/bison.exe'
+          )
+          if (Test-Path 'C:/Program Files/OpenSSL-Win64') {
+            $cmakeArgs += '-DOPENSSL_ROOT_DIR=C:/Program Files/OpenSSL-Win64'
+          }
+          & cmake @cmakeArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmake --build build-msvc --config Release --target shorthand_lsp shorthand_runtime shorthand_core shorthand_serving_worker shorthand_c3eco_measure shorthand_c3eco_assess green_ai_tool --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & python tests/tooling/test_lsp_roundtrip.py --lsp build-msvc/Release/shorthand_lsp.exe --compiler build-windows/short_hand.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install upgrade uninstall Windows SDK lifecycle
         run: |

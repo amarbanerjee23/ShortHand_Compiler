@@ -8,7 +8,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-add_compile_options(-Wall -Wextra -Wpedantic)
+if(MSVC)
+  add_compile_options(/W4)
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
 option(SHORTHAND_ENABLE_ONNXRUNTIME "Enable ONNX Runtime backend" OFF)
 option(SHORTHAND_AUTO_FETCH_ONNXRUNTIME "Auto-provision pinned ONNX Runtime CPU SDK when SHORTHAND_ENABLE_ONNXRUNTIME is ON and ONNXRUNTIME_ROOT is empty" ON)
 option(SHORTHAND_ENABLE_TENSORRT "Enable TensorRT backend" OFF)
@@ -120,7 +124,10 @@ if(OPENSSL_VERSION VERSION_GREATER_EQUAL "5.0")
   message(FATAL_ERROR "The auditor contract currently qualifies OpenSSL 3.x/4.x only")
 endif()
 find_program(LLVM_CONFIG llvm-config)
-find_program(BASH_EXECUTABLE bash REQUIRED)
+find_program(BASH_EXECUTABLE bash)
+if(NOT BASH_EXECUTABLE)
+  message(STATUS "bash not found; skipping optional Bash-driven validation and CTest targets")
+endif()
 
 if(LLVM_CONFIG)
 execute_process(
@@ -171,14 +178,16 @@ else()
   message(WARNING "flex not found; using checked-in lex.yy.c")
 endif()
 
-add_custom_target(shorthand_runtime_source_lowering
-  COMMAND ${BASH_EXECUTABLE}
-          ${CMAKE_CURRENT_SOURCE_DIR}/scripts/apply_external_runtime_to_ir_source.sh
-          ${SRC_DIR}/visitors/IR_Generator.cpp
-  DEPENDS ${SRC_DIR}/visitors/IR_Generator.cpp ${CMAKE_CURRENT_SOURCE_DIR}/scripts/apply_external_runtime_to_ir_source.sh
-  COMMENT "Applying source-level external runtime lowering to IR_Generator.cpp"
-  VERBATIM
-)
+if(BASH_EXECUTABLE)
+  add_custom_target(shorthand_runtime_source_lowering
+    COMMAND ${BASH_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/scripts/apply_external_runtime_to_ir_source.sh
+            ${SRC_DIR}/visitors/IR_Generator.cpp
+    DEPENDS ${SRC_DIR}/visitors/IR_Generator.cpp ${CMAKE_CURRENT_SOURCE_DIR}/scripts/apply_external_runtime_to_ir_source.sh
+    COMMENT "Applying source-level external runtime lowering to IR_Generator.cpp"
+    VERBATIM
+  )
+endif()
 
 set_source_files_properties(
   ${PARSER_SRC}
@@ -414,7 +423,9 @@ add_executable(short_hand
   ${SRC_DIR}/runtime/TensorLoader.cpp
   ${SHORTHAND_AI_RUNTIME_SOURCES}
 )
-add_dependencies(short_hand shorthand_runtime_source_lowering)
+if(TARGET shorthand_runtime_source_lowering)
+  add_dependencies(short_hand shorthand_runtime_source_lowering)
+endif()
 target_include_directories(short_hand PRIVATE ${SRC_DIR} ${GENERATED_DIR})
 target_compile_options(short_hand PRIVATE ${LLVM_CXXFLAGS})
 target_compile_definitions(short_hand PRIVATE SHORTHAND_HAS_ONNXRUNTIME=${SHORTHAND_HAS_ONNXRUNTIME} SHORTHAND_HAS_TENSORRT=${SHORTHAND_HAS_TENSORRT} SHORTHAND_HAS_OPENVINO=${SHORTHAND_HAS_OPENVINO} SHORTHAND_HAS_LIBTORCH=${SHORTHAND_HAS_LIBTORCH} SHORTHAND_HAS_LLAMACPP=${SHORTHAND_HAS_LLAMACPP} SHORTHAND_HAS_OPENBLAS=${SHORTHAND_HAS_OPENBLAS} SHORTHAND_HAS_EIGEN=${SHORTHAND_HAS_EIGEN})
@@ -686,7 +697,8 @@ endif()
 
 if(SHORTHAND_BUILD_TESTING)
   enable_testing()
-  add_test(NAME mlir_dialect
+  if(BASH_EXECUTABLE)
+    add_test(NAME mlir_dialect
     COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_mlir_dialect.sh)
   set_tests_properties(mlir_dialect PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} TIMEOUT 1800)
 
@@ -812,6 +824,7 @@ if(SHORTHAND_BUILD_TESTING)
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_C3ECO_MEASURE_BIN=$<TARGET_FILE:shorthand_c3eco_measure>;SHORTHAND_C3ECO_AUDIT_BIN=$<TARGET_FILE:shorthand_c3eco_audit>"
   )
+  endif()
 
   add_test(
     NAME cmake_short_hand_greenai_run
@@ -842,23 +855,25 @@ if(SHORTHAND_BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND} -E echo "$<TARGET_FILE:shorthand_c3eco_assess>"
   )
 
-  add_test(
-    NAME language_comprehensive
-    COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_comprehensive/run_comprehensive_suite.sh
-  )
-  set_tests_properties(language_comprehensive PROPERTIES
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
-  )
+  if(BASH_EXECUTABLE)
+    add_test(
+      NAME language_comprehensive
+      COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_comprehensive/run_comprehensive_suite.sh
+    )
+    set_tests_properties(language_comprehensive PROPERTIES
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+      ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
+    )
 
-  add_test(
-    NAME target_isa_and_metadata
-    COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_comprehensive/test_target_isa_and_metadata.sh
-  )
-  set_tests_properties(target_isa_and_metadata PROPERTIES
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
-  )
+    add_test(
+      NAME target_isa_and_metadata
+      COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_comprehensive/test_target_isa_and_metadata.sh
+    )
+    set_tests_properties(target_isa_and_metadata PROPERTIES
+      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+      ENVIRONMENT "SHORTHAND_BIN=$<TARGET_FILE:short_hand>;SHORTHAND_RUNTIME_LIB=$<TARGET_FILE:shorthand_runtime>"
+    )
+  endif()
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
@@ -902,31 +917,42 @@ if(SHORTHAND_BUILD_TESTING)
       NAME onnx_dynamic_shapes
       COMMAND $<TARGET_FILE:test_onnx_dynamic_shapes>
     )
+    if(WIN32)
+      file(TO_NATIVE_PATH "${ONNXRUNTIME_ROOT}/lib" _shorthand_ort_lib_native)
+      string(REPLACE ";" "\\;" _shorthand_escaped_path "$ENV{PATH}")
+      set(_shorthand_ort_test_env "PATH=${_shorthand_ort_lib_native}\\;${_shorthand_escaped_path}")
+    elseif(APPLE)
+      set(_shorthand_ort_test_env "DYLD_LIBRARY_PATH=${ONNXRUNTIME_ROOT}/lib:$ENV{DYLD_LIBRARY_PATH}")
+    else()
+      set(_shorthand_ort_test_env "LD_LIBRARY_PATH=${ONNXRUNTIME_ROOT}/lib:$ENV{LD_LIBRARY_PATH}")
+    endif()
     set_tests_properties(onnx_dynamic_shapes PROPERTIES
       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-      ENVIRONMENT "LD_LIBRARY_PATH=${ONNXRUNTIME_ROOT}/lib:$ENV{LD_LIBRARY_PATH}"
+      ENVIRONMENT "${_shorthand_ort_test_env}"
     )
   endif()
 
-  add_test(
-    NAME runtime_production_packaging
-    COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_runtime_production_packaging.sh
-  )
-  set_tests_properties(runtime_production_packaging PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-
-  if(TARGET shorthand_prometheus_adapter)
+  if(BASH_EXECUTABLE)
     add_test(
-      NAME prometheus_scrape_adapter
-      COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_prometheus_scrape_adapter.sh
+      NAME runtime_production_packaging
+      COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_runtime_production_packaging.sh
     )
-    set_tests_properties(prometheus_scrape_adapter PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-  endif()
+    set_tests_properties(runtime_production_packaging PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-  if(TARGET shorthand_otlp_exporter)
-    add_test(
-      NAME otlp_exporter_adapter
-      COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_otlp_exporter_adapter.sh
-    )
-    set_tests_properties(otlp_exporter_adapter PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    if(TARGET shorthand_prometheus_adapter)
+      add_test(
+        NAME prometheus_scrape_adapter
+        COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_prometheus_scrape_adapter.sh
+      )
+      set_tests_properties(prometheus_scrape_adapter PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
+
+    if(TARGET shorthand_otlp_exporter)
+      add_test(
+        NAME otlp_exporter_adapter
+        COMMAND ${BASH_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_otlp_exporter_adapter.sh
+      )
+      set_tests_properties(otlp_exporter_adapter PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
   endif()
 endif()
