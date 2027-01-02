@@ -808,11 +808,13 @@ SemanticAnalyzer::expressionResolvedType(AST_EXPRESSION_RULE *expression) {
                 const auto &d = tensor->second;
                 const auto elem_type = shorthand::ai::parseElementType(d.element_type);
                 const bool has_valid_shape =
-                    (!d.dynamic && d.total_elements > 0) || !d.dynamic_dims.empty();
+                    (!d.dynamic && d.total_elements > 0 && d.total_elements <= 16777216) ||
+                    !d.dynamic_dims.empty();
                 if (!isSupportedTensorElementType(elem_type) || !has_valid_shape) {
                     diagnostics.errorAtNode(
                         array, diag::SemanticUnsupportedExecutableType,
-                        "tensor indexing requires a supported tensor element type and valid shape");
+                        "tensor indexing requires a supported tensor element type and valid shape "
+                        "(at most 16777216 elements)");
                     return ResolvedType{ShortType::Void, "", false};
                 }
                 const auto &idx_list = array->indices;
@@ -1785,7 +1787,8 @@ int SemanticAnalyzer::visit(AST_PROGRAM *p) {
                 const auto et = shorthand::ai::parseElementType(d->element_type);
                 if (!isSupportedTensorElementType(et))
                     return false;
-                return (!d->dynamic && d->total_elements > 0) || !d->dynamic_dims.empty();
+                return (!d->dynamic && d->total_elements > 0 && d->total_elements <= 16777216) ||
+                       !d->dynamic_dims.empty();
             };
             bool all_ok = !in_decls.empty() && !out_decls.empty() &&
                           in_decls.size() == infer->input_names.size() &&
@@ -1799,7 +1802,8 @@ int SemanticAnalyzer::visit(AST_PROGRAM *p) {
             if (!all_ok) {
                 diagnostics.errorAtNode(infer, diag::SemanticUnsupportedExecutableType,
                                         "value inference requires declared tensors with supported "
-                                        "element types and valid shapes");
+                                        "element types and valid shapes (at most 16777216 "
+                                        "elements)");
             } else if (models.count(infer->model_name)) {
                 const auto &model = models.at(infer->model_name);
                 const auto model_prec = shorthand::ai::parseElementType(model.precision);

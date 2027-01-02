@@ -327,9 +327,8 @@ struct Verifier {
             if (!s.isStatic())
                 return false;
             const std::int64_t n = s.elementCount();
-            const std::int64_t maxBytes = 1LL << 30;
             const std::int64_t b = elementBytes(elem);
-            return n > 0 && n <= maxBytes / b;
+            return b > 0 && n > 0 && n <= 16777216;
         };
         for (const auto &m : p.models) {
             if (!identifier(m.name) || !modelNames.insert(m.name).second || !element(m.precision) ||
