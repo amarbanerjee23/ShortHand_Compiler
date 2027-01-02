@@ -256,6 +256,35 @@ void invalidate_prepared_handles() {
 }
 
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
+void release_bridge_sessions_at_exit() noexcept {
+    try {
+        std::shared_ptr<shorthand::ai::PreparedInferenceCache> old_cache;
+        std::shared_ptr<shorthand::ai::AIRuntime> old_runtime;
+        {
+            std::lock_guard<std::mutex> cache_lock(cache_mutex);
+            old_cache = std::move(bridge_prepared_cache);
+            old_runtime = std::move(bridge_runtime);
+            bridge_descriptor.reset();
+        }
+        old_cache.reset();
+        old_runtime.reset();
+        std::vector<std::unique_ptr<PreparedHandleSlot>> old_handles;
+        {
+            std::lock_guard<std::mutex> hguard(handle_mutex);
+            old_handles = std::move(prepared_handles);
+            if (++handle_generation_counter == 0)
+                handle_generation_counter = 1;
+        }
+        old_handles.clear();
+    } catch (...) {
+    }
+}
+
+void ensure_bridge_exit_cleanup_registered() {
+    static const int registered = std::atexit(release_bridge_sessions_at_exit);
+    (void)registered;
+}
+
 void invalidate_bridge_registration() {
     std::shared_ptr<shorthand::ai::PreparedInferenceCache> cache;
     {
@@ -704,6 +733,8 @@ int execute_typed_buffer_through_ai_runtime(const ModelRecord &model, const Tens
         output_buffer.resize(scratch_count);
     auto result = runtime->inferCachedInto(model_spec, input_buffer, *cache, output_buffer.data(),
                                            scratch_count);
+    if (cache->preparedSession() != nullptr)
+        ensure_bridge_exit_cleanup_registered();
     SHORTHAND_PHASE_NEXT(bridge_output);
     int status = shorthand::runtime_bridge::runtimeStatusFromInferenceStatus(result.status);
     std::string backend = result.backend_name.empty() ? shorthand::ai::backendKindToString(result.backend) : result.backend_name;
@@ -791,6 +822,8 @@ int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
     }
     runtime->refreshPolicyFromEnvironment();
     auto result = runtime->inferMultiCached(model_spec, inputs, *cache);
+    if (cache->preparedSession() != nullptr)
+        ensure_bridge_exit_cleanup_registered();
     SHORTHAND_PHASE_NEXT(bridge_output);
 
     int status = shorthand::runtime_bridge::runtimeStatusFromInferenceStatus(result.status);
@@ -1826,6 +1859,8 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
 
     auto result = runtime->inferCachedInto(slot->model_spec, slot->input_buffer,
                                            slot->prepared_cache, target_buffer, scratch_count);
+    if (slot->prepared_cache.preparedSession() != nullptr)
+        ensure_bridge_exit_cleanup_registered();
     SHORTHAND_PHASE_NEXT(bridge_output);
     int status = shorthand::runtime_bridge::runtimeStatusFromInferenceStatus(result.status);
     const char *backend_cstr = nullptr;

@@ -660,7 +660,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         if (model_path.empty()) {
             r.status = InferenceStatus::InvalidInput;
             r.reason = "missing_model_path";
-            attachTelemetry(r, telemetry_timer.finish("invalid_input", r.reason, input.f32Size(), 0));
+            attachTelemetry(r,
+                            telemetry_timer.finish("invalid_input", r.reason, input.f32Size(), 0));
             return r;
         }
 
@@ -678,7 +679,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         if (session.GetInputCount() == 0 || session.GetOutputCount() == 0) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnx_model_missing_input_or_output";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
+            attachTelemetry(r,
+                            telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
             return r;
         }
 
@@ -687,33 +689,28 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         if (input_name.empty() || output_name.empty()) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_failed_to_read_io_names";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
+            attachTelemetry(r,
+                            telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
             return r;
         }
 
         std::vector<int64_t> input_shape = input.spec.shape;
-        Ort::MemoryInfo memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        Ort::MemoryInfo memory_info =
+            Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
-            memory_info,
-            const_cast<float *>(input.f32Data()),
-            input.f32Size(),
-            input_shape.data(),
+            memory_info, const_cast<float *>(input.f32Data()), input.f32Size(), input_shape.data(),
             input_shape.size());
 
         const char *input_names[] = {input_name.c_str()};
         const char *output_names[] = {output_name.c_str()};
-        auto output_tensors = session.Run(
-            Ort::RunOptions{nullptr},
-            input_names,
-            &input_tensor,
-            1,
-            output_names,
-            1);
+        auto output_tensors =
+            session.Run(Ort::RunOptions{nullptr}, input_names, &input_tensor, 1, output_names, 1);
 
         if (output_tensors.empty() || !output_tensors.front().IsTensor()) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_output_not_tensor";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
+            attachTelemetry(r,
+                            telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
             return r;
         }
 
@@ -721,7 +718,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         if (type_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_output_not_float32";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
+            attachTelemetry(r,
+                            telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
             return r;
         }
 
@@ -729,7 +727,8 @@ InferenceResult OnnxRuntimeCudaBackend::infer(const ModelSpec &model, const Tens
         if (validateShape(model.output.shape) && type_info.GetShape() != model.output.shape) {
             r.status = InferenceStatus::RuntimeError;
             r.reason = "onnxruntime_output_shape_mismatch";
-            attachTelemetry(r, telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
+            attachTelemetry(r,
+                            telemetry_timer.finish("runtime_error", r.reason, input.f32Size(), 0));
             return r;
         }
         float *output_data = output_tensors.front().GetTensorMutableData<float>();
