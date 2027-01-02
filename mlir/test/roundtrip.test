@@ -10,7 +10,7 @@
 # RUN: %shorthand-opt %example --mlir-print-debuginfo -o %t.loc
 # RUN: %shorthand-opt %t.loc --mlir-print-debuginfo -o %t.loc2
 # RUN: diff -u %t.loc %t.loc2
-# RUN: %FileCheck %s < %t.first
+# RUN: %FileCheck %s --input-file=%t.first
 # CHECK: shorthand.model @classifier
 # CHECK-SAME: signature = !shorthand.model<tensor<1x4xf32>, tensor<1x2xf32>>
 # CHECK: shorthand.greenai_contract @classifier_workload
