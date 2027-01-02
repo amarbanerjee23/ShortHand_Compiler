@@ -120,7 +120,11 @@ struct RuntimeCounters {
 };
 
 // Lock order: registry_mutex -> cache_mutex -> prepared_cache.mutex_
+//             registry_mutex -> handle_mutex -> slot_mutex
 //             registry_mutex -> telemetry_mutex
+// Never acquire registry_mutex while holding cache_mutex, handle_mutex,
+// slot_mutex, or telemetry_mutex. Never hold registry_mutex, handle_mutex,
+// or slot_mutex across backend inference execution.
 std::shared_mutex registry_mutex;
 std::map<std::string, ModelRecord> models;
 std::map<std::string, TensorRecord> tensors;
@@ -159,16 +163,15 @@ struct PreparedHandleSlot {
     bool infer_log_enabled = false;
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
     shorthand::ai::ModelSpec model_spec;
-    shorthand::ai::TensorBuffer input_buffer;
-    std::vector<float> output_scratch;
     shorthand::ai::PreparedInferenceCache prepared_cache;
+    mutable std::mutex slot_mutex;
     std::string cached_backend;
     std::string cached_reason;
     std::string cached_warm_telemetry_fragment;
 #endif
 };
 
-std::vector<std::unique_ptr<PreparedHandleSlot>> prepared_handles;
+std::vector<std::shared_ptr<PreparedHandleSlot>> prepared_handles;
 std::uint32_t handle_generation_counter = 1;
 
 void *encode_handle(std::size_t index, std::uint32_t generation) {
@@ -184,7 +187,7 @@ void *encode_handle(std::size_t index, std::uint32_t generation) {
     }
 }
 
-PreparedHandleSlot *resolve_handle(void *handle, std::size_t &out_index) {
+std::shared_ptr<PreparedHandleSlot> resolve_handle(void *handle, std::size_t &out_index) {
     if (!handle)
         return nullptr;
     const std::uintptr_t token = reinterpret_cast<std::uintptr_t>(handle);
@@ -203,13 +206,14 @@ PreparedHandleSlot *resolve_handle(void *handle, std::size_t &out_index) {
             return nullptr;
         index = static_cast<std::size_t>(slot_id - 1);
     }
+    std::lock_guard<std::mutex> hguard(handle_mutex);
     if (index >= prepared_handles.size() || !prepared_handles[index])
         return nullptr;
-    auto &slot = *prepared_handles[index];
-    if (!slot.active || slot.generation != generation)
+    const auto &slot = prepared_handles[index];
+    if (!slot->active || slot->generation != generation)
         return nullptr;
     out_index = index;
-    return &slot;
+    return slot;
 }
 int last_infer_status = SHORTHAND_RUNTIME_NOT_EXECUTED;
 std::string last_infer_backend = "none";
@@ -241,12 +245,14 @@ struct LazyBridgeRequestState {
 LazyBridgeRequestState lazy_bridge_request;
 
 void invalidate_prepared_handles() {
+    std::vector<std::shared_ptr<PreparedHandleSlot>> old_handles;
     {
         std::lock_guard<std::mutex> hguard(handle_mutex);
-        prepared_handles.clear();
+        old_handles = std::move(prepared_handles);
         if (++handle_generation_counter == 0)
             handle_generation_counter = 1;
     }
+    old_handles.clear();
     {
         std::lock_guard<std::mutex> tguard(telemetry_mutex);
         if (lazy_bridge_request.kind == LazyBridgeRequestKind::HandleRef) {
@@ -268,7 +274,7 @@ void release_bridge_sessions_at_exit() noexcept {
         }
         old_cache.reset();
         old_runtime.reset();
-        std::vector<std::unique_ptr<PreparedHandleSlot>> old_handles;
+        std::vector<std::shared_ptr<PreparedHandleSlot>> old_handles;
         {
             std::lock_guard<std::mutex> hguard(handle_mutex);
             old_handles = std::move(prepared_handles);
@@ -543,15 +549,20 @@ std::string format_infer_bridge_request_json(const LazyBridgeRequestState &req) 
                                                  req.expected_output_elements, req.output_count);
     }
     if (req.kind == LazyBridgeRequestKind::HandleRef) {
-        std::lock_guard<std::mutex> hguard(handle_mutex);
-        if (req.handle_index < prepared_handles.size() && prepared_handles[req.handle_index] &&
-            prepared_handles[req.handle_index]->active &&
-            prepared_handles[req.handle_index]->generation == req.handle_generation) {
-            const auto &slot = *prepared_handles[req.handle_index];
+        std::shared_ptr<PreparedHandleSlot> slot;
+        {
+            std::lock_guard<std::mutex> hguard(handle_mutex);
+            if (req.handle_index < prepared_handles.size() && prepared_handles[req.handle_index] &&
+                prepared_handles[req.handle_index]->active &&
+                prepared_handles[req.handle_index]->generation == req.handle_generation) {
+                slot = prepared_handles[req.handle_index];
+            }
+        }
+        if (slot) {
             return build_typed_buffer_bridge_request(
-                slot.model, slot.input, slot.output, req.backend.empty() ? "none" : req.backend,
+                slot->model, slot->input, slot->output, req.backend.empty() ? "none" : req.backend,
                 req.status, req.reason.empty() ? "unspecified" : req.reason, req.input_count,
-                req.output_capacity, slot.expected_input, slot.expected_output, req.output_count);
+                req.output_capacity, slot->expected_input, slot->expected_output, req.output_count);
         }
     }
     return "{}";
@@ -770,10 +781,10 @@ int execute_typed_buffer_through_ai_runtime(const ModelRecord &model, const Tens
 }
 
 int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
-                                           const std::vector<const TensorRecord *> &input_records,
+                                           const std::vector<TensorRecord> &input_records,
                                            const void *const *input_buffers,
                                            const int *input_element_counts,
-                                           const std::vector<const TensorRecord *> &output_records,
+                                           const std::vector<TensorRecord> &output_records,
                                            void *const *output_buffers,
                                            const int *output_capacities, int *output_element_counts,
                                            const std::vector<long long> &expected_outputs) {
@@ -782,10 +793,10 @@ int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
     std::vector<shorthand::runtime_bridge::RuntimeBridgeTensorInput> bridge_outputs;
     bridge_inputs.reserve(input_records.size());
     bridge_outputs.reserve(output_records.size());
-    for (const auto *rec : input_records)
-        bridge_inputs.push_back(bridge_tensor_input(*rec));
-    for (const auto *rec : output_records)
-        bridge_outputs.push_back(bridge_tensor_input(*rec));
+    for (const auto &rec : input_records)
+        bridge_inputs.push_back(bridge_tensor_input(rec));
+    for (const auto &rec : output_records)
+        bridge_outputs.push_back(bridge_tensor_input(rec));
 
     auto model_spec = shorthand::runtime_bridge::buildModelSpecMulti(bridge_model_input(model),
                                                                      bridge_inputs, bridge_outputs);
@@ -899,8 +910,8 @@ int execute_multi_typed_through_ai_runtime(const ModelRecord &model,
     if (!input_records.empty() && !output_records.empty()) {
         record_typed_buffer_infer_telemetry(
             status, backend, reason, std::move(result.telemetry_json_fragment), model,
-            *input_records[0], *output_records[0], input_element_counts[0], output_capacities[0],
-            declared_element_count(*input_records[0]), expected_outputs[0],
+            input_records[0], output_records[0], input_element_counts[0], output_capacities[0],
+            declared_element_count(input_records[0]), expected_outputs[0],
             output_element_counts[0]);
     } else {
         {
@@ -1152,11 +1163,18 @@ extern "C" const char *short_runtime_last_infer_telemetry_json(void) {
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
     if (ai_fragment.empty() && status == SHORTHAND_RUNTIME_OK &&
         req.kind == LazyBridgeRequestKind::HandleRef) {
-        std::shared_lock<std::shared_mutex> reg_lock(registry_mutex);
-        if (req.handle_index < prepared_handles.size() && prepared_handles[req.handle_index] &&
-            prepared_handles[req.handle_index]->active &&
-            prepared_handles[req.handle_index]->generation == req.handle_generation) {
-            ai_fragment = prepared_handles[req.handle_index]->cached_warm_telemetry_fragment;
+        std::shared_ptr<PreparedHandleSlot> slot;
+        {
+            std::lock_guard<std::mutex> hguard(handle_mutex);
+            if (req.handle_index < prepared_handles.size() && prepared_handles[req.handle_index] &&
+                prepared_handles[req.handle_index]->active &&
+                prepared_handles[req.handle_index]->generation == req.handle_generation) {
+                slot = prepared_handles[req.handle_index];
+            }
+        }
+        if (slot) {
+            std::lock_guard<std::mutex> sguard(slot->slot_mutex);
+            ai_fragment = slot->cached_warm_telemetry_fragment;
         }
     }
 #endif
@@ -1674,27 +1692,39 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
     const std::string input_key = s(input_name);
     const std::string output_key = s(output_name);
 
-    auto model_it = models.find(model_key);
-    if (model_it == models.end()) {
-        log_status("prepare_handle", SHORTHAND_RUNTIME_MODEL_NOT_FOUND,
-                   "model=" + model_key + " reason=model_not_registered");
-        return SHORTHAND_RUNTIME_MODEL_NOT_FOUND;
-    }
-    auto input_it = tensors.find(input_key);
-    if (input_it == tensors.end()) {
-        log_status("prepare_handle", SHORTHAND_RUNTIME_TENSOR_NOT_FOUND,
-                   "input=" + input_key + " reason=input_tensor_not_registered");
-        return SHORTHAND_RUNTIME_TENSOR_NOT_FOUND;
-    }
-    auto output_it = tensors.find(output_key);
-    if (output_it == tensors.end()) {
-        log_status("prepare_handle", SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND,
-                   "output=" + output_key + " reason=output_tensor_not_registered");
-        return SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND;
+    ModelRecord model_copy;
+    TensorRecord input_copy;
+    TensorRecord output_copy;
+    {
+        std::shared_lock<std::shared_mutex> reg_lock(registry_mutex);
+        auto model_it = models.find(model_key);
+        if (model_it == models.end()) {
+            reg_lock.unlock();
+            log_status("prepare_handle", SHORTHAND_RUNTIME_MODEL_NOT_FOUND,
+                       "model=" + model_key + " reason=model_not_registered");
+            return SHORTHAND_RUNTIME_MODEL_NOT_FOUND;
+        }
+        auto input_it = tensors.find(input_key);
+        if (input_it == tensors.end()) {
+            reg_lock.unlock();
+            log_status("prepare_handle", SHORTHAND_RUNTIME_TENSOR_NOT_FOUND,
+                       "input=" + input_key + " reason=input_tensor_not_registered");
+            return SHORTHAND_RUNTIME_TENSOR_NOT_FOUND;
+        }
+        auto output_it = tensors.find(output_key);
+        if (output_it == tensors.end()) {
+            reg_lock.unlock();
+            log_status("prepare_handle", SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND,
+                       "output=" + output_key + " reason=output_tensor_not_registered");
+            return SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND;
+        }
+        model_copy = model_it->second;
+        input_copy = input_it->second;
+        output_copy = output_it->second;
     }
 
-    const long long expected_input = declared_element_count(input_it->second);
-    const long long expected_output = declared_element_count(output_it->second);
+    const long long expected_input = declared_element_count(input_copy);
+    const long long expected_output = declared_element_count(output_copy);
     if (expected_input <= 0 || expected_output <= 0) {
         log_status("prepare_handle", SHORTHAND_RUNTIME_INVALID_INPUT,
                    "reason=registered_tensor_shape_invalid");
@@ -1702,23 +1732,25 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
     }
 
     // Reuse an existing active handle for the exact same (model, input, output) binding.
-    for (std::size_t i = 0; i < prepared_handles.size(); ++i) {
-        if (!prepared_handles[i])
-            continue;
-        const auto &existing = *prepared_handles[i];
-        if (existing.active && existing.model.name == model_key &&
-            existing.input.name == input_key && existing.output.name == output_key) {
-            *out_handle = encode_handle(i, existing.generation);
-            return SHORTHAND_RUNTIME_OK;
+    {
+        std::lock_guard<std::mutex> hguard(handle_mutex);
+        for (std::size_t i = 0; i < prepared_handles.size(); ++i) {
+            if (!prepared_handles[i])
+                continue;
+            const auto &existing = *prepared_handles[i];
+            if (existing.active && existing.model == model_copy && existing.input == input_copy &&
+                existing.output == output_copy) {
+                *out_handle = encode_handle(i, existing.generation);
+                return SHORTHAND_RUNTIME_OK;
+            }
         }
     }
 
-    auto slot = std::make_unique<PreparedHandleSlot>();
-    slot->generation = handle_generation_counter;
+    auto slot = std::make_shared<PreparedHandleSlot>();
     slot->active = true;
-    slot->model = model_it->second;
-    slot->input = input_it->second;
-    slot->output = output_it->second;
+    slot->model = std::move(model_copy);
+    slot->input = std::move(input_copy);
+    slot->output = std::move(output_copy);
     slot->expected_input = expected_input;
     slot->expected_output = expected_output;
     slot->requested_backend =
@@ -1728,7 +1760,6 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
     slot->model_spec = shorthand::runtime_bridge::buildModelSpec(bridge_model_input(slot->model),
                                                                  bridge_tensor_input(slot->input),
                                                                  bridge_tensor_input(slot->output));
-    slot->input_buffer.spec = slot->model_spec.input;
     std::shared_ptr<shorthand::ai::AIRuntime> runtime;
     {
         std::lock_guard<std::mutex> guard(cache_mutex);
@@ -1740,9 +1771,24 @@ extern "C" int short_ai_prepare_handle(const char *model_name, const char *input
     slot->cached_backend.reserve(32);
     slot->cached_reason.reserve(64);
 #endif
-    const std::size_t index = prepared_handles.size();
-    prepared_handles.push_back(std::move(slot));
-    *out_handle = encode_handle(index, handle_generation_counter);
+    {
+        std::lock_guard<std::mutex> hguard(handle_mutex);
+        for (std::size_t i = 0; i < prepared_handles.size(); ++i) {
+            if (!prepared_handles[i])
+                continue;
+            const auto &existing = *prepared_handles[i];
+            if (existing.active && existing.model == slot->model && existing.input == slot->input &&
+                existing.output == slot->output) {
+                *out_handle = encode_handle(i, existing.generation);
+                return SHORTHAND_RUNTIME_OK;
+            }
+        }
+        const std::uint32_t generation = handle_generation_counter;
+        slot->generation = generation;
+        const std::size_t index = prepared_handles.size();
+        prepared_handles.push_back(std::move(slot));
+        *out_handle = encode_handle(index, generation);
+    }
     return SHORTHAND_RUNTIME_OK;
 }
 
@@ -1761,7 +1807,7 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
     }
 
     std::size_t handle_index = 0;
-    PreparedHandleSlot *slot = resolve_handle(handle, handle_index);
+    std::shared_ptr<PreparedHandleSlot> slot = resolve_handle(handle, handle_index);
     if (!slot) {
         const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
         set_last_infer_fast(status, "none", "invalid_or_stale_inference_handle");
@@ -1776,14 +1822,16 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
 
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
     SHORTHAND_PHASE_NEXT(descriptor_input);
+    shorthand::ai::TensorBuffer input_buffer;
+    input_buffer.spec = slot->model_spec.input;
     struct InputBorrow {
         shorthand::ai::TensorBuffer &buffer;
         ~InputBorrow() { buffer.clearExternalF32(); }
-    } borrow{slot->input_buffer};
-    slot->input_buffer.bindExternalF32(input_values, static_cast<std::size_t>(input_count));
+    } borrow{input_buffer};
+    input_buffer.bindExternalF32(input_values, static_cast<std::size_t>(input_count));
 
-    if (!shorthand::runtime_bridge::bridgeRequestIsExecutionReady(
-            slot->model_spec, slot->input_buffer, output_capacity)) {
+    if (!shorthand::runtime_bridge::bridgeRequestIsExecutionReady(slot->model_spec, input_buffer,
+                                                                  output_capacity)) {
         const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
         const char *reason = "ai_runtime_adapter_request_not_execution_ready";
         set_last_infer_fast(status, slot->requested_backend.c_str(), reason);
@@ -1815,14 +1863,17 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
     const auto out_end = out_begin + scratch_count * sizeof(float);
     const bool aliased = (out_begin < in_end) && (in_begin < out_end);
 
+    thread_local std::vector<float> tls_output_scratch;
+    std::vector<float> local_output_scratch;
     float *target_buffer = output_values;
     if (aliased) {
-        if (slot->output_scratch.size() < scratch_count)
-            slot->output_scratch.resize(scratch_count);
-        target_buffer = slot->output_scratch.data();
+        auto &output_scratch = scratch_count <= 65536 ? tls_output_scratch : local_output_scratch;
+        if (output_scratch.size() < scratch_count)
+            output_scratch.resize(scratch_count);
+        target_buffer = output_scratch.data();
     }
 
-    if (auto *prepared = slot->prepared_cache.preparedSession()) {
+    if (auto prepared = slot->prepared_cache.preparedSession()) {
         const char *fast_reason = "executed";
         const auto fast_status =
             prepared->runIntoFast(input_values, static_cast<std::size_t>(input_count),
@@ -1833,14 +1884,18 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
             *output_count = 0;
             if (status == SHORTHAND_RUNTIME_OK) {
                 if (aliased) {
-                    std::memcpy(output_values, slot->output_scratch.data(),
-                                scratch_count * sizeof(float));
+                    std::memcpy(output_values, target_buffer, scratch_count * sizeof(float));
                 }
                 *output_count = static_cast<int>(scratch_count);
             }
             SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
-            const char *backend_cstr =
-                slot->cached_backend.empty() ? "onnxruntime_cpu" : slot->cached_backend.c_str();
+            std::string backend_copy;
+            {
+                std::lock_guard<std::mutex> sguard(slot->slot_mutex);
+                backend_copy =
+                    slot->cached_backend.empty() ? "onnxruntime_cpu" : slot->cached_backend;
+            }
+            const char *backend_cstr = backend_copy.c_str();
             const char *reason_cstr = fast_reason ? fast_reason : "executed";
             set_last_infer_fast(status, backend_cstr, reason_cstr);
             record_lazy_handle_bridge_request(handle_index, slot->generation, backend_cstr, status,
@@ -1857,37 +1912,25 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
         }
     }
 
-    auto result = runtime->inferCachedInto(slot->model_spec, slot->input_buffer,
-                                           slot->prepared_cache, target_buffer, scratch_count);
+    auto result = runtime->inferCachedInto(slot->model_spec, input_buffer, slot->prepared_cache,
+                                           target_buffer, scratch_count);
     if (slot->prepared_cache.preparedSession() != nullptr)
         ensure_bridge_exit_cleanup_registered();
     SHORTHAND_PHASE_NEXT(bridge_output);
     int status = shorthand::runtime_bridge::runtimeStatusFromInferenceStatus(result.status);
-    const char *backend_cstr = nullptr;
-    if (!result.backend_name.empty()) {
-        if (slot->cached_backend != result.backend_name)
-            slot->cached_backend = result.backend_name;
-        backend_cstr = slot->cached_backend.c_str();
-    } else {
-        slot->cached_backend = shorthand::ai::backendKindToString(result.backend);
-        backend_cstr = slot->cached_backend.c_str();
-    }
-    const char *reason_cstr = nullptr;
-    if (!result.reason.empty()) {
-        if (slot->cached_reason != result.reason)
-            slot->cached_reason = result.reason;
-        reason_cstr = slot->cached_reason.c_str();
-    } else {
-        slot->cached_reason = shorthand::ai::inferenceStatusToString(result.status);
-        reason_cstr = slot->cached_reason.c_str();
-    }
+    std::string backend_copy = result.backend_name.empty()
+                                   ? shorthand::ai::backendKindToString(result.backend)
+                                   : result.backend_name;
+    std::string reason_copy = result.reason.empty()
+                                  ? shorthand::ai::inferenceStatusToString(result.status)
+                                  : result.reason;
 
     *output_count = 0;
     if (status == SHORTHAND_RUNTIME_OK) {
         if (result.output_elements != scratch_count ||
             result.output_elements > static_cast<std::size_t>(output_capacity)) {
             status = SHORTHAND_RUNTIME_RUNTIME_ERROR;
-            reason_cstr = "ai_runtime_output_exceeds_registered_capacity";
+            reason_copy = "ai_runtime_output_exceeds_registered_capacity";
         } else {
             if (aliased) {
                 std::memcpy(output_values, target_buffer, result.output_elements * sizeof(float));
@@ -1897,8 +1940,9 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
     }
 
     SHORTHAND_PHASE_NEXT(bridge_telemetry_log);
+    std::string warm_fragment;
     if (status == SHORTHAND_RUNTIME_OK && !result.telemetry_json_fragment.empty()) {
-        std::string warm_fragment = result.telemetry_json_fragment;
+        warm_fragment = result.telemetry_json_fragment;
         auto replace_first = [&](const std::string &from, const std::string &to) {
             const std::size_t pos = warm_fragment.find(from);
             if (pos != std::string::npos)
@@ -1906,9 +1950,17 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
         };
         replace_first("\"hit\":false", "\"hit\":true");
         replace_first("\"route_cache_hit\":false", "\"route_cache_hit\":true");
-        slot->cached_warm_telemetry_fragment = std::move(warm_fragment);
     }
-    record_handle_infer_telemetry(status, backend_cstr, reason_cstr,
+    {
+        std::lock_guard<std::mutex> sguard(slot->slot_mutex);
+        if (slot->cached_backend != backend_copy)
+            slot->cached_backend = backend_copy;
+        if (slot->cached_reason != reason_copy)
+            slot->cached_reason = reason_copy;
+        if (!warm_fragment.empty())
+            slot->cached_warm_telemetry_fragment = std::move(warm_fragment);
+    }
+    record_handle_infer_telemetry(status, backend_copy.c_str(), reason_copy.c_str(),
                                   std::move(result.telemetry_json_fragment), handle_index,
                                   slot->generation, input_count, output_capacity, *output_count);
     if (slot->infer_log_enabled)
@@ -1916,7 +1968,8 @@ extern "C" int short_ai_infer_f32_handle(void *handle, const float *input_values
                      "[shorthand-runtime] infer_f32_handle model=%s input=%s output=%s status=%s "
                      "backend=%s reason=%s ai_runtime_bridge=attempted output_count=%d\n",
                      slot->model.name.c_str(), slot->input.name.c_str(), slot->output.name.c_str(),
-                     status_name(status).c_str(), backend_cstr, reason_cstr, *output_count);
+                     status_name(status).c_str(), backend_copy.c_str(), reason_copy.c_str(),
+                     *output_count);
     return status;
 #else
     const int status = SHORTHAND_RUNTIME_NOT_EXECUTED;
@@ -1978,72 +2031,84 @@ extern "C" int shorthand_ai_infer_typed(const char *model_name, int input_count,
     }
 
     const std::string model_key = s(model_name);
-    auto model_it = models.find(model_key);
-    if (model_it == models.end()) {
-        const int status = SHORTHAND_RUNTIME_MODEL_NOT_FOUND;
-        set_last_infer(status, "none", "model_not_registered");
-        log_status("infer_typed", status, "model=" + model_key + " reason=model_not_registered");
-        return status;
-    }
-
-    std::vector<const TensorRecord *> input_records;
-    input_records.reserve(static_cast<std::size_t>(input_count));
-    for (int i = 0; i < input_count; ++i) {
-        if (blank(input_names[i]) || !input_buffers[i] || input_element_counts[i] <= 0) {
-            const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
-            set_last_infer(status, "none", "invalid_input_buffer_entry");
-            return status;
-        }
-        auto it = tensors.find(s(input_names[i]));
-        if (it == tensors.end()) {
-            const int status = SHORTHAND_RUNTIME_TENSOR_NOT_FOUND;
-            set_last_infer(status, "none", "input_tensor_not_registered");
-            return status;
-        }
-        const long long expected = declared_element_count(it->second);
-        if (expected <= 0 || input_element_counts[i] != expected) {
-            const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
-            set_last_infer(status, "none", "typed_input_shape_or_count_mismatch");
-            return status;
-        }
-        input_records.push_back(&it->second);
-    }
-
-    std::vector<const TensorRecord *> output_records;
+    ModelRecord model_copy;
+    std::vector<TensorRecord> input_records;
+    std::vector<TensorRecord> output_records;
     std::vector<long long> expected_outputs;
+    input_records.reserve(static_cast<std::size_t>(input_count));
     output_records.reserve(static_cast<std::size_t>(output_count));
     expected_outputs.reserve(static_cast<std::size_t>(output_count));
-    for (int i = 0; i < output_count; ++i) {
-        if (blank(output_names[i]) || !output_buffers[i] || output_capacities[i] <= 0) {
-            const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
-            set_last_infer(status, "none", "invalid_output_buffer_entry");
+    {
+        std::shared_lock<std::shared_mutex> reg_lock(registry_mutex);
+        auto model_it = models.find(model_key);
+        if (model_it == models.end()) {
+            reg_lock.unlock();
+            const int status = SHORTHAND_RUNTIME_MODEL_NOT_FOUND;
+            set_last_infer(status, "none", "model_not_registered");
+            log_status("infer_typed", status,
+                       "model=" + model_key + " reason=model_not_registered");
             return status;
         }
-        auto it = tensors.find(s(output_names[i]));
-        if (it == tensors.end()) {
-            const int status = SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND;
-            set_last_infer(status, "none", "output_tensor_not_registered");
-            return status;
+        model_copy = model_it->second;
+
+        for (int i = 0; i < input_count; ++i) {
+            if (blank(input_names[i]) || !input_buffers[i] || input_element_counts[i] <= 0) {
+                reg_lock.unlock();
+                const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
+                set_last_infer(status, "none", "invalid_input_buffer_entry");
+                return status;
+            }
+            auto it = tensors.find(s(input_names[i]));
+            if (it == tensors.end()) {
+                reg_lock.unlock();
+                const int status = SHORTHAND_RUNTIME_TENSOR_NOT_FOUND;
+                set_last_infer(status, "none", "input_tensor_not_registered");
+                return status;
+            }
+            const long long expected = declared_element_count(it->second);
+            if (expected <= 0 || input_element_counts[i] != expected) {
+                reg_lock.unlock();
+                const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
+                set_last_infer(status, "none", "typed_input_shape_or_count_mismatch");
+                return status;
+            }
+            input_records.push_back(it->second);
         }
-        const long long expected = declared_element_count(it->second);
-        if (expected <= 0 || output_capacities[i] < expected) {
-            const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
-            set_last_infer(status, "none", "typed_output_capacity_mismatch");
-            return status;
+
+        for (int i = 0; i < output_count; ++i) {
+            if (blank(output_names[i]) || !output_buffers[i] || output_capacities[i] <= 0) {
+                reg_lock.unlock();
+                const int status = SHORTHAND_RUNTIME_INVALID_ARGUMENT;
+                set_last_infer(status, "none", "invalid_output_buffer_entry");
+                return status;
+            }
+            auto it = tensors.find(s(output_names[i]));
+            if (it == tensors.end()) {
+                reg_lock.unlock();
+                const int status = SHORTHAND_RUNTIME_OUTPUT_TENSOR_NOT_FOUND;
+                set_last_infer(status, "none", "output_tensor_not_registered");
+                return status;
+            }
+            const long long expected = declared_element_count(it->second);
+            if (expected <= 0 || output_capacities[i] < expected) {
+                reg_lock.unlock();
+                const int status = SHORTHAND_RUNTIME_INVALID_INPUT;
+                set_last_infer(status, "none", "typed_output_capacity_mismatch");
+                return status;
+            }
+            output_records.push_back(it->second);
+            expected_outputs.push_back(expected);
         }
-        output_records.push_back(&it->second);
-        expected_outputs.push_back(expected);
     }
 
 #if SHORTHAND_RUNTIME_ENABLE_AI_RUNTIME_BRIDGE
     return execute_multi_typed_through_ai_runtime(
-        model_it->second, input_records, input_buffers, input_element_counts, output_records,
+        model_copy, input_records, input_buffers, input_element_counts, output_records,
         output_buffers, output_capacities, output_element_counts, expected_outputs);
 #else
     const int status = SHORTHAND_RUNTIME_NOT_EXECUTED;
-    const std::string backend = model_it->second.backend_preference.empty()
-                                    ? "fallback"
-                                    : model_it->second.backend_preference;
+    const std::string backend =
+        model_copy.backend_preference.empty() ? "fallback" : model_copy.backend_preference;
     const std::string reason = "ai_runtime_typed_buffer_bridge_pending";
     set_last_infer(status, backend, reason);
     return status;

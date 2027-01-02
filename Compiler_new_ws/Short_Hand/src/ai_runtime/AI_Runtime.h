@@ -56,9 +56,9 @@ public:
       std::lock_guard<std::mutex> guard(mutex_);
       return preparations_;
   }
-  PreparedInference *preparedSession() const {
+  std::shared_ptr<PreparedInference> preparedSession() const {
       std::lock_guard<std::mutex> guard(mutex_);
-      return session_.get();
+      return session_;
   }
 
 private:

@@ -4,6 +4,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 STRESS_SRC="${ROOT_DIR}/tests/runtime/tsan_runtime_stress.cpp"
+HANDLE_TYPED_STRESS_SRC="${ROOT_DIR}/tests/runtime/test_handle_typed_concurrency_stress.cpp"
 SERVING_STRESS_SRC="${ROOT_DIR}/tests/runtime/serving_runtime_stress.cpp"
 SERVING_SRC="${SRC_DIR}/serving/ServingRuntime.cpp"
 WORK_DIR="$(mktemp -d)"
@@ -15,6 +16,7 @@ command -v "${CXX}" >/dev/null 2>&1 || {
   exit 1
 }
 [[ -f "${STRESS_SRC}" ]] || { echo "error: missing runtime stress source" >&2; exit 1; }
+[[ -f "${HANDLE_TYPED_STRESS_SRC}" ]] || { echo "error: missing handle/typed stress source" >&2; exit 1; }
 [[ -f "${SERVING_STRESS_SRC}" && -f "${SERVING_SRC}" ]] || {
   echo "error: missing concurrent serving sanitizer stress source" >&2
   exit 1
@@ -123,6 +125,36 @@ if grep -Eq 'AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime e
   exit 1
 fi
 grep -Fq 'PASS runtime concurrency stress' /tmp/shorthand_runtime_memory_sanitizer.out
+
+"${CXX}" "${COMMON_FLAGS[@]}" \
+  -c "${HANDLE_TYPED_STRESS_SRC}" -o "${WORK_DIR}/handle_typed_memory_stress.o"
+"${CXX}" -fsanitize=address,undefined -fno-sanitize-recover=all -pthread \
+  "${WORK_DIR}/handle_typed_memory_stress.o" "${WORK_DIR}/runtime_impl.o" "${WORK_DIR}/runtime_facade.o" \
+  -o "${WORK_DIR}/handle_typed_memory_stress"
+
+set +e
+ASAN_OPTIONS="${ASAN_OPTS}" \
+UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
+  run_with_timeout 45 \
+  "${WORK_DIR}/handle_typed_memory_stress" \
+  >/tmp/shorthand_handle_typed_memory_sanitizer.out \
+  2>/tmp/shorthand_handle_typed_memory_sanitizer.err
+handle_typed_status=$?
+set -e
+
+cat /tmp/shorthand_handle_typed_memory_sanitizer.out
+cat /tmp/shorthand_handle_typed_memory_sanitizer.err >&2 || true
+
+if (( handle_typed_status != 0 )); then
+  echo "error: handle/typed ASan/LSan/UBSan stress failed with status ${handle_typed_status}" >&2
+  exit "${handle_typed_status}"
+fi
+if grep -Eq 'AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|runtime error:|SUMMARY:.*Sanitizer' \
+    /tmp/shorthand_handle_typed_memory_sanitizer.out /tmp/shorthand_handle_typed_memory_sanitizer.err; then
+  echo "error: handle/typed memory/undefined-behavior sanitizer reported a defect" >&2
+  exit 1
+fi
+grep -Fq 'PASS handle and typed concurrency stress' /tmp/shorthand_handle_typed_memory_sanitizer.out
 
 "${CXX}" "${COMMON_FLAGS[@]}" \
   "${SERVING_SRC}" "${SERVING_STRESS_SRC}" \

@@ -1,8 +1,34 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+Comparison base: `72c1dd0e9efe693aefc255d8546657e7c250d129`
 
 ## Current PR evidence
+
+### Synchronize handle and typed inference paths with shared slots
+
+This PR against `master` (`72c1dd0e9efe693aefc255d8546657e7c250d129`) removes data races and heap use-after-free defects across `short_ai_prepare_handle`, `short_ai_infer_f32_handle`, `shorthand_ai_infer_typed`, and `short_runtime_last_infer_telemetry_json` without changing any C ABI signatures in `ShorthandRuntime.h`:
+
+- **Shared handle slot ownership**: Converted `prepared_handles` to `std::vector<std::shared_ptr<PreparedHandleSlot>>` and updated `resolve_handle`, `invalidate_prepared_handles`, `release_bridge_sessions_at_exit`, and `format_infer_bridge_request_json` to synchronize via `handle_mutex` and retain `std::shared_ptr<PreparedHandleSlot>` outside locks.
+- **Prepared session lifetime and per-slot locking**: Updated `PreparedInferenceCache::preparedSession()` to return `std::shared_ptr<PreparedInference>`, removed shared mutable `input_buffer` and `output_scratch` from `PreparedHandleSlot` in favor of stack-local `TensorBuffer` and `thread_local std::vector<float>` scratch, and guarded `cached_backend`, `cached_reason`, and `cached_warm_telemetry_fragment` with a per-slot `std::mutex`.
+- **Registry snapshotting & telemetry locking**: Protected `short_ai_prepare_handle` and `shorthand_ai_infer_typed` (with value-snapshot `execute_multi_typed_through_ai_runtime`) using `std::shared_lock<std::shared_mutex>(registry_mutex)`, and fixed `short_runtime_last_infer_telemetry_json` to acquire `handle_mutex` + `slot_mutex` instead of `registry_mutex`.
+- **Multi-threaded sanitizer stress test**: Added `tests/runtime/test_handle_typed_concurrency_stress.cpp` and wired it into `scripts/check_thread_sanitizer.sh` and `scripts/check_runtime_memory_sanitizer.sh`, verified with both default and ONNX Runtime CPU bridge builds under ThreadSanitizer and AddressSanitizer/UBSan.
+
+No new physical watt-meter or RAPL joule measurements are introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+bash scripts/check_runtime_state_thread_safety.sh
+SHORTHAND_TSAN_CXX=g++ bash scripts/check_thread_sanitizer.sh
+SHORTHAND_MEMORY_SANITIZER_CXX=g++ bash scripts/check_runtime_memory_sanitizer.sh
+ONNXRUNTIME_ROOT=/tmp/onnxruntime-cpu bash scripts/check_runtime_ai_bridge_execution_path.sh
+bash scripts/check_runtime_abi_api_stability.sh
+bash scripts/check_fuzz_safety_contract.sh
+bash scripts/check_cpp_format.sh 72c1dd0e9efe693aefc255d8546657e7c250d129 HEAD
+python3 scripts/check_pr_benchmark_report.py --base 72c1dd0e9efe693aefc255d8546657e7c250d129 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #194
+
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ### Post-merge CI fixes for PR #193 (PR #194)
 

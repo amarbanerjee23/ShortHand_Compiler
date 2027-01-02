@@ -4,6 +4,7 @@ set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${ROOT_DIR}/Compiler_new_ws/Short_Hand/src"
 STRESS_SRC="${ROOT_DIR}/tests/runtime/tsan_runtime_stress.cpp"
+HANDLE_TYPED_STRESS_SRC="${ROOT_DIR}/tests/runtime/test_handle_typed_concurrency_stress.cpp"
 SERVING_STRESS_SRC="${ROOT_DIR}/tests/runtime/serving_runtime_stress.cpp"
 SERVING_SRC="${SRC_DIR}/serving/ServingRuntime.cpp"
 WORK_DIR="$(mktemp -d)"
@@ -15,6 +16,7 @@ command -v "${CXX}" >/dev/null 2>&1 || {
   exit 1
 }
 [[ -f "${STRESS_SRC}" ]] || { echo "error: missing TSan stress source" >&2; exit 1; }
+[[ -f "${HANDLE_TYPED_STRESS_SRC}" ]] || { echo "error: missing handle/typed TSan stress source" >&2; exit 1; }
 [[ -f "${SERVING_STRESS_SRC}" && -f "${SERVING_SRC}" ]] || {
   echo "error: missing concurrent serving TSan stress source" >&2
   exit 1
@@ -122,6 +124,35 @@ if grep -Eq 'WARNING: ThreadSanitizer|SUMMARY: ThreadSanitizer|data race|lock-or
   exit 1
 fi
 grep -Fq 'PASS runtime concurrency stress' /tmp/shorthand_tsan_runtime.out
+
+"${CXX}" "${COMMON_FLAGS[@]}" \
+  -c "${HANDLE_TYPED_STRESS_SRC}" -o "${WORK_DIR}/tsan_handle_typed_stress.o"
+"${CXX}" -fsanitize=thread "${PIE_LINK_FLAGS[@]}" -pthread \
+  "${WORK_DIR}/tsan_handle_typed_stress.o" "${WORK_DIR}/runtime_impl.o" "${WORK_DIR}/runtime_facade.o" \
+  -o "${WORK_DIR}/tsan_handle_typed_stress"
+
+set +e
+TSAN_OPTIONS="halt_on_error=1:history_size=7:second_deadlock_stack=1" \
+  run_with_timeout 45 \
+  "${WORK_DIR}/tsan_handle_typed_stress" \
+  >/tmp/shorthand_tsan_handle_typed.out \
+  2>/tmp/shorthand_tsan_handle_typed.err
+handle_typed_status=$?
+set -e
+
+cat /tmp/shorthand_tsan_handle_typed.out
+cat /tmp/shorthand_tsan_handle_typed.err >&2 || true
+
+if (( handle_typed_status != 0 )); then
+  echo "error: ThreadSanitizer handle/typed stress failed with status ${handle_typed_status}" >&2
+  exit "${handle_typed_status}"
+fi
+if grep -Eq 'WARNING: ThreadSanitizer|SUMMARY: ThreadSanitizer|data race|lock-order-inversion' \
+    /tmp/shorthand_tsan_handle_typed.out /tmp/shorthand_tsan_handle_typed.err; then
+  echo "error: ThreadSanitizer reported a handle/typed concurrency defect" >&2
+  exit 1
+fi
+grep -Fq 'PASS handle and typed concurrency stress' /tmp/shorthand_tsan_handle_typed.out
 
 "${CXX}" "${COMMON_FLAGS[@]}" \
   "${SERVING_SRC}" "${SERVING_STRESS_SRC}" \
