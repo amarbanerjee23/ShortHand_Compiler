@@ -1,8 +1,35 @@
 # ShortHand testing, experimentation and benchmark results
 
-Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
+Comparison base: `72c1dd0e9efe693aefc255d8546657e7c250d129`
 
 ## Current PR evidence
+
+### Implement ORT-EP execution and harden native OpenVINO sessions
+
+This PR against `master` (`72c1dd0e9efe693aefc255d8546657e7c250d129`) implements real ONNX Runtime OpenVINO Execution Provider (`SHORTHAND_OPENVINO_ORT_EP`) session execution and hardens native OpenVINO sessions for thread safety and numeric safety:
+
+- **Accurate ORT-EP capability reporting**: In `Compiler_new_ws/Short_Hand/src/ai_runtime/backends/OpenVINOBackend.cpp`, `OpenVINOBackend::capabilities()` sets `supports_openvino_ir = false` and `supports_onnx = true` when `SHORTHAND_OPENVINO_ORT_EP` is enabled without native OpenVINO headers, ensuring OpenVINO IR models are rejected early by `canLoad()`.
+- **ORT-EP prepared session execution**: Added `OpenVINOOrtPreparedSession` configuring `Ort::SessionOptions` with `OpenVINOExecutionProvider` (`AppendExecutionProvider_OpenVINO_V2` / `AppendExecutionProvider_OpenVINO`) and the normalized target device (`CPU`/`GPU`/`NPU`), and wired `OpenVINOBackend::prepare()` and `OpenVINOBackend::infer()` to use it.
+- **Thread-safe `ov::InferRequest` pool with RAII guard**: Replaced the single unsynchronized `ov::InferRequest request_` member in `OpenVINOPreparedSession` with a mutex-protected pool of `ov::InferRequest` instances created on demand from `compiled_` and returned via a `PooledInferRequest` RAII guard. Also fixed dangling references when reading `compiled_.input().get_shape()` and `compiled_.output().get_shape()`.
+- **Float32 finiteness validation & non-empty diagnostics**: Enforced `std::isfinite` validation on all float32 inputs (`InferenceStatus::InvalidInput`, `nonfinite_float_input`) and outputs (`InferenceStatus::RuntimeError`, `nonfinite_float_output`, cleared `output_f32`) across both native and ORT-EP paths, and guaranteed non-empty `error`/`reason` strings and recorded telemetry on all unavailable, `#else`, and exception (`Ort::Exception`, `ov::Exception`, `std::exception`) paths.
+- **Regression and sanitizer coverage**: Added `tests/ai_runtime/test_openvino_backend_hardening.sh` validating unavailable diagnostics, ORT-EP stub execution under ASan/UBSan, real ONNX Runtime 1.30.0 header compilation and absent-provider routing, and 8-thread native `OpenVINOPreparedSession` concurrency under both ThreadSanitizer (`-fsanitize=thread`) and ASan/UBSan (`-fsanitize=address,undefined`).
+
+No new physical watt-meter or RAPL joule measurements are introduced (`claim_authorized: false`, `physical_energy_measured: false`, `production_claim: false`).
+
+```bash
+ONNXRUNTIME_ROOT=/tmp/onnxruntime-cpu bash tests/ai_runtime/test_openvino_backend_hardening.sh
+bash scripts/check_openvino_optional_fixture.sh
+bash tests/ai_runtime/test_cuda_openvino_energy_plan.sh
+bash tests/integration/test_hardware_capability_routing.sh
+bash tests/integration/test_backend_failure_mode_matrix.sh
+ONNXRUNTIME_ROOT=/tmp/onnxruntime-cpu bash tests/runtime/test_onnx_exit_teardown.sh
+bash scripts/check_cpp_format.sh 72c1dd0e9efe693aefc255d8546657e7c250d129 HEAD
+python3 scripts/check_pr_benchmark_report.py --base 72c1dd0e9efe693aefc255d8546657e7c250d129 --head "$(git rev-parse HEAD)"
+```
+
+## Prior evidence from PR #194
+
+Comparison base: `681b90de7dbc51af4ea8295af5ea324d5957c876`
 
 ### Post-merge CI fixes for PR #193 (PR #194)
 
