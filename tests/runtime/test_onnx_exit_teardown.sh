@@ -156,9 +156,9 @@ else
     -o "${BIN}"
 fi
 
-for mode in cached immutable both; do
+for mode in cached handle immutable both; do
   LD_LIBRARY_PATH="${SDK_DIR}/lib:${LD_LIBRARY_PATH:-}" \
     "${BIN}" "${mode}" "${WORK_DIR}/identity.onnx" "${MODEL_SHA256}"
 done
 
-echo "PASS ONNX exit teardown regression (cached, immutable, and combined without short_runtime_reset)"
+echo "PASS ONNX exit teardown regression (cached, handle, immutable, and combined without short_runtime_reset)"
