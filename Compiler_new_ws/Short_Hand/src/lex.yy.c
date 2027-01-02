@@ -2461,7 +2461,7 @@ case 134:
                                    : (exceeds_int32_max ? std::numeric_limits<std::int32_t>::min()
                                                         : static_cast<int>(parsed_int));
         yylval.integer_token = {legacy_val, tensor_val, exceeds_int32_max, overflows_int32};
-        fprintf(flex_output, "integer literal: %s\n", yytext);
+        if (flex_output) fprintf(flex_output, "integer literal: %s\n", yytext);
         return INT_LITERAL;
     }
     YY_BREAK
@@ -2475,7 +2475,7 @@ case 135:
         if (int keyword_token = shorthand_lookup_keyword(yytext))
             return keyword_token;
         yylval.string_val = shorthand_strdup_token(yytext);
-        fprintf(flex_output, "type_identifier: %s\n", yytext);
+        if (flex_output) fprintf(flex_output, "type_identifier: %s\n", yytext);
         return TYPE_IDENTIFIER;
     }
     YY_BREAK
@@ -2486,7 +2486,7 @@ case 136:
         if (!shorthand_accept_token_size())
             return ETOK;
         yylval.string_val = shorthand_strdup_token(yytext);
-        fprintf(flex_output, "identifier: %s\n", yytext);
+        if (flex_output) fprintf(flex_output, "identifier: %s\n", yytext);
         return IDENTIFIER;
     }
     YY_BREAK
@@ -2497,7 +2497,7 @@ case 137:
         if (!shorthand_accept_token_size())
             return ETOK;
         yylval.string_val = shorthand_strdup_token(yytext);
-        fprintf(flex_output, "string literal: %s\n", yytext);
+        if (flex_output) fprintf(flex_output, "string literal: %s\n", yytext);
         return STRING_LITERAL;
     }
     YY_BREAK
@@ -2531,7 +2531,7 @@ case 140:
         } else {
             std::snprintf(message, sizeof(message), "unexpected byte 0x%02X", value);
         }
-        fprintf(flex_output, "Unexpected token encountered: %s\n", yytext);
+        if (flex_output) fprintf(flex_output, "Unexpected token encountered: %s\n", yytext);
         return shorthand_scanner_failure(shorthand::diagnostics::ScannerUnexpectedCharacter,
                                          message);
     }
