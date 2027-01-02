@@ -1,7 +1,9 @@
 #include "ApplicationQualification.h"
+#ifndef SHORTHAND_APPLICATION_HOST_ONLY
 #include "PlatformProbe.h"
 #include "energy/ExternalMeterCollector.h"
 #include "../module/Sha256.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,8 +22,9 @@
 namespace shorthand::ai {
 namespace {
 using namespace shorthand::c3eco;
-using J=Json;
-using Clock=std::chrono::steady_clock;
+using Clock = std::chrono::steady_clock;
+#ifndef SHORTHAND_APPLICATION_HOST_ONLY
+using J = Json;
 template <class T> J numbers(const std::vector<T> &v) {
     J j = makeJsonArray();
     for (auto n : v)
@@ -55,7 +58,9 @@ J statistics(std::vector<double> v) {
                                 "nonfinite_application_report")},
          {"raw", numbers(v)}});
 }
-}
+#endif
+} // namespace
+#ifndef SHORTHAND_APPLICATION_HOST_ONLY
 ApplicationConfiguration readApplicationConfiguration(const std::string &path) {
     const auto bytes=shorthand::c3eco::readFile(path); const auto j=shorthand::c3eco::parseJson(bytes);
     requireExactKeys(j,{"schema","qualification_config","qualification_sha256","dataset_path","dataset_sha256","dataset_id",
@@ -110,6 +115,7 @@ LabeledDataset readLabeledDataset(const ApplicationConfiguration &c) {
     require(d.labels.size()*c.classes<=262144 && batches*std::uint64_t(p.repetitions)*p.trials<=100000,"application_report_size_limit");
     return d;
 }
+#endif
 ClassificationApplication::ClassificationApplication(ApplicationConfiguration c):configuration_(std::move(c)) {
     const auto &limits=configuration_; const auto batch=limits.qualification.protocol.batch_size;
     require(limits.features>0 && limits.features<=4096 && limits.classes>=2 && limits.classes<=256 &&
@@ -119,7 +125,12 @@ ClassificationApplication::ClassificationApplication(ApplicationConfiguration c)
     require(limits.qualification.model.input.shape==std::vector<std::int64_t>{batch,limits.features} &&
         limits.qualification.model.output.shape==std::vector<std::int64_t>{batch,limits.classes},"invalid_application_host_shapes");
     HardwareRoutingPolicy policy; policy.preference={DeviceClass::CPU}; policy.override_device=DeviceClass::CPU;
-    AIRuntime runtime(std::make_shared<SystemHardwareProbe>(),policy); std::string error;
+#ifdef SHORTHAND_APPLICATION_HOST_ONLY
+    AIRuntime runtime(nullptr, policy);
+#else
+    AIRuntime runtime(std::make_shared<SystemHardwareProbe>(), policy);
+#endif
+    std::string error;
     InferenceConfiguration p;
     p.threads = configuration_.threads;
     p.graph_optimization = configuration_.graph_optimization;
@@ -544,6 +555,7 @@ ClassificationBatch ClassificationApplication::classifyProfiled(const std::vecto
         out.top_k, &profile);
     return out;
 }
+#ifndef SHORTHAND_APPLICATION_HOST_ONLY
 serving::HandlerResult ClassificationApplication::handle(const serving::Request &r,const serving::CancellationToken &token) const {
     try {
         require(!token.stopRequested(),"application_cancelled"); const auto j=parseJson(r.payload);
@@ -929,4 +941,5 @@ J applicationMeterWindow(const ApplicationConfiguration &c,double start,double e
     require(c.qualification.energy_source=="physical_meter","comparison_requires_physical_meter");
     return measurePhysicalWindow(c.qualification.meter_csv,c.qualification.instrument,start,end,units);
 }
+#endif
 }
